@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.2.0] - 2026-11-25
+
+Start-up tiers. Pick the tier when you start pi (`pi --preset NAME`, or the launcher scripts), not in the middle of a session: a switch costs one cache miss.
+
+Added
+- Two new tiers in `config/presets.json`: `quick` (low thinking, the four default tools, "the smallest change that works") and `review` (medium thinking, read/bash/grep/find/ls, read-only commands only, findings by severity with file:line). `explore` and `deep` keep their v1 tools, thinking levels and instruction text. Every tier has a one-line `description` that the `/preset` list shows (it is never sent to the model).
+- `pinew.py install --launchers` (opt-in): writes `pq` (quick), `pe` (explore), `pd` (deep) and `prv` (review) into `~/.local/bin` (`--bin-dir` / `PINEW_BIN_DIR` to change). It never overwrites or shadows an existing command, `undo` removes exactly what it wrote, and later installs/updates keep the scripts in sync. (`pr` and `pv` are real commands, so the review launcher is `prv`.)
+- `tools/measure-tiers.py` (real gateway, about $0.001 per row): first-request prompt tokens per tier, plus the real price of the grep/find/ls tools.
+- `tools/check.py`: tiers (tools, instruction text, thinking budget, quick <= +150 tokens), MCP survival through `/preset` (RPC session with the lesson-6 mini MCP server), launchers, and the `--thinking` precedence cases.
+
+Fixed
+- `pi --preset deep --thinking low` sent high and `--preset explore --thinking high` sent low: the preset was applied after pi had applied `--thinking`. `extensions/preset.ts` now puts the command line's level back (`--thinking X`, `--thinking=X`, `--model name:level`). FACTS G7/G8; measured with pi 1.5.0 on the mock gateway.
+- A mid-session `/preset X` closed every MCP tool (`mcp__*`, `codemode`, `tool_search`) because `setActiveTools` replaces the whole set. `preset.ts` keeps them, also when going back to `(none)`. FACTS G3/G9. (The switch itself still costs one cache miss.)
+
+prefix: +0 tokens/request for sessions without a preset (golden fingerprint unchanged). With a preset, per request vs no preset (mock estimate, 4 chars per token, pi 1.5.0): quick +84, explore -57, deep +65 (the unchanged v1 tiers), review +179. Real-gateway numbers: `python3 tools/measure-tiers.py`.
+
 ## [1.1.0] - 2026-11-25
 
 Mechanism release: install, migrate, update, undo and self-check. Nothing the model sees changes.

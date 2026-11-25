@@ -6,7 +6,18 @@ pinew 是给 pi（pi.dev 终端 coding agent）做的定制包：在用户自己
 
 ## 状态
 
-- 当前版本 **v1.1.0**：在 v1.0.0（实测过的 v1，字节级原样，`docs/baseline/`）之上加了**安装/迁移/更新/退回/自检**（`tools/pinew.py`、`tools/check.py`、`tools/smoke.py`）；模型看到的前缀与 v1 完全相同（+0）。下一步看 `docs/STATE.md`。
+- 当前版本 **v1.2.0**（v1.1.0 的安装机制 + 开局多档位）：在 v1.0.0（实测过的 v1，字节级原样，`docs/baseline/`）之上加了**安装/迁移/更新/退回/自检**（`tools/pinew.py`、`tools/check.py`、`tools/smoke.py`）；模型看到的前缀与 v1 完全相同（+0）。下一步看 `docs/STATE.md`。
+
+## 开局选档（v1.2.0）
+
+```bash
+pi --preset quick      # 日常小改动：low 思考、四件套、最小改动      （启动脚本 pq）
+pi --preset explore    # 只读探索：read/grep/find/ls                 （pe）
+pi --preset deep       # 难题：high 思考，先假设再验证               （pd）
+pi --preset review     # 审查改动：只读，会跑 git diff/log           （prv）
+```
+
+档位在**开局**选；会话中途 `/preset` 会断一次缓存（5k 历史约 $0.0006）。`pinew.py install --launchers` 才会写 `pq/pe/pd/prv` 启动脚本（`undo` 能删）。`--thinking` 现在以命令行为准。
 
 ## 安装 / 升级 / 退回 / 出问题怎么办
 

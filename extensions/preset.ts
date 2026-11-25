@@ -37,6 +37,10 @@
  * - `Ctrl+Shift+U` - cycle through presets
  *
  * CLI flags always override preset values.
+ *
+ * pinew changes (see CHANGELOG 1.1.0 / 1.2.0): the package's config/presets.json is the lowest layer; an explicit `--thinking`
+ * (or `--model name:level`) on the command line now really wins over a preset's thinkingLevel; applying a preset's `tools` keeps
+ * MCP entry tools (mcp__*, codemode, tool_search) instead of silently closing them; a preset may carry a one-line `description`.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -59,10 +63,27 @@ interface Preset {
 	tools?: string[];
 	/** Instructions to append to system prompt */
 	instructions?: string;
+	/** One line shown in the /preset list (pinew; never sent to the model) */
+	description?: string;
 }
 
 interface PresetsConfig {
 	[name: string]: Preset;
+}
+
+/** MCP entry tools: direct tools are `mcp__<server>__<tool>`; the other exposure modes go through `codemode` / `tool_search`. */
+const MCP_ENTRY = /^(mcp__|codemode$|tool_search$)/;
+
+/** True when the command line itself gave a thinking level: `--thinking X`, `--thinking=X` or `--model name:level`. */
+function cliGaveThinking(argv: string[]): boolean {
+	const levels = /:(off|minimal|low|medium|high|xhigh|max)$/;
+	for (let i = 0; i < argv.length; i++) {
+		const a = argv[i];
+		if (a === "--thinking" || a.startsWith("--thinking=")) return true;
+		const model = a === "--model" ? argv[i + 1] : a.startsWith("--model=") ? a.slice("--model=".length) : undefined;
+		if (model && levels.test(model)) return true;
+	}
+	return false;
 }
 
 /**
@@ -171,7 +192,8 @@ export default function presetExtension(pi: ExtensionAPI) {
 			}
 
 			if (validTools.length > 0) {
-				pi.setActiveTools(validTools);
+				const keepMcp = pi.getActiveTools().filter((t) => MCP_ENTRY.test(t) && !validTools.includes(t));
+				pi.setActiveTools([...validTools, ...keepMcp]);
 			}
 		}
 
@@ -227,7 +249,7 @@ export default function presetExtension(pi: ExtensionAPI) {
 			return {
 				value: name,
 				label: isActive ? `${name} (active)` : name,
-				description: buildPresetDescription(preset),
+				description: preset.description ?? buildPresetDescription(preset),
 			};
 		});
 
@@ -289,7 +311,7 @@ export default function presetExtension(pi: ExtensionAPI) {
 					await pi.setModel(originalState.model);
 				}
 				pi.setThinkingLevel(originalState.thinkingLevel);
-				pi.setActiveTools(originalState.tools);
+				pi.setActiveTools(restoreTools(originalState.tools));
 			} else {
 				pi.setActiveTools(["read", "bash", "edit", "write"]);
 			}
@@ -315,6 +337,12 @@ export default function presetExtension(pi: ExtensionAPI) {
 		} else {
 			ctx.ui.setStatus("preset", undefined);
 		}
+	}
+
+	/** Tools to restore on (none): the snapshot plus MCP entries that connected after it was taken. */
+	function restoreTools(snapshot: string[]): string[] {
+		const extra = pi.getActiveTools().filter((t) => MCP_ENTRY.test(t) && !snapshot.includes(t));
+		return [...snapshot, ...extra];
 	}
 
 	function getPresetOrder(): string[] {
@@ -345,7 +373,7 @@ export default function presetExtension(pi: ExtensionAPI) {
 					await pi.setModel(originalState.model);
 				}
 				pi.setThinkingLevel(originalState.thinkingLevel);
-				pi.setActiveTools(originalState.tools);
+				pi.setActiveTools(restoreTools(originalState.tools));
 			} else {
 				pi.setActiveTools(["read", "bash", "edit", "write"]);
 			}
@@ -410,11 +438,14 @@ export default function presetExtension(pi: ExtensionAPI) {
 		presets = loadPresets(ctx.cwd);
 
 		// Check for --preset flag
+		const levelFromCli = pi.getThinkingLevel();
 		const presetFlag = pi.getFlag("preset");
 		if (typeof presetFlag === "string" && presetFlag) {
 			const preset = presets[presetFlag];
 			if (preset) {
 				await applyPreset(presetFlag, preset, ctx);
+				// pinew: an explicit thinking level on the command line wins over the preset's (FACTS G7)
+				if (cliGaveThinking(process.argv)) pi.setThinkingLevel(levelFromCli);
 				ctx.ui.notify(`Preset "${presetFlag}" activated`, "info");
 			} else {
 				const available = Object.keys(presets).join(", ") || "(none defined)";

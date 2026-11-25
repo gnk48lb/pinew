@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.3.0] - 2026-11-25
+
+Take it back, and see what a turn cost.
+
+Added
+- `extensions/undo.ts`: `/undo` puts the files back to how they were before your last message (edited, deleted and previously untracked files; files created since are removed). `/undo redo` takes an undo back, `/undo list` lists the checkpoints, `/undo force` goes ahead although HEAD moved. One checkpoint per user message, taken in `before_agent_start` with a throw-away git index (your index, branches, stash and commits are never touched), kept under `refs/pinew/cp/` (newest 40). Limits are in the file header: files only (not commits/branches/index), ignored files are neither saved nor touched, 5 s per snapshot (`PINEW_UNDO_TIMEOUT_MS`) and 2,000 untracked files (`PINEW_UNDO_MAX_UNTRACKED`, above that only tracked files), not a git repository means it says so and does nothing. After an undo one short message is appended for the model ("files were restored, re-read before editing").
+- `extensions/cost-line.ts`: a status-bar line after every assistant message, `本轮 $… · 命中 …% · 入 … / 出 … · 本条消息 N 轮 $…`; `/cost` prints the totals it counted (they equal pi's `get_session_stats`, checked); `PINEW_COST_LINE=off` switches it off.
+- `tools/pinew.py doctor` also expects the commands the package's extensions register (`/preset`, `/undo`, `/cost`).
+- `tools/check.py`: 23 undo/cost checks, including a synthetic 30,000-file repository (one checkpoint about 0.06 s, whole `/undo` about 0.7 s on the sandbox disk).
+
+prefix: +0 tokens/request (no tool, no system-prompt text; golden fingerprint unchanged). After an `/undo`, one appended message (about 45 tokens) enters the context once, append-only.
+
 ## [1.2.0] - 2026-11-25
 
 Start-up tiers. Pick the tier when you start pi (`pi --preset NAME`, or the launcher scripts), not in the middle of a session: a switch costs one cache miss.

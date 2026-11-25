@@ -101,6 +101,10 @@
 | F14 | 扩展里 `fileURLToPath(import.meta.url)` 在 pi 1.5.0 的加载器下可用：`preset.ts` 读到包内的 `config/presets.json`，agent 目录里**没有** `presets.json` 时 `--preset explore`（只读四件套 + READ-ONLY）和 `--preset deep`（high、DEEP MODE）都生效 | S11-25 [mock，pi 1.5.0，n=1 每个，`tools/check.py`] |
 | F15 | 全新安装 pinew 后，发给模型的 system + tools 的 sha256 与“复制式 v1”**完全相同**（system 3,375 字符 + tools 2,952 字符 ≈ 1,601 token，按 4 字符/token 估）：包搬家的前缀代价是 +0。真网关上的对应检查是 `tools/smoke.py compare before after`（用户跑） | S11-25 [mock，pi 1.5.0，n=1，`tools/golden/request.json`] |
 | F16 | pi 首次运行会在 agent 目录里自己建 `auth.json`（`{}`，权限 600）和 `models-store.json`；比较“安装前后目录是否逐字节相同”时要把安装前的快照放在 pi 第一次跑过之后，或排除这两个文件（`check.py` 两样都做了） | S11-25 [沙箱，pi 1.5.0] |
+| F17 | `before_agent_start` 每条用户消息触发一次（RPC 的 `prompt` 也触发），扩展可以 await 它做事（`undo.ts` 在这里拍检查点）；`pi.exec` **没有 env 选项**，所以要设 `GIT_INDEX_FILE` 就得用 `node:child_process` 的 `execFile` | S11-25 [pi 1.5.0 类型定义 + docs + RPC 实测] |
+| F18 | `/undo` 机制（临时 git index → `write-tree` → `commit-tree` → `refs/pinew/cp/…`；还原用 `diff-tree` + `checkout-index`）：6 万行级的“造出来的大仓库”（30,000 个已跟踪 + 100 个未跟踪文件）上，手工量一次快照 0.06 s，带检查点的一条消息总共 1.93 s（含 pi 启动），整个 `/undo` 0.72 s。**只在本地磁盘上量过；仓库在 `/mnt/c`（9p）上会慢得多，5 秒超时会降级并提示** | S11-25 [沙箱，git 2.43，pi 1.5.0 + mock，n=1] |
+| F19 | RPC 里扩展 UI 事件：`notify` → `{"type":"extension_ui_request","method":"notify","message":…}`，`setStatus` → `statusKey`/`statusText`；斜杠命令的这些事件在它的 `response` **之前**到；mock 的多消息脚本按“会话里已有的工具调用个数”选第几步，所以第 k 条消息要在前面放 k−1 个占位步骤 | S11-25 [pi 1.5.0 RPC + mock，`tools/check.py` 的 `Rpc` 类] |
+| F20 | 每轮花费行用 `message_end` 里 assistant 消息的 `usage`（`input/output/cacheRead/cacheWrite/cost.total`）；3 个请求的会话里逐轮累加 = `get_session_stats`（tokens 与 cost 到 1e-6）。真网关上的对应检查：真机上跑一段对话后 `/cost` 对 `/session` | S11-25 [mock，pi 1.5.0，n=1，`tools/check.py`] |
 
 ## G. 预设与 MCP（L6，n=5–8）[MM]
 

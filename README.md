@@ -6,7 +6,7 @@ pinew 是给 pi（pi.dev 终端 coding agent）做的定制包：在用户自己
 
 ## 状态
 
-- 当前版本 **v1.2.0**（v1.1.0 的安装机制 + 开局多档位）：在 v1.0.0（实测过的 v1，字节级原样，`docs/baseline/`）之上加了**安装/迁移/更新/退回/自检**（`tools/pinew.py`、`tools/check.py`、`tools/smoke.py`）；模型看到的前缀与 v1 完全相同（+0）。下一步看 `docs/STATE.md`。
+- 当前版本 **v1.3.0**（安装机制 + 开局多档位 + `/undo` 和每轮花费）：在 v1.0.0（实测过的 v1，字节级原样，`docs/baseline/`）之上加了**安装/迁移/更新/退回/自检**（`tools/pinew.py`、`tools/check.py`、`tools/smoke.py`）；模型看到的前缀与 v1 完全相同（+0）。下一步看 `docs/STATE.md`。
 
 ## 开局选档（v1.2.0）
 
@@ -18,6 +18,12 @@ pi --preset review     # 审查改动：只读，会跑 git diff/log           �
 ```
 
 档位在**开局**选；会话中途 `/preset` 会断一次缓存（5k 历史约 $0.0006）。`pinew.py install --launchers` 才会写 `pq/pe/pd/prv` 启动脚本（`undo` 能删）。`--thinking` 现在以命令行为准。
+
+## 撤销和花费（v1.3.0）
+
+- `/undo`：把文件退回到你**上一条消息之前**的样子（改过的、删掉的、原本没跟踪的文件；之后新建的会被删）。`/undo redo` 反悔，`/undo list` 看检查点，`/undo force` 在 HEAD 变过之后硬撤。只管文件，不管提交/分支/暂存区；`.gitignore` 里的文件不碰；非 git 目录会明说“不可用”。
+- 状态栏每轮一行：`本轮 $0.00041 · 命中 91% · 入 5.0k / 出 210 · 本条消息 3 轮 $0.00130`；`/cost` 打印它累计的数（和 pi 的 `/session` 对得上）。`PINEW_COST_LINE=off` 关掉。
+- 仓库放在 Windows 盘（`/mnt/c/...`）上 git 会很慢，检查点可能超过 5 秒而降级并提示；放在 WSL 自己的盘（`~/…`）上就没事。
 
 ## 安装 / 升级 / 退回 / 出问题怎么办
 

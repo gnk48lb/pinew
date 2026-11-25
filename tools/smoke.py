@@ -52,6 +52,9 @@ def run_first(prompt, tools, extra=()):
     if not first or not first.get("usage"):
         raise RuntimeError("no usage found in pi's output (exit %s). stderr tail:\n%s" % (r.returncode, r.stderr[-600:]))
     u = first["usage"]
+    if first.get("stopReason") in ("error", "aborted") or (u.get("input", 0) + u.get("cacheRead", 0) + u.get("cacheWrite", 0)) == 0:
+        raise RuntimeError("the request did not succeed (stopReason=%s): %s\nA run with no prompt tokens is not a measurement; check the gateway/model first (`pi -p hi`)."
+                           % (first.get("stopReason"), first.get("errorMessage") or r.stderr.strip()[-300:] or "no error text"))
     cost = u.get("cost")
     rec = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "pi": ver[0], "model": first.get("model"), "input": u.get("input", 0),
            "cacheRead": u.get("cacheRead", 0), "cacheWrite": u.get("cacheWrite", 0), "output": u.get("output", 0),
@@ -80,6 +83,9 @@ def compare(a, b):
     data = load()
     if a not in data or b not in data:
         print("missing record(s): %s" % ", ".join(x for x in (a, b) if x not in data))
+        return 2
+    if not data[a]["prompt_tokens"] or not data[b]["prompt_tokens"]:
+        print("a record has 0 prompt tokens: that run failed, record it again")
         return 2
     d = data[b]["prompt_tokens"] - data[a]["prompt_tokens"]
     same_model = data[a]["model"] == data[b]["model"]

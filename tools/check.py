@@ -930,7 +930,12 @@ def c_smoke(w):
     w.script.write_text('{"steps":[],"final":"OK"}')
     outs = [subprocess.run([sys.executable, str(REPO / "tools" / "smoke.py")] + list(args), capture_output=True, text=True, env=env, timeout=240, stdin=subprocess.DEVNULL)
             for args in (("record", "before"), ("record", "after"), ("compare", "before", "after"))]
-    ok("smoke: record twice + compare exits 0 on the mock (identical prompt size)", all(o.returncode == 0 for o in outs), "\n".join(o.stdout + o.stderr for o in outs)[-600:])
+    ok("smoke: record twice + compare exits 0 on the mock (identical, non-zero prompt size)", all(o.returncode == 0 for o in outs)
+       and re.search(r"prompt [1-9]\d* tokens", outs[0].stdout) is not None, "\n".join(o.stdout + o.stderr for o in outs)[-600:])
+    w.mock_stop()                                      # a dead gateway must be reported, not recorded as 0 tokens
+    dead = subprocess.run([sys.executable, str(REPO / "tools" / "smoke.py"), "record", "dead"], capture_output=True, text=True, env=env, timeout=240, stdin=subprocess.DEVNULL)
+    ok("smoke: a failed request is reported as a failure (exit 1), never recorded as 0 tokens", dead.returncode == 1 and "did not succeed" in dead.stdout, dead.stdout[-300:] + dead.stderr[-200:])
+    w.mock_start()
 
 
 @check("installer: status")

@@ -1,0 +1,5 @@
+# Baseline files that were changed ON PURPOSE after v1.0.0 (one per line: <path inside the v1 pack>  <version>  <why>).
+# tools/check.py fails if a baseline file differs from docs/baseline/v1-SHA256SUMS.txt and is not listed here,
+# so "do not change a baseline file without writing it down" is enforced, not just promised.
+# The hashes in v1-SHA256SUMS.txt never change: tools/pinew.py uses them to recognise a copied (unmodified) v1 on a user's machine.
+extensions/preset.ts  1.1.0  reads the package's config/presets.json as the lowest layer (HANDOFF 5.2: --preset was a silent no-op without a copy in ~/.pi/agent)

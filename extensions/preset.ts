@@ -5,7 +5,8 @@
  * and system prompt instructions. Presets are defined in JSON config files
  * and can be activated via CLI flag, /preset command, or Ctrl+Shift+U to cycle.
  *
- * Config files (merged, project takes precedence):
+ * Config files (merged by preset name, later wins):
+ * - <package>/config/presets.json (shipped with pinew; lowest layer, so `--preset` works without a copy in ~/.pi/agent)
  * - ~/.pi/agent/presets.json (global)
  * - <cwd>/.pi/presets.json (project-local)
  *
@@ -39,7 +40,8 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { CONFIG_DIR_NAME, DynamicBorder, getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -68,11 +70,22 @@ interface PresetsConfig {
  * Project-local presets override global presets with the same name.
  */
 function loadPresets(cwd: string): PresetsConfig {
+	const packagePath = join(dirname(fileURLToPath(import.meta.url)), "..", "config", "presets.json");
 	const globalPath = join(getAgentDir(), "presets.json");
 	const projectPath = join(cwd, CONFIG_DIR_NAME, "presets.json");
 
+	let packagePresets: PresetsConfig = {};
 	let globalPresets: PresetsConfig = {};
 	let projectPresets: PresetsConfig = {};
+
+	// Load the presets shipped inside the package (pinew change: single source, `git pull` updates it)
+	if (existsSync(packagePath)) {
+		try {
+			packagePresets = JSON.parse(readFileSync(packagePath, "utf-8"));
+		} catch (err) {
+			console.error(`Failed to load packaged presets from ${packagePath}: ${err}`);
+		}
+	}
 
 	// Load global presets
 	if (existsSync(globalPath)) {
@@ -94,8 +107,8 @@ function loadPresets(cwd: string): PresetsConfig {
 		}
 	}
 
-	// Merge (project overrides global)
-	return { ...globalPresets, ...projectPresets };
+	// Merge (project overrides global overrides package)
+	return { ...packagePresets, ...globalPresets, ...projectPresets };
 }
 
 interface OriginalState {

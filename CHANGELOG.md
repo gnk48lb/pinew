@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.3.0] - 2026-11-25
+## [1.3.0] - 2026-11-26
 
 Take it back, and see what a turn cost.
 
@@ -12,7 +12,7 @@ Added
 
 prefix: +0 tokens/request (no tool, no system-prompt text; golden fingerprint unchanged). After an `/undo`, one appended message (about 45 tokens) enters the context once, append-only.
 
-## [1.2.0] - 2026-11-25
+## [1.2.0] - 2026-11-26
 
 Start-up tiers. Pick the tier when you start pi (`pi --preset NAME`, or the launcher scripts), not in the middle of a session: a switch costs one cache miss.
 
@@ -28,7 +28,7 @@ Fixed
 
 prefix: +0 tokens/request for sessions without a preset (golden fingerprint unchanged). With a preset, per request vs no preset (mock estimate, 4 chars per token, pi 1.5.0): quick +84, explore -57, deep +65 (the unchanged v1 tiers), review +179. Real-gateway numbers: `python3 tools/measure-tiers.py`.
 
-## [1.1.0] - 2026-11-25
+## [1.1.0] - 2026-11-26
 
 Mechanism release: install, migrate, update, undo and self-check. Nothing the model sees changes.
 

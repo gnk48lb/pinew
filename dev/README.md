@@ -25,7 +25,7 @@ pi install "$PWD" && python3 dev/rpc_commands.py       # 应列出 /preset、5 �
 | `mock_gw.py` | 模拟网关本体（OpenAI 与 Anthropic 两种协议，脚本化的“模型”，模拟前缀缓存）。脚本格式见文件头注释；例子：`example-script-empty.json`（直接回 OK）、`example-script-mcp.json`（按工具表分支走 MCP） |
 | `models.mock.json` | 隔离 agent 目录里的 `models.json`：提供商 `magpie`，模型 `MiniMax-M3.1-Flash`，价格 0.15/0.6/0.015 |
 | `rpc_commands.py` | 用 RPC `get_commands` 列出 pi 实际加载的命令/模板/技能及其来源路径。**不发模型请求，免费**；每次装/迁移后跑一次，重复加载或缺文件一眼可见 |
-| `seed-check.sh` | 2026-11-22 手工做过的 12 项检查的脚本化：包加载、安全带、预设、双装崩溃复现、基线哈希。**是 `tools/check.py`（v1.1）的种子**，已在 pi 1.5.0 上全绿 |
+| `seed-check.sh` | 2026-11-22 手工做过的 12 项检查的脚本化：包加载、安全带、预设、双装崩溃复现、基线哈希。**已并入 `tools/check.py`（v1.1.0），这个脚本现在只是它的包装**（`bash dev/seed-check.sh` = `python3 tools/check.py`） |
 | `env.sh.example` | 沙箱环境变量模板（`dev/env.sh` 已被 `.gitignore`） |
 
 ## 3. 复现“双装崩溃”（HANDOFF §5.1）

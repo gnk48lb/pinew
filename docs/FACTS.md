@@ -97,6 +97,10 @@
 | F10 | `pi install git:github.com/gnk48lb/pinew` 三种写法都装得上：`@<完整提交号>`（输出 `HEAD is now at 5a343e4`）、`@main`、不带 ref；`pi list` 列出；克隆在 `$PI_CODING_AGENT_DIR/git/github.com/gnk48lb/pinew`。pi 的文档（`docs/packages.md`）：git 的 tag 和提交号是 pinned，包更新不会移动已配置的 ref，分支则跟着走。`@v1.x.y` 没法测（远端没有 tag，见 F11）；带斜杠的分支名没测 | S11-24 [沙箱，pi 1.5.0，隔离的 HOME 和 agent 目录，n=3（各 1 次）] |
 | F11 | **云端会话（Claude Code on the web）的 GitHub 代理**：拒绝删分支和推**非分支**（tag），不限制能更新哪个分支（所以可直接推 `main`）；GraphQL 一律 403（`gh pr`/`gh issue` 不可用，REST 的 `gh api repos/{owner}/{repo}/…` 可以）；只服务挂到会话上的仓库 | 文档 `code.claude.com/docs/en/cloud-environments.md` “GitHub proxy”（11-24 读）；实测：推 `main` 成功，推带注解的 `v1.0.0` → `POST git-receive-pack` 403，n=4 [git 2.43.0，沙箱，`gnk48lb/pinew`] |
 | F12 | **用户的新账号是免费版（11-24）**：没有云端会话（官方文档：云端会话属 Pro/Max/Team，奖励额度只给 Pro/Max；Engadget 2026-06-03：免费版不能用 Claude Code），普通聊天的新会话回复“没有 add_repo 工具”，推不了 GitHub。沙箱对 github.com 在 Cowork 的虚拟机里是“只能下载”（`git clone/fetch/pull` 可以；`git push`、SSH、LFS 被拦）；普通聊天的沙箱没核实。额度：约每 5 小时十几到几十条消息（Engadget 转述，没核实） | `claude.com/docs/cowork/guide/network-access`、`support.claude.com/en/articles/17152539`、Engadget 2026-06-03；用户 11-24 贴的新会话首条回复 |
+| F13 | `pi install <本地路径>` 往 `settings.json` 的 `packages` 里写**相对 agent 目录的路径**（例 `../../../home/claude/pinew`）；重复装只留一条；`pi remove` 后留下 `"packages": []`；`pi list` 打印条目和解析后的绝对路径。`pinew.py` 直接写同一个字段（`os.path.relpath(repo, agent)`），`check.py` 比对它和 pi 自己写的一致 | S11-25 [沙箱，pi 1.5.0，隔离 agent 目录，n=1 每种] |
+| F14 | 扩展里 `fileURLToPath(import.meta.url)` 在 pi 1.5.0 的加载器下可用：`preset.ts` 读到包内的 `config/presets.json`，agent 目录里**没有** `presets.json` 时 `--preset explore`（只读四件套 + READ-ONLY）和 `--preset deep`（high、DEEP MODE）都生效 | S11-25 [mock，pi 1.5.0，n=1 每个，`tools/check.py`] |
+| F15 | 全新安装 pinew 后，发给模型的 system + tools 的 sha256 与“复制式 v1”**完全相同**（system 3,375 字符 + tools 2,952 字符 ≈ 1,601 token，按 4 字符/token 估）：包搬家的前缀代价是 +0。真网关上的对应检查是 `tools/smoke.py compare before after`（用户跑） | S11-25 [mock，pi 1.5.0，n=1，`tools/golden/request.json`] |
+| F16 | pi 首次运行会在 agent 目录里自己建 `auth.json`（`{}`，权限 600）和 `models-store.json`；比较“安装前后目录是否逐字节相同”时要把安装前的快照放在 pi 第一次跑过之后，或排除这两个文件（`check.py` 两样都做了） | S11-25 [沙箱，pi 1.5.0] |
 
 ## G. 预设与 MCP（L6，n=5–8）[MM]
 

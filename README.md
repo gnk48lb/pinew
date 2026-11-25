@@ -6,9 +6,19 @@ pinew 是给 pi（pi.dev 终端 coding agent）做的定制包：在用户自己
 
 ## 状态
 
-- 当前版本 **v1.0.0** = 实测过的 v1（字节级原样，`docs/baseline/`）+ pi 包外壳。pi 1.5.0 上验证过包能加载。
-- **v1.1.0（安装/迁移/退回 + 自检）还没做。在它做好之前，不要在已经用 `install_v1.py` 复制安装过 v1 的机器上执行 `pi install`**：pi 会因为 `--preset` 标志冲突直接起不来（`pi -ne` 可恢复）。详见 `docs/HANDOFF.md` §5。
-- 下一步、已验证/未验证的东西：`docs/STATE.md`。
+- 当前版本 **v1.1.0**：在 v1.0.0（实测过的 v1，字节级原样，`docs/baseline/`）之上加了**安装/迁移/更新/退回/自检**（`tools/pinew.py`、`tools/check.py`、`tools/smoke.py`）；模型看到的前缀与 v1 完全相同（+0）。下一步看 `docs/STATE.md`。
+
+## 安装 / 升级 / 退回 / 出问题怎么办
+
+```bash
+python3 ~/pinew/tools/pinew.py install --dry-run   # 先看计划（只读）
+python3 ~/pinew/tools/pinew.py install             # 装好：清掉复制式 v1、登记包、放 AGENTS.md、合并设置（每步可退）
+python3 ~/pinew/tools/pinew.py status              # 现在装了什么、和仓库差在哪（只读）；doctor 再验一遍 pi 真的加载了什么
+python3 ~/pinew/tools/pinew.py update --from auto  # 升级：先把新的 pinew-*.tar.gz 下载到 Windows 的 Downloads；有 git 就直接 update
+python3 ~/pinew/tools/pinew.py undo                # 退回最近一次安装/同步；代码退回：update --from ~/pinew.prev-<时间> --allow-downgrade
+```
+
+pi 起不来：`pi -ne` 能进去（不加载扩展），然后跑 `doctor`；或直接 `pinew.py undo`。改过的 `AGENTS.md`/设置只会被提示，不会被覆盖。
 
 ## v1.0.0 里有什么
 
@@ -29,8 +39,8 @@ pinew 是给 pi（pi.dev 终端 coding agent）做的定制包：在用户自己
 docs/      HANDOFF（交接，先读）· STATE（停在哪）· ROADMAP（排期与验收）· FACTS（硬结论表）· FRICTION（用着别扭的地方）· OLD-REPO-MAP · OPENING_PROMPT · baseline/（v1 基线与哈希）
 extensions/ skills/ prompts/     pi 包资源（package.json 的 pi 清单指向这里）
 config/    AGENTS.md · settings.json · presets.json（不是包资源，要由安装器放进 ~/.pi/agent/）
-tools/     collect-state.py（只读体检）· verify-baseline.py · real-gateway/（在真网关上看 pi 的完整请求体）· legacy/（v1 的旧安装器）
-dev/       沙箱开发环境：模拟网关、RPC 列命令、seed-check.sh（12 项检查）
+tools/     pinew.py（装/迁移/更新/退回/体检）· check.py（回归闸，沙箱一条命令）· smoke.py（真机冒烟）· collect-state.py（只读体检）· verify-baseline.py · golden/ · real-gateway/（在真网关上看 pi 的完整请求体）· legacy/（v1 的旧安装器）
+dev/       沙箱开发环境：模拟网关、RPC 列命令（seed-check.sh 已并入 tools/check.py）
 labs/      八节课的实验脚本与冻结评分脚本（模板，不用重做）
 bench/     回归评测台 arena v0.3（重；里程碑时当回归闸）
 experimental/  不在 v1 里的东西（edit-fidelity.ts）

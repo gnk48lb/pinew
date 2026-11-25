@@ -32,11 +32,13 @@
 
 实测过的 v1 字节级原样（哈希 `docs/baseline/v1-SHA256SUMS.txt`）+ pi 包外壳（`package.json`）。在沙箱的 pi 1.5.0 上验证过：包能加载（`/preset`、5 个提示模板、2 个技能），安全带拦得住 `rm -rf old`。**还没装进用户的 WSL；而且装的话会撞上双装崩溃（HANDOFF §5.1）。**
 
-### v1.1.0 机制：能装、能退、能自检　〔P0，第一件事〕
+### v1.1.0 机制：能装、能退、能自检　✔ 2026-11-25 已做完（沙箱验收全绿；用户真机步骤见 STATE）
 
 用户感觉到的：**一条命令装好/升级/退回；装完行为和以前一样。**
 
-范围：
+**实际交付与原计划的差别**（沙箱，`python3 tools/check.py` 全绿）：①包的登记直接改 `settings.json` 的 `packages`（和 `pi install` 写的形式一致，F13），不再调用 `pi install`——这样登记、两个设置键、撤销都在**一次原子写**里，`undo` 逐字节还原；`doctor` 再用 `pi list` + RPC `get_commands` 验证；②没有“同步”子命令：`install` 本身幂等，就是同步（`update` 之后自动再跑一次）；③`update --from auto|文件|目录`（附件模式）和 `update`/`--to`（git，只认 `Release vX.Y.Z` 提交或 tag）都做了；④`tools/smoke.py record/compare` 是真机冒烟。
+
+范围（原计划，留作对照）：
 - `tools/pinew.py`：`status`（只读：装了什么、和基线差在哪）· `install [--dry-run]`（迁移 + 装包 + 放置配置）· `undo`。**在 `tools/legacy/install_v1.py` 的骨架上改**（先检查再动手、`--dry-run`、先写 MANIFEST、原子写入、读回核对、只撤自己装的、不碰 `models.json`/`auth.json`/`sessions/`）。
 - 迁移规则（HANDOFF §5.1 的双装崩溃是死穴）：对 v1 的 12 个文件逐个比对基线哈希——一致 → 删掉复制品；被改过 → 搬进备份并提示；用户自己加的文件 → 不碰；**只按文件名精确动手，绝不整目录删**（`~/.pi/agent/` 同时是托管安装的根）。然后 `pi install <本地路径>`，再放置 `AGENTS.md`、合并 `settings.json`。
 - **缺 `presets.json` 时 `--preset` 静默无效**（HANDOFF §5.2）：优先让 `preset.ts` 把包内 `config/presets.json` 当最底层默认读（单一来源，`git pull` 即生效）；做不到再让安装器放置。这是对基线文件 `preset.ts` 的**有意改动**，写进 CHANGELOG。

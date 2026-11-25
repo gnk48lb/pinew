@@ -10,7 +10,7 @@
 - **推进规则（用户 11-23 定的，最重要的一条）**：**没有“先用一两周、攒出摩擦再做”的门槛。**他是个懒人（原话），不想拿半成品硬当主力熬着，要你先主动把 pinew 打磨到顺手、靠谱，他再重度上手。所以：按 `ROADMAP.md` 的顺序 v1.1 → v1.2 → v1.3 → v1.4 → v1.5 → v2.0 → v3 以后**连续推进**，他没报摩擦也**不停下来等**；他报了摩擦就记进 `FRICTION.md` 并**插队**；验收看可测的标准（`check.py`、mock、真网关量一次、真机一条冒烟命令），**不看“他用了多久”**；他全力配合（跑命令、贴输出、二选一），需要就直接要，把要他做的事合并成一条。只有两种情况停下来等他：要他拍板的事，或要他在 WSL 里跑一条命令才能继续的验证——结束这一轮前先把不依赖他的活做完。完整规则见 `ROADMAP.md` 开头。
 - **起点**：本仓库 `v1.0.0` = 实测过的 v1 **字节级原样**（旧文档里叫“v1.2”，哈希见 `docs/baseline/v1-SHA256SUMS.txt`）+ 一层 pi 包的外壳。v1 在 DeepSeek 时代的评测里“没测出伤害，也没测出收益”（FACTS §J），所以后面的改进靠**每版的可测验收 + 真机冒烟 + 他随时报的摩擦（插队）**，不靠比赛。
 - **节奏**：轻快务实。小步、能装、能回滚；不再冻结 v1，不再默认写预测登记。只守四条（§4）：缓存前缀只追加、数字带标签、小步提交+CHANGELOG+STATE、基本验证。
-- **第一件事**：`ROADMAP.md` 的 v1.1（安装器/迁移器 + 自检）。**在它做好之前，不要让用户在已装旧版 v1 的 WSL 上 `pi install`——pi 会直接起不来**（§5 第 1 条，已实测）。
+- **第一件事（11-25 已做完 v1.1.0）**：`tools/pinew.py`（装/迁移/更新/退回/体检）、`tools/check.py`（回归闸）、`tools/smoke.py`（真机冒烟）。**别再让用户手动 `pi install`；一律走 `pinew.py install`**（它会先清掉复制式 v1，否则 pi 起不来，§5 第 1 条）。接下来按 `STATE.md` 的“下一步”。
 
 ## 1. 你接手的东西：v1 里有什么
 
@@ -65,8 +65,8 @@ v1 明显的短板（用户的原话：“底座稳，但东西精简、配置�
 
 ## 5. 踩坑清单（都是实测过的；括号里是范围/证据）
 
-1. **双装会让 pi 起不来**：`~/.pi/agent/extensions/` 里有复制的 v1 扩展，再 `pi install` pinew，启动报 `Failed to load extension … Flag "--preset" conflicts`，退出码 1；`pi -ne`（不加载扩展）可进。迁移必须先清掉复制的文件再装包。另外复制的 `prompts/`、`skills/` 会**静默盖住**包里同名文件（用户目录优先），改了包里的提示模板却不生效。（pi 1.5.0，沙箱 11-22）
-2. **缺 `presets.json` 时 `--preset explore` 静默无效**：工具照旧四件套、没有 READ-ONLY 指令，也没有任何报错。`preset.ts` 不会读包内的 `config/presets.json`，所以要么安装器把它放进 `~/.pi/agent/`，要么改 `preset.ts` 多读一层包内默认。（pi 1.5.0，沙箱 11-22）
+1. **双装会让 pi 起不来**（**v1.1.0 起由 `tools/pinew.py install` 处理，`check.py` 覆盖**）：`~/.pi/agent/extensions/` 里有复制的 v1 扩展，再 `pi install` pinew，启动报 `Failed to load extension … Flag "--preset" conflicts`，退出码 1；`pi -ne`（不加载扩展）可进。迁移必须先清掉复制的文件再装包。另外复制的 `prompts/`、`skills/` 会**静默盖住**包里同名文件（用户目录优先），改了包里的提示模板却不生效。（pi 1.5.0，沙箱 11-22）
+2. **缺 `presets.json` 时 `--preset explore` 静默无效**（**v1.1.0 已修**：`preset.ts` 读包内 `config/presets.json`，FACTS F14）：工具照旧四件套、没有 READ-ONLY 指令，也没有任何报错。`preset.ts` 不会读包内的 `config/presets.json`，所以要么安装器把它放进 `~/.pi/agent/`，要么改 `preset.ts` 多读一层包内默认。（pi 1.5.0，沙箱 11-22）
 3. **`presets.json` 里省略的字段 = 保持上一个预设的值**（只有 `instructions` 跟随当前预设）。例：explore 没写 model，切到它不会换模型。（第 6 课）
 4. **预设的 `tools` 白名单会把 MCP 工具一并关掉**（`--tools` 白名单同时管内置、扩展、MCP 工具）；开局 `--preset` 时 MCP 工具还在（原因没查），会话中途 `/preset` 才关，系统提示里的 `mcp_servers` 段也跟着消失。办法三选一：在预设的 `tools` 里点名入口（`codemode` 或 `tool_search`；direct 方式要把工具名写全）；开局就选好预设；让 `preset.ts` 的 `tools` 支持 `+名字`/`-名字`（pi 的 `--tools` 文档里有这种相对写法，没在预设里试过）。读 `preset.ts` 源码 [src]：它用 `pi.setActiveTools(validTools)` 整体替换工具表，所以 MCP 入口会被一起关掉。这是旧路线图里唯一的“预设”候选，在 `ROADMAP.md` 里归 v1.2.0；动手前先写下验收。（第 6 课，n=5–8）
 5. **根目录的 `CLAUDE.md`/`AGENTS.md` 会被 pi 读进系统提示，`.claude/CLAUDE.md` 不会**（pi 1.5.0，沙箱 11-22）。所以别在仓库根放，也别把实验的 cwd 设在仓库根。

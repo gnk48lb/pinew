@@ -30,14 +30,14 @@ def load():
         return {}
 
 
-def record(label, prompt, tools):
+def run_first(prompt, tools, extra=()):
+    """One tiny request through the user's real setup; returns the usage of the first assistant message (dict) or raises RuntimeError."""
     pi = shutil.which("pi")
     if not pi:
-        print("pi was not found on PATH")
-        return 2
+        raise RuntimeError("pi was not found on PATH")
     CWD.mkdir(parents=True, exist_ok=True)
     ver = subprocess.run([pi, "--version"], capture_output=True, text=True).stdout.strip().splitlines()[-1:] or ["?"]
-    cmd = [pi, "-p", prompt, "--mode", "json", "--no-session", "--thinking", "low"] + (["--tools", tools] if tools else [])
+    cmd = [pi, "-p", prompt, "--mode", "json", "--no-session", "--thinking", "low"] + (["--tools", tools] if tools else []) + list(extra)
     t0 = time.time()
     r = subprocess.run(cmd, cwd=str(CWD), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=240)
     first = None
@@ -50,14 +50,23 @@ def record(label, prompt, tools):
             first = ev["message"]
             break
     if not first or not first.get("usage"):
-        print("no usage found in pi's output (exit %s). stderr tail:\n%s" % (r.returncode, r.stderr[-600:]))
-        return 1
+        raise RuntimeError("no usage found in pi's output (exit %s). stderr tail:\n%s" % (r.returncode, r.stderr[-600:]))
     u = first["usage"]
     cost = u.get("cost")
-    rec = {"label": label, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "pi": ver[0], "model": first.get("model"), "input": u.get("input", 0),
+    rec = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "pi": ver[0], "model": first.get("model"), "input": u.get("input", 0),
            "cacheRead": u.get("cacheRead", 0), "cacheWrite": u.get("cacheWrite", 0), "output": u.get("output", 0),
-           "cost": cost.get("total") if isinstance(cost, dict) else cost, "seconds": round(time.time() - t0, 1), "tools": tools}
+           "cost": cost.get("total") if isinstance(cost, dict) else cost, "seconds": round(time.time() - t0, 1), "tools": tools, "args": list(extra)}
     rec["prompt_tokens"] = rec["input"] + rec["cacheRead"] + rec["cacheWrite"]
+    return rec
+
+
+def record(label, prompt, tools):
+    try:
+        rec = run_first(prompt, tools)
+    except RuntimeError as e:
+        print(e)
+        return 1
+    rec["label"] = label
     data = load()
     data[label] = rec
     STORE.parent.mkdir(parents=True, exist_ok=True)

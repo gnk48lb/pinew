@@ -38,7 +38,8 @@ import pinew  # noqa: E402
 PI = os.environ.get("PI_BIN") or shutil.which("pi")
 BASELINE_COMMIT = "8e9114f"                    # "Baseline v1.0.0": the measured v1 pack, byte for byte
 GOLDEN = REPO / "tools" / "golden" / "request.json"
-THINKING_CLI_WINS = False                      # flipped to True by v1.2 when `--preset X --thinking Y` honours the flag (FACTS G7)
+THINKING_CLI_WINS = True                       # v1.2: `--preset X --thinking Y` honours the flag (FACTS G7); False = the v1.0/v1.1 behaviour
+LEVEL_BUDGET = {"low": 2048, "medium": 8192, "high": 16384}   # budget_tokens pi sends for each level (mock run, pi 1.5.0)
 
 RESULTS = []
 CHECKS = []
@@ -184,6 +185,35 @@ class World:
                            capture_output=True, text=True, timeout=240, env=dict(os.environ, PI_CODING_AGENT_DIR=str(a), PI_OFFLINE="1"))
         return p, [r.get("body", r) for r in self.rows_since(before)]
 
+    def rpc(self, a, prompts, timeout=60):
+        """One `pi --mode rpc` process; each prompt is sent after the previous one finished (slash commands wait for their response).
+        Returns the tool-name list of every model request that was made."""
+        self.script.write_text('{"steps":[],"final":"OK"}')
+        before = self.nlines()
+        p = subprocess.Popen([PI, "--mode", "rpc", "--no-session"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             cwd=str(self.cwd), env=dict(os.environ, PI_CODING_AGENT_DIR=str(a), PI_OFFLINE="1"))
+        try:
+            for i, msg in enumerate(prompts):
+                p.stdin.write(json.dumps({"id": str(i), "type": "prompt", "message": msg}) + "\n")
+                p.stdin.flush()
+                want = "response" if msg.startswith("/") else "agent_end"
+                deadline = time.time() + timeout
+                while time.time() < deadline:
+                    line = p.stdout.readline()
+                    if not line:
+                        break
+                    try:
+                        ev = json.loads(line)
+                    except ValueError:
+                        continue
+                    if ev.get("type") == want:
+                        break
+                if want == "response":
+                    time.sleep(1)
+        finally:
+            p.kill()
+        return [sorted(t["name"] for t in r.get("body", r).get("tools", [])) for r in self.rows_since(before)]
+
     def fresh(self):
         """A brand-new agent dir with pinew installed (shared by the read-only checks)."""
         if self._fresh is None:
@@ -243,6 +273,11 @@ def c_presets(w):
     got = (rows[-1].get("thinking") or {}).get("budget_tokens") if rows else None
     want = 2048 if THINKING_CLI_WINS else 16384
     ok("presets: --preset deep --thinking low sends %d (%s)" % (want, "the command line wins" if THINKING_CLI_WINS else "known pitfall FACTS G7: the preset wins"), got == want, "got %s" % got)
+    if THINKING_CLI_WINS:
+        p, rows = w.pi(a, ["--preset", "explore", "--thinking", "high"])
+        ok("presets: --preset explore --thinking high sends 16384 (the flag raises the preset's low)", rows and (rows[-1].get("thinking") or {}).get("budget_tokens") == 16384)
+        p, rows = w.pi(a, ["--model", "magpie/MiniMax-M3.1-Flash:high", "--preset", "explore"])
+        ok("presets: --model name:high also counts as an explicit thinking level and beats the preset", rows and (rows[-1].get("thinking") or {}).get("budget_tokens") == 16384)
 
 
 @check("gate")
@@ -300,6 +335,47 @@ def c_golden(w, update=False):
     ok("golden: system+tools equal tools/golden/request.json (else: intended? --update-golden and write `prefix:` in CHANGELOG)",
        cur["sha256"] == g["current"]["sha256"], "was %d tokens, now %d" % (g["current"]["approx_tokens"], cur["approx_tokens"]))
     ok("golden: the copied v1 still produces the recorded baseline request", v1["sha256"] == g["v1_copied"]["sha256"])
+
+
+@check("tiers")
+def c_tiers(w):
+    a = w.fresh()
+    tiers = json.loads((REPO / "config" / "presets.json").read_text())
+    ok("tiers: config/presets.json has quick, explore, deep, review, each with a description", {"quick", "explore", "deep", "review"} <= set(tiers)
+       and all(t.get("description") for t in tiers.values()), list(tiers))
+    base = fp_of(w, a)
+    for name, t in tiers.items():
+        p, rows = w.pi(a, ["--preset", name])
+        b = rows[-1] if rows else {}
+        got = sorted(x["name"] for x in b.get("tools", []))
+        ok("tiers: --preset %s -> tools %s, its instruction text is in the system prompt, thinking %s" % (name, ",".join(sorted(t["tools"])), t["thinkingLevel"]),
+           got == sorted(t["tools"]) and t["instructions"] in sysblob(b) and (b.get("thinking") or {}).get("budget_tokens") == LEVEL_BUDGET[t["thinkingLevel"]],
+           "tools %s budget %s" % (got, (b.get("thinking") or {}).get("budget_tokens")))
+        if rows and base:
+            d = w.fingerprint(rows[0], a)["approx_tokens"] - base["approx_tokens"]
+            print("      info: tier %-8s %+5d tokens/request vs no preset (mock estimate, 4 chars per token)" % (name, d))
+            if name == "quick":
+                ok("tiers: quick costs at most 150 tokens/request over the default (ROADMAP v1.2 discipline)", d <= 150, "%+d" % d)
+
+
+@check("mcp")
+def c_mcp(w):
+    if not shutil.which("node"):
+        print("SKIP  mcp: node is not on PATH")
+        return
+    a = w.agent("mcp")
+    w.pinew(a, "install")
+    (a / "mcp.json").write_text(json.dumps({"mcpServers": {"mini": {"command": "node", "args": [str(REPO / "labs" / "lesson6" / "mcp" / "mini_mcp.js")],
+                                                                      "env": {"MINI_MCP_TOOLS": "3"}, "exposure": "direct"}}}))
+    reqs = w.rpc(a, ["hi", "/preset explore", "hi again"])
+    t1 = [t for t in (reqs[0] if reqs else []) if t.startswith("mcp__mini__")]
+    ok("mcp: the harness sees the 3 direct MCP tools in the first request", len(t1) == 3, reqs[:1])
+    t2 = reqs[1] if len(reqs) > 1 else []
+    ok("mcp: a mid-session /preset explore keeps the MCP tools and swaps the built-ins (FACTS G3 fixed)",
+       len([t for t in t2 if t.startswith("mcp__mini__")]) == 3 and {"find", "grep", "ls", "read"} <= set(t2) and not {"bash", "edit", "write"} & set(t2), t2)
+    p, rows = w.pi(a, ["--preset", "explore"])
+    t3 = sorted(x["name"] for x in rows[-1].get("tools", [])) if rows else []
+    ok("mcp: --preset explore at startup also keeps the MCP tools", len([t for t in t3 if t.startswith("mcp__mini__")]) == 3 and "grep" in t3, t3)
 
 
 # ---------------------------------------------------------------------------------------------------------- hygiene
@@ -564,6 +640,35 @@ def c_inst_refuse(w):
     a3 = w.dir / "agents" / "nonexistent"
     rc, out = w.pinew(a3, "install")
     ok("installer/refuse: a missing agent dir is not created without --create", rc == 2 and not a3.exists(), out[-300:])
+
+
+@check("installer: launchers")
+def c_inst_launchers(w):
+    a = w.agent("i-launch")
+    bd = w.dir / "bin"
+    bd.mkdir()
+    (bd / "pe").write_text("#!/bin/sh\necho somebody else's pe\n")
+    t0, b0 = w.tree(a), sorted(os.listdir(str(bd)))
+    rc, out = w.pinew(a, "--bin-dir", str(bd), "install", "--launchers", "--dry-run")
+    ok("installer/launchers: --dry-run lists pq, pd and prv, skips the foreign pe, and writes nothing",
+       rc == 0 and all(x in out for x in ("/pq", "/pd", "/prv")) and "pe skipped" in out and sorted(os.listdir(str(bd))) == b0 and w.tree(a) == t0, out[-500:])
+    rc, out = w.pinew(a, "--bin-dir", str(bd), "install", "--launchers")
+    ok("installer/launchers: install writes three executable scripts and leaves the foreign pe alone", rc == 0
+       and all(os.access(str(bd / n), os.X_OK) for n in ("pq", "pd", "prv")) and (bd / "pe").read_text().startswith("#!/bin/sh\necho somebody")
+       and 'exec pi --preset quick "$@"' in (bd / "pq").read_text(), out[-500:])
+    env = dict(os.environ, PI_CODING_AGENT_DIR=str(a), PI_OFFLINE="1", PATH=os.path.dirname(PI) + os.pathsep + os.environ.get("PATH", ""))
+    w.script.write_text('{"steps":[],"final":"OK"}')
+    before = w.nlines()
+    subprocess.run([str(bd / "pq"), "-p", "hi", "--mode", "json", "--no-session"], cwd=str(w.cwd), env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+    rows = w.rows_since(before)
+    ok("installer/launchers: running `pq` really starts pi with the quick preset", rows and "QUICK MODE" in sysblob(rows[-1].get("body", rows[-1])))
+    rc, out = w.pinew(a, "--bin-dir", str(bd), "status", "--json")
+    ok("installer/launchers: status reports them", json.loads(out)["launchers"] == {"pq": "ok", "pd": "ok", "prv": "ok"}, out[-300:])
+    rc, out = w.pinew(a, "--bin-dir", str(bd), "install")
+    ok("installer/launchers: a later plain install keeps them and has nothing to do", rc == 0 and "Everything is up to date" in out, out[-300:])
+    (a / "auth.json").unlink()                    # pi creates it on its first run (FACTS F16); not ours, not part of the comparison
+    rc, out = w.pinew(a, "--bin-dir", str(bd), "undo")
+    ok("installer/launchers: undo removes the scripts it wrote and only those", rc == 0 and sorted(os.listdir(str(bd))) == b0 and w.tree(a) == t0, out[-400:])
 
 
 @check("smoke")

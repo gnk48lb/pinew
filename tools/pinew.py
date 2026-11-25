@@ -52,6 +52,9 @@ MIGRATE = {
 }
 PLACE = {"AGENTS.md": "config/AGENTS.md"}      # placed with a hash record; never overwritten when the user edited it
 SETTINGS_SRC = "config/settings.json"          # the keys pinew owns in ~/.pi/agent/settings.json
+# optional launcher scripts (`install --launchers`): name -> preset. `pr` (coreutils) and `pv` (pipe viewer) are deliberately not used;
+# a name that already resolves to some other command is skipped, never shadowed.
+LAUNCHERS = {"pq": "quick", "pe": "explore", "pd": "deep", "prv": "review"}
 STATE_DIR = ".pinew"
 TMP_PREFIX = ".pinewtmp-"
 MANIFEST = "MANIFEST.json"
@@ -123,6 +126,11 @@ def parse_json_file(path, what="file"):
     return obj
 
 
+def launcher_bytes(tier):
+    return ("#!/bin/sh\n# pinew launcher (installed by pinew.py install --launchers; `pinew.py undo` removes it): pi with the '%s' preset.\n"
+            "exec pi --preset %s \"$@\"\n" % (tier, tier)).encode("utf-8")
+
+
 def settings_bytes(obj):
     return (json.dumps(obj, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
@@ -136,6 +144,7 @@ class Ctx:
         self.state_dir = self.agent / STATE_DIR
         self.state_file = self.state_dir / "state.json"
         self.settings = self.agent / "settings.json"
+        self.bin_dir = Path(os.environ.get("PINEW_BIN_DIR") or os.path.join("~", ".local", "bin")).expanduser()
 
 
 def resolve_agent(args):
@@ -352,7 +361,7 @@ def classify_registration(ctx, cur_settings):
 
 
 # ------------------------------------------------------------------------------------------------ plan
-def make_plan(ctx, create=False):
+def make_plan(ctx, create=False, launchers=False):
     """Read-only. Returns {"ops", "notes", "problems", "state_after", ...}; nothing is written."""
     plan = {"ops": [], "notes": [], "problems": [], "info": []}
     if not is_pinew_repo(ctx.repo):
@@ -445,6 +454,37 @@ def make_plan(ctx, create=False):
         entry = os.path.relpath(str(ctx.reg), str(ctx.agent))
         plan["ops"].append({"op": "settings", "keys": keys, "adopt": adopt, "register": register, "entry": entry,
                             "existed": ctx.settings.is_file(), "had_packages": "packages" in cur_settings})
+    # 4. optional launcher scripts (kept in sync once they were installed)
+    if launchers or st.get("launchers"):
+        tiers = parse_json_file(ctx.repo / "config" / "presets.json", "config/presets.json")
+        bd = ctx.bin_dir
+        if not bd.is_dir():
+            plan["notes"].append("launchers skipped: %s does not exist" % bd)
+        else:
+            for name, tier in LAUNCHERS.items():
+                if tier not in tiers:
+                    continue
+                want, dst = sha_bytes(launcher_bytes(tier)), bd / name
+                rec = (st.get("launchers") or {}).get(name)
+                if dst.is_symlink() or dst.is_dir():
+                    plan["notes"].append("launcher %s skipped: %s is a link or folder" % (name, dst))
+                elif not dst.exists():
+                    other = shutil.which(name)
+                    if other:
+                        plan["notes"].append("launcher %s skipped: a command of that name already exists (%s)" % (name, other))
+                    elif not rec or launchers:
+                        plan["ops"].append({"op": "launcher", "name": name, "tier": tier, "path": str(dst), "sha": want, "mode": "add"})
+                    else:
+                        plan["notes"].append("launcher %s was installed earlier but is gone: not recreated" % name)
+                else:
+                    cur = sha_file(dst)
+                    if cur == want:
+                        if rec != want:
+                            plan["ops"].append({"op": "adopt_launcher", "name": name, "sha": want})
+                    elif rec and cur == rec:
+                        plan["ops"].append({"op": "launcher", "name": name, "tier": tier, "path": str(dst), "sha": want, "mode": "replace", "old_sha": cur})
+                    else:
+                        plan["notes"].append("launcher %s skipped: %s exists and is not pinew's" % (name, dst))
     # state after
     after = json.loads(json.dumps(st))
     after["schema"] = 1
@@ -456,6 +496,8 @@ def make_plan(ctx, create=False):
         elif op["op"] == "settings":
             after.setdefault("settings", {}).update({k: v["new"] for k, v in op["keys"].items()})
             after["settings"].update(op["adopt"])
+        elif op["op"] in ("launcher", "adopt_launcher"):
+            after.setdefault("launchers", {})[op["name"]] = op["sha"]
     plan["state_after"] = after
     return plan
 
@@ -472,6 +514,9 @@ def zh_plan_summary(plan):
         parts.append("设置 %d 个 settings 键" % len(st["keys"]))
     if any(o["op"] == "place" for o in plan["ops"]):
         parts.append("放置/更新 AGENTS.md")
+    n_l = sum(1 for o in plan["ops"] if o["op"] == "launcher")
+    if n_l:
+        parts.append("写 %d 个启动脚本（%s）" % (n_l, " ".join(o["name"] for o in plan["ops"] if o["op"] == "launcher")))
     if not parts:
         parts.append("没有要改的文件，只记账")
     extra = "；另有 %d 条提醒（上面 note: 开头的行）" % len(plan["notes"]) if plan["notes"] else ""
@@ -495,6 +540,10 @@ def show_plan(ctx, plan, dry):
             say("  %-9s %s  (%s)" % (LABELS[k], op["rel"], "new file" if op["mode"] == "add" else "replace the older pinew version; old one is backed up"))
         elif k == "adopt":
             say("  %-9s %s is already identical to the repo's; remembered as pinew's" % (LABELS[k], op["rel"]))
+        elif k == "launcher":
+            say("  %-9s %s  ->  pi --preset %s" % ("launcher", op["path"], op["tier"]))
+        elif k == "adopt_launcher":
+            say("  %-9s launcher %s is already pinew's; remembered" % ("record", op["name"]))
         elif k == "settings":
             parts = []
             if op["register"]:
@@ -572,6 +621,12 @@ def apply_plan(ctx, plan):
             if op["mode"] == "replace":
                 copy_atomic(dst, tx / "files" / op["rel"])
             write_atomic(dst, (ctx.repo / op["src"]).read_bytes(), like=dst)
+        elif k == "launcher":
+            dst = Path(op["path"])
+            if op["mode"] == "replace":
+                copy_atomic(dst, tx / "files" / ("launcher-" + op["name"]))
+            write_atomic(dst, launcher_bytes(op["tier"]))
+            os.chmod(str(dst), 0o755)
         elif k == "settings":
             if op["existed"]:
                 copy_atomic(ctx.settings, tx / "files" / "settings.json")
@@ -606,6 +661,10 @@ def verify_plan(ctx, plan):
             p = ctx.agent / op["rel"]
             if not p.is_file() or sha_file(p) != op["sha"]:
                 bad.append("%s does not read back as expected" % op["rel"])
+        elif k == "launcher":
+            p = Path(op["path"])
+            if not p.is_file() or sha_file(p) != op["sha"] or not os.access(str(p), os.X_OK):
+                bad.append("launcher %s does not read back as expected" % op["name"])
         elif k == "settings":
             try:
                 obj = parse_json_file(ctx.settings, "settings.json")
@@ -663,6 +722,20 @@ def undo_tx(ctx, tx, dry):
                         target.unlink()
             elif target.exists():
                 say("  keep          %s: you changed it after pinew placed it" % rel)
+        elif k == "launcher":
+            target = Path(op["path"])
+            if target.is_file() and sha_file(target) == op["sha"]:
+                bk = d / "files" / ("launcher-" + op["name"])
+                if op["mode"] == "replace" and bk.is_file():
+                    say("  restore       launcher %s" % op["name"])
+                    if not dry:
+                        restore_file(bk, target)
+                elif op["mode"] == "add":
+                    say("  remove        launcher %s" % op["name"])
+                    if not dry:
+                        target.unlink()
+            elif target.exists():
+                say("  keep          launcher %s: you changed it after pinew wrote it" % op["name"])
         elif k == "settings" and (op["keys"] or op["register"]):
             undo_settings(ctx, man, op, d, dry)
     if not dry:
@@ -823,6 +896,8 @@ def gather_status(ctx):
     d["transactions"] = [{"time": t["name"], "state": t["man"].get("state"), "undone": t["undone"], "pinew": t["man"].get("pinew"),
                           "ops": len(t["man"].get("ops", []))} for t in transactions(ctx)]
     d["installed_version"] = st.get("version")
+    d["launchers"] = {n: ("ok" if (ctx.bin_dir / n).is_file() and sha_file(ctx.bin_dir / n) == h else "changed-or-missing")
+                      for n, h in (st.get("launchers") or {}).items()}
     return d
 
 
@@ -854,6 +929,8 @@ def print_status(d):
         say("placed       : %-14s %s" % (k, PLACED_WORDS[v]))
     for k, v in d["settings"].items():
         say("settings.json: %-24s %s" % (k, SETTING_WORDS[v]))
+    if d.get("launchers"):
+        say("launchers    : %s" % ", ".join("%s (%s)" % kv for kv in d["launchers"].items()))
     for t in d["transactions"]:
         say("transaction  : %s  pinew %s  %s%s" % (t["time"], t["pinew"], t["state"], "  (undone)" if t["undone"] else ""))
     for p in d["problems"]:
@@ -988,9 +1065,9 @@ def swap_repo(repo, staged):
     return prev
 
 
-def reexec_install(repo, dest, extra=()):
+def reexec_install(repo, dest, extra=(), bin_dir=None):
     os.chdir(str(Path.home()))                                                 # the old cwd may have just been renamed away
-    argv = [sys.executable, str(Path(repo) / "tools" / "pinew.py"), "--dest", dest, "install"] + list(extra)
+    argv = [sys.executable, str(Path(repo) / "tools" / "pinew.py"), "--dest", dest] + (["--bin-dir", str(bin_dir)] if bin_dir else []) + ["install"] + list(extra)
     say("")
     say("-> continuing with the new tools/pinew.py ...")
     sys.stdout.flush()
@@ -1022,7 +1099,7 @@ def cmd_update(ctx, args):
                 raise Stop("source and installed repo are the same folder")
             if args.dry_run:
                 say("(--dry-run) would keep the current folder as %s.prev-<time> and put the new one in %s; then run `install` from it." % (ctx.repo.name, ctx.repo))
-                plan = make_plan(Ctx(staged, ctx.agent, reg_path=ctx.repo), create=args.create)
+                plan = make_plan(Ctx(staged, ctx.agent, reg_path=ctx.repo), create=args.create, launchers=args.launchers)
                 show_plan(ctx, plan, True)
                 for p in plan["problems"]:
                     say("PROBLEM: " + p)
@@ -1032,7 +1109,7 @@ def cmd_update(ctx, args):
         finally:
             if tmp:
                 shutil.rmtree(str(tmp), ignore_errors=True)
-        reexec_install(ctx.repo, str(ctx.agent), ["--create"] if args.create else [])
+        reexec_install(ctx.repo, str(ctx.agent), (["--create"] if args.create else []) + (["--launchers"] if args.launchers else []), bin_dir=args.bin_dir)
         return 0
     # git mode
     r = ctx.repo
@@ -1070,13 +1147,13 @@ def cmd_update(ctx, args):
         rc, out = git(r, "merge", "--ff-only", pick[2])
     if rc != 0:
         raise Stop("git could not move to v%s: %s" % (pick[1], out))
-    reexec_install(ctx.repo, str(ctx.agent), ["--create"] if args.create else [])
+    reexec_install(ctx.repo, str(ctx.agent), (["--create"] if args.create else []) + (["--launchers"] if args.launchers else []), bin_dir=args.bin_dir)
     return 0
 
 
 # ------------------------------------------------------------------------------------------------ commands
 def run_install(ctx, args):
-    plan = make_plan(ctx, create=args.create)
+    plan = make_plan(ctx, create=args.create, launchers=args.launchers)
     say("repo : %s  (v%s)" % (ctx.repo, package_json(ctx.repo).get("version")))
     say("agent: %s%s" % (ctx.agent, "" if ctx.agent.exists() else "  (does not exist yet)"))
     if plan["problems"]:
@@ -1120,18 +1197,21 @@ def run_undo(ctx, args):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="pinew.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("--dest", help="pi agent dir (default: $PI_CODING_AGENT_DIR or ~/.pi/agent)")
+    ap.add_argument("--bin-dir", help="where launcher scripts go (default: $PINEW_BIN_DIR or ~/.local/bin)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("status", help="read-only report")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("install", help="migrate / register / place / merge")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--create", action="store_true", help="allow creating the agent dir (brand-new machine)")
+    p.add_argument("--launchers", action="store_true", help="also write the pq/pe/pd/prv launcher scripts into the bin dir")
     p = sub.add_parser("update", help="move to a newer pinew (git, or --from an archive downloaded from the chat)")
     p.add_argument("--from", dest="from_", help="auto | FILE.tar.gz | FILE.zip | DIR")
     p.add_argument("--to", help="git mode: go to this version (also rolls back)")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--create", action="store_true")
     p.add_argument("--allow-downgrade", action="store_true")
+    p.add_argument("--launchers", action="store_true")
     p = sub.add_parser("undo", help="revert the latest transaction")
     p.add_argument("--all", action="store_true")
     p.add_argument("--dry-run", action="store_true")
@@ -1142,6 +1222,8 @@ def main(argv=None):
     except (AttributeError, OSError):
         pass
     ctx = Ctx(SELF_REPO, resolve_agent(args))
+    if args.bin_dir:
+        ctx.bin_dir = Path(os.path.expanduser(args.bin_dir))
     try:
         if args.cmd == "status":
             d = gather_status(ctx)

@@ -72,6 +72,69 @@ def strip_cache(o):
     return o
 
 
+class Rpc:
+    """One `pi --mode rpc` process. A prompt is sent when the previous one is finished: a message is done at agent_end, a slash command when its
+    response arrives (its notify/setStatus events come before that)."""
+
+    def __init__(self, a, cwd, env=None):
+        self.p = subprocess.Popen([PI, "--mode", "rpc", "--no-session"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                  cwd=str(cwd), env=dict(os.environ, PI_CODING_AGENT_DIR=str(a), PI_OFFLINE="1", **(env or {})))
+        self.n = 0
+
+    def _read(self, pred, timeout):
+        evs, deadline = [], time.time() + timeout
+        while time.time() < deadline:
+            line = self.p.stdout.readline()
+            if not line:
+                break
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            evs.append(ev)
+            if pred(ev):
+                break
+        return evs
+
+    def _send(self, obj):
+        self.n += 1
+        self.p.stdin.write(json.dumps(dict(obj, id="c%d" % self.n)) + "\n")
+        self.p.stdin.flush()
+
+    def prompt(self, msg, timeout=60):
+        self._send({"type": "prompt", "message": msg})
+        slash = msg.startswith("/")
+        evs = self._read(lambda e: e.get("type") == ("response" if slash else "agent_end"), timeout)
+        if slash:
+            time.sleep(0.4)
+        return evs
+
+    def request(self, typ, timeout=30):
+        self._send({"type": typ})
+        evs = self._read(lambda e: e.get("type") == "response" and e.get("command") == typ, timeout)
+        return next((e.get("data") for e in reversed(evs) if e.get("type") == "response" and e.get("command") == typ), None)
+
+    def close(self):
+        self.p.kill()
+
+
+def notes(evs):
+    return [e.get("message") or "" for e in evs if e.get("type") == "extension_ui_request" and e.get("method") == "notify"]
+
+
+def statuses(evs, key):
+    return [e.get("statusText") or "" for e in evs if e.get("type") == "extension_ui_request" and e.get("method") == "setStatus" and e.get("statusKey") == key]
+
+
+def step(cmd):
+    return {"tool": "bash", "arguments": {"command": cmd}}
+
+
+def script_for(k, cmd):
+    """The mock picks the step by the number of tool calls already in the conversation, so message k needs k-1 placeholders in front."""
+    return [step("true")] * (k - 1) + [step(cmd)]
+
+
 class World:
     def __init__(self):
         self.dir = Path(tempfile.mkdtemp(prefix="pinew-check-"))
@@ -185,34 +248,20 @@ class World:
                            capture_output=True, text=True, timeout=240, env=dict(os.environ, PI_CODING_AGENT_DIR=str(a), PI_OFFLINE="1"))
         return p, [r.get("body", r) for r in self.rows_since(before)]
 
+    def set_script(self, steps, final="OK"):
+        self.script.write_text(json.dumps({"steps": steps, "final": final}))
+
     def rpc(self, a, prompts, timeout=60):
-        """One `pi --mode rpc` process; each prompt is sent after the previous one finished (slash commands wait for their response).
-        Returns the tool-name list of every model request that was made."""
-        self.script.write_text('{"steps":[],"final":"OK"}')
+        """One RPC session; returns the tool-name list of every model request that was made."""
+        self.set_script([])
         before = self.nlines()
-        p = subprocess.Popen([PI, "--mode", "rpc", "--no-session"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                             cwd=str(self.cwd), env=dict(os.environ, PI_CODING_AGENT_DIR=str(a), PI_OFFLINE="1"))
+        r = Rpc(a, self.cwd)
         try:
-            for i, msg in enumerate(prompts):
-                p.stdin.write(json.dumps({"id": str(i), "type": "prompt", "message": msg}) + "\n")
-                p.stdin.flush()
-                want = "response" if msg.startswith("/") else "agent_end"
-                deadline = time.time() + timeout
-                while time.time() < deadline:
-                    line = p.stdout.readline()
-                    if not line:
-                        break
-                    try:
-                        ev = json.loads(line)
-                    except ValueError:
-                        continue
-                    if ev.get("type") == want:
-                        break
-                if want == "response":
-                    time.sleep(1)
+            for m in prompts:
+                r.prompt(m, timeout)
         finally:
-            p.kill()
-        return [sorted(t["name"] for t in r.get("body", r).get("tools", [])) for r in self.rows_since(before)]
+            r.close()
+        return [sorted(t["name"] for t in x.get("body", x).get("tools", [])) for x in self.rows_since(before)]
 
     def fresh(self):
         """A brand-new agent dir with pinew installed (shared by the read-only checks)."""
@@ -378,11 +427,212 @@ def c_mcp(w):
     ok("mcp: --preset explore at startup also keeps the MCP tools", len([t for t in t3 if t.startswith("mcp__mini__")]) == 3 and "grep" in t3, t3)
 
 
+MESS = "echo two > a.txt; rm b.txt; echo created > new.txt; echo more >> u.txt; echo noise >> ign.log; mkdir -p newdir; echo n > newdir/x.txt; echo deepchanged > sub/d.txt"
+
+
+def mkrepo(w, name, untracked=("u.txt",)):
+    R = w.dir / "repos" / name
+    R.mkdir(parents=True)
+    g(R, "init", "-q", "-b", "main")
+    (R / "a.txt").write_text("one\n")
+    (R / "b.txt").write_text("bee\n")
+    (R / ".gitignore").write_text("ign.log\n")
+    (R / "sub").mkdir()
+    (R / "sub" / "d.txt").write_text("deep\n")
+    g(R, "add", "-A")
+    g(R, "commit", "-q", "-m", "init")
+    for u in untracked:
+        (R / u).write_text("before\n")
+    (R / "ign.log").write_text("log0\n")
+    return R
+
+
+def files(R):
+    out = {}
+    for dp, dns, fns in os.walk(str(R)):
+        dns[:] = [d for d in dns if d != ".git"]
+        for f in fns:
+            out[os.path.relpath(os.path.join(dp, f), str(R))] = Path(dp, f).read_bytes()
+    return out
+
+
+def tmp_leftovers():
+    return len([n for n in os.listdir(tempfile.gettempdir()) if n.startswith("pinew-undo-")])
+
+
+@check("undo")
+def c_undo(w):
+    a = w.agent("undo")
+    w.pinew(a, "install")
+    t_before = tmp_leftovers()
+    R = mkrepo(w, "u1")
+    s0, head0, br0, idx0 = files(R), g(R, "rev-parse", "HEAD"), g(R, "branch", "--list"), g(R, "diff", "--cached", "--name-only")
+    r = Rpc(a, R)
+    try:
+        w.set_script([step(MESS)])
+        r.prompt("make a mess")
+        s1 = files(R)
+        ok("undo: harness sanity - the scripted message edited, deleted and created files", s1 != s0 and not (R / "b.txt").exists() and (R / "newdir" / "x.txt").exists())
+        ev = r.prompt("/undo")
+        s2 = files(R)
+        ok("undo: /undo restores edited, deleted and previously-untracked files, removes new files and the emptied directory",
+           {k: v for k, v in s2.items() if k != "ign.log"} == {k: v for k, v in s0.items() if k != "ign.log"} and not (R / "newdir").exists(), notes(ev))
+        ok("undo: an ignored file is neither saved nor touched", s2.get("ign.log") == s1.get("ign.log"))
+        ev = r.prompt("/undo redo")
+        ok("undo: /undo redo returns the post-message state exactly (the undo itself can be taken back)", files(R) == s1, notes(ev))
+        ev = r.prompt("/undo list")
+        ok("undo: /undo list names the checkpoint after the message it precedes", "make a mess" in " ".join(notes(ev)), notes(ev))
+        r.prompt("/undo")
+        ev = r.prompt("/undo")
+        ok("undo: a checkpoint is used up by its undo (the next /undo says there is none)", "没有可撤销" in " ".join(notes(ev)), notes(ev))
+    finally:
+        r.close()
+    ok("undo: HEAD, branches and the staging area are untouched, no stash, no temp folders left behind",
+       g(R, "rev-parse", "HEAD") == head0 and g(R, "branch", "--list") == br0 and g(R, "diff", "--cached", "--name-only") == idx0
+       and g(R, "stash", "list") == "" and tmp_leftovers() == t_before)
+    ok("undo: the checkpoints live under refs/pinew/cp/ (not in the branch or stash lists)", g(R, "for-each-ref", "refs/pinew/cp/").count("\n") >= 2)
+
+    R = mkrepo(w, "u2")
+    s0 = files(R)
+    r = Rpc(a, R)
+    try:
+        w.set_script(script_for(1, "echo 1 >> a.txt"))
+        r.prompt("first")
+        s1 = files(R)
+        w.set_script(script_for(2, "echo 2 >> a.txt; echo new2 > n2.txt"))
+        r.prompt("second")
+        r.prompt("/undo")
+        ok("undo: two messages -> the first /undo goes back to before the SECOND", files(R) == s1)
+        r.prompt("/undo")
+        ok("undo: ... the next one goes back to before the FIRST", files(R) == s0)
+        ev = r.prompt("/undo")
+        ok("undo: ... and then there is nothing left", "没有可撤销" in " ".join(notes(ev)))
+    finally:
+        r.close()
+
+    R = mkrepo(w, "u3")
+    r = Rpc(a, R)
+    try:
+        w.set_script([step("echo X >> a.txt")])
+        r.prompt("change a")
+        g(R, "commit", "-q", "-am", "committed-by-the-agent")
+        sA = files(R)
+        ev = r.prompt("/undo")
+        ok("undo: refuses (and changes nothing) when HEAD moved since the checkpoint", files(R) == sA and "HEAD" in " ".join(notes(ev)), notes(ev))
+        r.prompt("/undo force")
+        ok("undo: /undo force goes ahead and restores the files", (R / "a.txt").read_text() == "one\n")
+    finally:
+        r.close()
+
+    plain = w.dir / "plain"
+    plain.mkdir()
+    (plain / "f.txt").write_text("x\n")
+    r = Rpc(a, plain)
+    try:
+        w.set_script([step("echo y >> f.txt")])
+        ev = r.prompt("edit")
+        ok("undo: outside a git repo the message still runs and says once that /undo is unavailable",
+           any(e.get("type") == "agent_end" for e in ev) and any("not a git repository" in n for n in notes(ev)) and (plain / "f.txt").read_text() == "x\ny\n", notes(ev))
+        ev = r.prompt("/undo")
+        ok("undo: ... /undo there just says there is nothing to undo, and no .git appeared", "没有可撤销" in " ".join(notes(ev)) and not (plain / ".git").exists())
+    finally:
+        r.close()
+
+    R = mkrepo(w, "u4")
+    r = Rpc(a, R, env={"PINEW_UNDO_TIMEOUT_MS": "1"})
+    try:
+        w.set_script([step("echo T >> a.txt")])
+        ev = r.prompt("slow repo")
+        ok("undo: a snapshot that exceeds the time limit never blocks the agent (message completes, one warning)",
+           any(e.get("type") == "agent_end" for e in ev) and any("no checkpoint for this message" in n for n in notes(ev)) and (R / "a.txt").read_text() == "one\nT\n", notes(ev))
+    finally:
+        r.close()
+
+    R = mkrepo(w, "u5", untracked=("u.txt", "u2.txt", "u3.txt"))
+    r = Rpc(a, R, env={"PINEW_UNDO_MAX_UNTRACKED": "1"})
+    try:
+        w.set_script([step("echo Z >> a.txt; echo fresh > fresh.txt")])
+        ev = r.prompt("many untracked")
+        ok("undo: above the untracked-file cap it says so and covers tracked files only", any("tracked files only" in n for n in notes(ev)), notes(ev))
+        r.prompt("/undo")
+        ok("undo: ... the tracked edit is undone, the new untracked file stays (the stated degrade)", (R / "a.txt").read_text() == "one\n" and (R / "fresh.txt").exists())
+    finally:
+        r.close()
+
+
+@check("undo: big repo")
+def c_undo_big(w):
+    a = w.agent("undo-big")
+    w.pinew(a, "install")
+    R = w.dir / "repos" / "big"
+    R.mkdir(parents=True)
+    for d in range(300):
+        (R / ("d%03d" % d)).mkdir()
+        for f in range(100):
+            (R / ("d%03d" % d) / ("f%03d.txt" % f)).write_text("file %d %d\n" % (d, f))
+    g(R, "init", "-q", "-b", "main")
+    g(R, "add", "-A")
+    g(R, "commit", "-q", "-m", "big")
+    for i in range(100):
+        (R / ("new%03d.txt" % i)).write_text("untracked\n")
+    r = Rpc(a, R)
+    try:
+        w.set_script([step("echo changed >> d001/f001.txt; echo more > created.txt")])
+        t0 = time.time()
+        ev = r.prompt("big repo message")
+        t_msg = time.time() - t0
+        t1 = time.time()
+        ev2 = r.prompt("/undo")
+        t_undo = time.time() - t1
+        print("      info: 30,000 tracked + 100 untracked files: message %.1f s (checkpoint included), /undo %.1f s" % (t_msg, t_undo))
+        ok("undo: on a 30,000-file repo the checkpoint fits the time limit (no degrade notice) and /undo restores",
+           not [n for n in notes(ev) if "no checkpoint" in n or "tracked files only" in n] and (R / "d001" / "f001.txt").read_text() == "file 1 1\n"
+           and not (R / "created.txt").exists(), notes(ev) + notes(ev2))
+    finally:
+        r.close()
+
+
+@check("cost")
+def c_cost(w):
+    a = w.fresh()
+    w.set_script([step("echo one"), step("echo two")])
+    r = Rpc(a, w.cwd)
+    try:
+        evs = r.prompt("do two things")
+        sts = statuses(evs, "pinew-cost")
+        ends = [e["message"]["usage"] for e in evs if e.get("type") == "message_end" and (e.get("message") or {}).get("role") == "assistant" and e["message"].get("usage")]
+        ok("cost: one status line per assistant message (3 requests, 3 lines)", len(ends) == 3 and len(sts) == 3, "usages %d, status lines %d" % (len(ends), len(sts)))
+        m = re.search(r"本轮 \$([0-9.]+) · 命中 (\d+)% · 入 ([0-9.k]+) / 出 ([0-9.k]+) · 本条消息 (\d+) 轮 \$([0-9.]+)", sts[-1]) if sts else None
+        if m and ends:
+            u = ends[-1]
+            prompt_tokens = u["input"] + u["cacheRead"] + u["cacheWrite"]
+            ok("cost: the line shows this turn's cost, cache-hit share and turn count exactly as pi reported them",
+               abs(float(m.group(1)) - u["cost"]["total"]) < 2e-5 and int(m.group(2)) == round(100 * u["cacheRead"] / prompt_tokens) and int(m.group(5)) == 3
+               and abs(float(m.group(6)) - sum(x["cost"]["total"] for x in ends)) < 5e-5, sts[-1])
+        else:
+            ok("cost: the status line has the documented shape", False, sts[-1:] )
+        stats = r.request("get_session_stats")
+        ev = r.prompt("/cost")
+        t = " ".join(notes(ev))
+        mm = re.search(r"输入 (\d+) \+ 命中 (\d+) \+ 写入 (\d+) · 输出 (\d+) · 命中 \d+% · 花费 ([0-9.]+)", t)
+        tk = (stats or {}).get("tokens", {})
+        ok("cost: /cost totals equal pi's own get_session_stats (tokens and cost)", bool(mm) and bool(stats) and [int(x) for x in mm.groups()[:4]] == [tk.get("input"), tk.get("cacheRead"), tk.get("cacheWrite"), tk.get("output")]
+           and abs(float(mm.group(5)) - stats["cost"]) < 1e-6, "%s | %s" % (t, stats))
+    finally:
+        r.close()
+    r = Rpc(a, w.cwd, env={"PINEW_COST_LINE": "off"})
+    try:
+        w.set_script([])
+        ok("cost: PINEW_COST_LINE=off removes the line", not statuses(r.prompt("hi"), "pinew-cost"))
+    finally:
+        r.close()
+
+
 # ---------------------------------------------------------------------------------------------------------- hygiene
 SECRETS = [re.compile(r"\bsk-(?!selftest)[A-Za-z0-9_-]{20,}"), re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]{30,}"),
            re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")]
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
-EMAIL_OK = re.compile(r"(@example\.(com|invalid|org)$|noreply|@users\.noreply\.github\.com$)")
+EMAIL_OK = re.compile(r"(@(example\.(com|invalid|org)|localhost\.invalid)$|noreply|@users\.noreply\.github\.com$)")
 
 
 @check("hygiene")

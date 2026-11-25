@@ -853,7 +853,10 @@ def doctor(ctx):
         say("startup   : FAILED. %s" % e)
         say("            if this says a flag conflicts, an old copy of v1 is still in %s/extensions: run `install`." % ctx.agent)
         return ["pi did not start"] + problems
-    want = {"preset": "extensions/preset.ts"}
+    want = {}
+    for f in sorted((ctx.repo / "extensions").glob("*.ts")):
+        for name in re.findall(r'registerCommand\(\s*"([^"]+)"', f.read_text(encoding="utf-8")):
+            want[name] = "extensions/" + f.name
     for f in sorted((ctx.repo / "prompts").glob("*.md")):
         want[f.stem] = "prompts/" + f.name
     for f in sorted((ctx.repo / "skills").glob("*/SKILL.md")):

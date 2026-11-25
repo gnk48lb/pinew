@@ -17,7 +17,7 @@
 
 ## 已验证（沙箱：pi 1.5.0 + `dev/mock_gw.py`，2026-11-26；mock 不是真网关）
 
-- `python3 tools/check.py` **96 项全绿，约 40 秒**：包加载（`doctor`：命令都来自包）、四档的工具/指令/思考预算、`--thinking` 优先级六种组合、MCP 经 `/preset` 不丢、安全带拦 `rm -rf old`、3 次请求的会话前缀严格只追加、system+tools 指纹与复制式 v1 **逐字节相同**、基线/密钥/邮箱卫生、安装器场景（全新 / 复制式 v1 / 改过的 v1 / 用户自己的文件 / **kill -9 打断在每一步** / 仓库有新版 AGENTS.md / `update --from` 归档与 `auto` / git 的发版标记更新与退回 / 拒绝场景 / 启动脚本 / status）、`/undo` 18 项（含 HEAD 守卫、非 git、超时、未跟踪文件上限、3 万文件仓库）、每轮花费 4 项（`/cost` 与 pi 的 `get_session_stats` 对得上）。`undo` 后目录与安装前逐字节一致。
+- `python3 tools/check.py` **97 项全绿，约 55 秒**：包加载（`doctor`：命令都来自包）、四档的工具/指令/思考预算、`--thinking` 优先级六种组合、MCP 经 `/preset` 不丢、安全带拦 `rm -rf old`、3 次请求的会话前缀严格只追加、system+tools 指纹与复制式 v1 **逐字节相同**、基线/密钥/邮箱卫生、安装器场景（全新 / 复制式 v1 / 改过的 v1 / 用户自己的文件 / **kill -9 打断在每一步** / 仓库有新版 AGENTS.md / `update --from` 归档与 `auto` / git 的发版标记更新与退回 / 拒绝场景 / 启动脚本 / status）、`/undo` 18 项（含 HEAD 守卫、非 git、超时、未跟踪文件上限、3 万文件仓库）、每轮花费 4 项（`/cost` 与 pi 的 `get_session_stats` 对得上）、烟测 2 项（含“网关挂了必须报失败、不能记成 0 token”——第一条命令演练时抓到的）。`undo` 后目录与安装前逐字节一致。
 - 3 万文件仓库上：一次检查点约 0.06 s，整个 `/undo` 约 0.7 s（沙箱本地盘）。
 
 ## 没验证（别当成已知没问题）
@@ -56,4 +56,4 @@
 | 2026-11-24 | 教学 session（推送） | 用户装好 Claude GitHub App 后，`main` 推上 `gnk48lb/pinew`（`git ls-remote` 核对过）；推 tag `v1.0.0` 被 403（`POST git-receive-pack`，同一接口推分支是 200；连试 4 次一样），后来查到官方文档写明这是云端会话 GitHub 代理的有意限制（FACTS F11），没绕——记进 HANDOFF §5.17；发版标记改成“`Release vX.Y.Z` 提交 + 版本号 + CHANGELOG”（ROADMAP 规则 6、v1.1 “版本怎么认”）；实测 `pi install git:…` 的提交号/`@main`/不带 ref 三种写法（FACTS F10）；备好可选的 `tools/github/auto-tag.yml`（用户在网页上粘一次才生效）；新账号的第一个会话是普通聊天（没有 `add_repo`，只能要附件）→ `OPENING_PROMPT.md` 重写成“云端会话 claude.ai/code 选仓库”，`.claude/CLAUDE.md` 加了常驻规则 | `main` 在 GitHub 上；远端没有 tag；v1.1 一行没写 |
 | 2026-11-24 | 教学 session（改附件模式） | 用户新账号是免费版（云端会话不可用：官方文档 + Engadget）→ OPENING_PROMPT 改成“新开普通对话 + 传附件 + 粘开场消息”，HANDOFF §8 加附件模式，ROADMAP v1.1 加 `update --from <tar.gz>` 与 Downloads 路径，FACTS F12；重新打包 `pinew.tar.gz`/`pinew.zip` | 等用户在新账号开第一个会话；v1.1 一行没写 |
 | 2026-11-26 | 主力工程师 session（附件模式） | **v1.1.0**：`tools/pinew.py`（status/install/update/undo/doctor；迁移复制式 v1、登记包、放 AGENTS.md、合并设置；journal+原子写+读回；undo 逐字节还原）、`tools/check.py`（56 项回归闸）、`tools/smoke.py`、`tools/golden/`、`preset.ts` 读包内 presets（FACTS F13–F16）；文档 CHANGELOG/README/ROADMAP/HANDOFF/FACTS 同步 | v1.1.0 发版；等用户在 WSL 上跑第一条命令 |
-| 2026-11-26 | 主力工程师 session（附件模式） | **v1.2.0**：四档预设 + 说明、`--thinking` 命令行优先（G8）、`/preset` 不关 MCP（G9）、`install --launchers`、`measure-tiers.py`；**v1.3.0**：`undo.ts`（git 检查点，refs/pinew/cp/）、`cost-line.ts`；`check.py` 增到 96 项（含 Rpc 测试台、3 万文件仓库）；FACTS G8–G10、F17–F20；日期统一为 11-26 | v1.1–v1.3 发版；v1.4 起未做；等用户在 WSL 上跑第一条命令 |
+| 2026-11-26 | 主力工程师 session（附件模式） | **v1.2.0**：四档预设 + 说明、`--thinking` 命令行优先（G8）、`/preset` 不关 MCP（G9）、`install --launchers`、`measure-tiers.py`；**v1.3.0**：`undo.ts`（git 检查点，refs/pinew/cp/）、`cost-line.ts`；`check.py` 增到 97 项（含 Rpc 测试台、3 万文件仓库）；FACTS G8–G10、F17–F20；日期统一为 11-26 | v1.1–v1.3 发版；v1.4 起未做；等用户在 WSL 上跑第一条命令 |

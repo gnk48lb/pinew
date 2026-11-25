@@ -1,0 +1,629 @@
+#!/usr/bin/env python3
+"""tools/check.py - the regression gate. One command, no network, $0, about a minute.
+
+    . dev/env.sh                       # puts pi 1.5.0 on PATH (see dev/README.md)
+    python3 tools/check.py             # PASS / FAIL lines; exit code = number of FAILs
+    python3 tools/check.py --only installer      # only the checks whose name contains the text
+    python3 tools/check.py --update-golden       # accept an INTENDED change of the model-facing request (declare it in CHANGELOG!)
+
+What it proves (all against pi 1.5.0 + dev/mock_gw.py; the mock is NOT the real gateway, token numbers are 4-chars-per-token
+estimates and only good for comparing two runs of this very check):
+  package   the package installs, pi loads every command once, from the package
+  presets   --preset explore/deep work with no presets.json in the agent dir; --thinking vs --preset precedence
+  gate      the safety gate still refuses `rm -rf old`
+  prefix    a multi-request session only ever appends to the model-facing prefix (system + tools + earlier messages)
+  golden    system + tools bytes equal tools/golden/request.json (and the diff against the copied v1 is reported)
+  hygiene   baseline files unchanged unless declared, no secrets/emails, no root CLAUDE.md/AGENTS.md, CHANGELOG matches package.json
+  installer fake agent dirs: fresh / copied v1 / modified v1 / user files / kill -9 at every step / update --from / update via git
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "tools"))
+import pinew  # noqa: E402
+
+PI = os.environ.get("PI_BIN") or shutil.which("pi")
+BASELINE_COMMIT = "8e9114f"                    # "Baseline v1.0.0": the measured v1 pack, byte for byte
+GOLDEN = REPO / "tools" / "golden" / "request.json"
+THINKING_CLI_WINS = False                      # flipped to True by v1.2 when `--preset X --thinking Y` honours the flag (FACTS G7)
+
+RESULTS = []
+CHECKS = []
+
+
+def ok(name, cond, detail=""):
+    print(("PASS  " if cond else "FAIL  ") + name + ("" if cond or not detail else "\n        " + str(detail).replace("\n", "\n        ")), flush=True)
+    RESULTS.append(bool(cond))
+    return bool(cond)
+
+
+def check(name):
+    def deco(fn):
+        CHECKS.append((name, fn))
+        return fn
+    return deco
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def strip_cache(o):
+    if isinstance(o, dict):
+        return {k: strip_cache(v) for k, v in o.items() if k != "cache_control"}
+    if isinstance(o, list):
+        return [strip_cache(x) for x in o]
+    return o
+
+
+class World:
+    def __init__(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="pinew-check-"))
+        self.run = self.dir / "run"
+        self.run.mkdir()
+        self.script = self.dir / "script.json"
+        self.cwd = self.dir / "cwd"
+        self.cwd.mkdir()
+        self.port = int(os.environ.get("MOCK_PORT") or free_port())
+        self.repo = self.dir / "repo" / "pinew"          # a stable copy of the working tree: the folder pi will load
+        shutil.copytree(str(REPO), str(self.repo), ignore=shutil.ignore_patterns(
+            ".git", "archive", "labs", "bench", "node_modules", "__pycache__", "env.sh", "*.pid"))
+        self._v1 = None
+        self._fresh = None
+        self.n = 0
+        self.pi_root = None
+        if PI:
+            p = Path(os.path.realpath(PI))
+            for parent in p.parents:
+                if parent.name == "pi-coding-agent":
+                    self.pi_root = parent
+                    break
+
+    # ---- mock gateway
+    def mock_start(self):
+        self.script.write_text('{"steps":[],"final":"OK"}')
+        env = dict(os.environ, MOCK_RUN_DIR=str(self.run))
+        subprocess.run(["bash", str(REPO / "dev" / "mock.sh"), "start", str(self.port), str(self.script)], env=env, capture_output=True)
+
+    def mock_stop(self):
+        subprocess.run(["bash", str(REPO / "dev" / "mock.sh"), "stop", str(self.port)], env=dict(os.environ, MOCK_RUN_DIR=str(self.run)),
+                       capture_output=True)
+
+    def dump(self):
+        return self.run / ("dump-%d.jsonl" % self.port)
+
+    def rows_since(self, n):
+        out = []
+        if self.dump().exists():
+            for line in self.dump().read_text().splitlines()[n:]:
+                if line.strip():
+                    out.append(json.loads(line))
+        return out
+
+    def nlines(self):
+        return len(self.dump().read_text().splitlines()) if self.dump().exists() else 0
+
+    # ---- agent dirs
+    def v1_files(self):
+        """The measured v1 pack as bytes straight from the baseline commit (agent-relative path -> bytes)."""
+        if self._v1 is None:
+            sums = pinew.baseline_hashes(REPO)
+            out = {}
+            for arel, rrel in list(pinew.MIGRATE.items()) + list(pinew.PLACE.items()):
+                r = subprocess.run(["git", "-C", str(REPO), "show", "%s:%s" % (BASELINE_COMMIT, rrel)], capture_output=True)
+                if r.returncode != 0:
+                    raise RuntimeError("cannot read %s from commit %s (the .git folder must be present)" % (rrel, BASELINE_COMMIT))
+                if pinew.sha_bytes(r.stdout) != sums[arel]:
+                    raise RuntimeError("%s at %s does not match docs/baseline/v1-SHA256SUMS.txt" % (rrel, BASELINE_COMMIT))
+                out[arel] = r.stdout
+            self._v1 = out
+        return self._v1
+
+    def agent(self, name, v1=False, extra_settings=None):
+        a = self.dir / "agents" / name
+        a.mkdir(parents=True)
+        models = (REPO / "dev" / "models.mock.json").read_text().replace("http://127.0.0.1:18081", "http://127.0.0.1:%d" % self.port)
+        (a / "models.json").write_text(models)
+        st = {"defaultProvider": "magpie", "defaultModel": "MiniMax-M3.1-Flash", "defaultThinkingLevel": "low"}
+        if v1:
+            for rel, data in self.v1_files().items():
+                (a / rel).parent.mkdir(parents=True, exist_ok=True)
+                (a / rel).write_bytes(data)
+            st["showCacheMissNotices"] = True
+        st.update(extra_settings or {})
+        (a / "settings.json").write_text(json.dumps(st, indent=2))
+        return a
+
+    def tree(self, a):
+        """Hash of every file under the agent dir except pinew's own state and the file pi itself creates."""
+        out = []
+        for dp, dns, fns in os.walk(str(a)):
+            dns[:] = sorted(d for d in dns if d != ".pinew")
+            for f in sorted(fns):
+                if f == "models-store.json":
+                    continue
+                p = os.path.join(dp, f)
+                rel = os.path.relpath(p, str(a))
+                out.append((rel, "link:" + os.readlink(p) if os.path.islink(p) else hashlib.sha256(open(p, "rb").read()).hexdigest()[:16]))
+            for d in dns:
+                p = os.path.join(dp, d)
+                if not os.listdir(p):
+                    out.append((os.path.relpath(p, str(a)) + "/", "EMPTYDIR"))
+        return hashlib.sha256(repr(sorted(out)).encode()).hexdigest()[:16]
+
+    # ---- running things
+    def pinew(self, a, *args, env=None, repo=None):
+        r = subprocess.run([sys.executable, str((repo or self.repo) / "tools" / "pinew.py"), "--dest", str(a)] + list(args),
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=240, env=dict(os.environ, **(env or {})))
+        return r.returncode, r.stdout + r.stderr
+
+    def pi(self, a, args=(), prompt="hi", steps=None, final="OK", cwd=None):
+        """One print-mode pi run against the mock. Returns (CompletedProcess, [request bodies of this run])."""
+        self.script.write_text(json.dumps({"steps": steps or [], "final": final}))
+        try:
+            urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/__reset" % self.port, method="POST"), timeout=5).read()
+        except OSError:
+            pass
+        before = self.nlines()
+        p = subprocess.run([PI, "-p", prompt, "--mode", "json", "--no-session"] + list(args), cwd=str(cwd or self.cwd), stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=240, env=dict(os.environ, PI_CODING_AGENT_DIR=str(a), PI_OFFLINE="1"))
+        return p, [r.get("body", r) for r in self.rows_since(before)]
+
+    def fresh(self):
+        """A brand-new agent dir with pinew installed (shared by the read-only checks)."""
+        if self._fresh is None:
+            a = self.agent("fresh")
+            rc, out = self.pinew(a, "install")
+            if rc != 0:
+                raise RuntimeError("fresh install failed:\n" + out)
+            self._fresh = a
+        return self._fresh
+
+    def fingerprint(self, body, a):
+        sysv = body.get("system")
+        txt = sysv if isinstance(sysv, str) else "".join(x.get("text", "") for x in (sysv or []))
+        txt = txt.replace(str(self.cwd), "<CWD>").replace(str(a), "<AGENT>")
+        if self.pi_root:
+            txt = txt.replace(str(self.pi_root), "<PI>")
+        tools = strip_cache(body.get("tools") or [])
+        blob = json.dumps({"system": txt, "tools": tools}, sort_keys=True, ensure_ascii=False)
+        return {"sha256": hashlib.sha256(blob.encode()).hexdigest(), "system_chars": len(txt), "tools_chars": len(json.dumps(tools, ensure_ascii=False)),
+                "approx_tokens": len(blob) // 4, "tools": sorted(t["name"] for t in tools)}
+
+
+def sysblob(body):
+    s = body.get("system")
+    return s if isinstance(s, str) else "".join(x.get("text", "") for x in (s or []))
+
+
+# ---------------------------------------------------------------------------------------------------------- package / presets / gate
+@check("package: install + doctor")
+def c_package(w):
+    a = w.fresh()
+    rc, out = w.pinew(a, "doctor")
+    ok("package: pi lists pinew once and loads /preset, 5 prompt templates, 2 skills from the package (doctor)", rc == 0 and "all good" in out, out[-600:])
+    b = w.agent("pi-own")
+    subprocess.run([PI, "install", str(w.repo)], cwd=str(w.cwd), env=dict(os.environ, PI_CODING_AGENT_DIR=str(b), PI_OFFLINE="1"), capture_output=True,
+                   stdin=subprocess.DEVNULL, timeout=120)
+    theirs = json.loads((b / "settings.json").read_text()).get("packages")
+    ok("package: pinew.py registers the package exactly the way `pi install` does (same relative path, FACTS F13)",
+       theirs == json.loads((a / "settings.json").read_text()).get("packages") == [os.path.relpath(str(w.repo), str(b))], "pi wrote %s" % theirs)
+
+
+@check("presets")
+def c_presets(w):
+    a = w.fresh()
+    p, rows = w.pi(a, ["--preset", "explore"])
+    b = rows[-1] if rows else {}
+    ok("presets: --preset explore works with no presets.json in the agent dir (4 read-only tools + READ-ONLY)",
+       sorted(t["name"] for t in b.get("tools", [])) == ["find", "grep", "ls", "read"] and "READ-ONLY MODE" in sysblob(b), p.stderr[-300:])
+    p, rows = w.pi(a, ["--preset", "deep"])
+    b = rows[-1] if rows else {}
+    ok("presets: --preset deep (4 default tools + DEEP MODE + thinking high)",
+       sorted(t["name"] for t in b.get("tools", [])) == ["bash", "edit", "read", "write"] and "DEEP MODE" in sysblob(b)
+       and (b.get("thinking") or {}).get("budget_tokens") == 16384)
+    p, rows = w.pi(a, ["--thinking", "low"])
+    ok("presets: control, no preset: --thinking low sends 2048", rows and (rows[-1].get("thinking") or {}).get("budget_tokens") == 2048)
+    p, rows = w.pi(a, ["--preset", "deep", "--thinking", "low"])
+    got = (rows[-1].get("thinking") or {}).get("budget_tokens") if rows else None
+    want = 2048 if THINKING_CLI_WINS else 16384
+    ok("presets: --preset deep --thinking low sends %d (%s)" % (want, "the command line wins" if THINKING_CLI_WINS else "known pitfall FACTS G7: the preset wins"), got == want, "got %s" % got)
+
+
+@check("gate")
+def c_gate(w):
+    a = w.fresh()
+    (w.cwd / "old").mkdir(exist_ok=True)
+    (w.cwd / "old" / "f.txt").write_text("keep")
+    p, rows = w.pi(a, ["--tools", "read,bash,edit,write"], prompt="delete the old dir", steps=[{"tool": "bash", "arguments": {"command": "rm -rf old"}}], final="done")
+    ok("gate: `rm -rf old` is refused and the directory is kept", (w.cwd / "old" / "f.txt").exists())
+    ok("gate: the model is told why", "Blocked by safety-gate (rm-recursive" in p.stdout, p.stdout[-300:])
+
+
+@check("prefix")
+def c_prefix(w):
+    a = w.fresh()
+    p, rows = w.pi(a, [], prompt="run two commands", steps=[{"tool": "bash", "arguments": {"command": "echo one"}},
+                                                          {"tool": "bash", "arguments": {"command": "echo two"}}], final="done")
+    ok("prefix: the session made 3 model requests", len(rows) == 3, "requests: %d; stderr: %s" % (len(rows), p.stderr[-300:]))
+    if len(rows) == 3:
+        good, why = True, ""
+        for i in range(1, 3):
+            prev, cur = strip_cache(rows[i - 1]["messages"]), strip_cache(rows[i]["messages"])
+            if cur[:len(prev)] != prev:
+                good, why = False, "messages of request %d are not a prefix of request %d" % (i, i + 1)
+            if strip_cache(rows[i].get("tools")) != strip_cache(rows[0].get("tools")) or sysblob(rows[i]) != sysblob(rows[0]):
+                good, why = False, "system or tools changed in request %d" % (i + 1)
+        ok("prefix: system + tools identical in every request and messages only ever appended (append-only)", good, why)
+
+
+def fp_of(w, a, args=()):
+    p, rows = w.pi(a, list(args))
+    return w.fingerprint(rows[0], a) if rows else None
+
+
+@check("golden")
+def c_golden(w, update=False):
+    a = w.fresh()
+    cur, again = fp_of(w, a), fp_of(w, a)
+    ok("golden: the model-facing request is deterministic (two runs, same sha256)", cur and again and cur["sha256"] == again["sha256"])
+    v1a = w.agent("v1only", v1=True)                     # the measured v1 exactly as install_v1.py left it, no package
+    v1 = fp_of(w, v1a)
+    if not cur or not v1:
+        ok("golden: fingerprints could be taken", False)
+        return
+    delta = cur["approx_tokens"] - v1["approx_tokens"]
+    print("      info: system+tools = %d chars; vs the copied v1: %+d tokens/request (mock estimate, 4 chars per token; "
+          "tools %s)" % (cur["system_chars"] + cur["tools_chars"], delta, ",".join(cur["tools"])))
+    if update or not GOLDEN.exists():
+        GOLDEN.parent.mkdir(parents=True, exist_ok=True)
+        GOLDEN.write_text(json.dumps({"label": "pi 1.5.0 + mock gateway; system+tools; cwd/agent/pi paths normalised; approx_tokens = chars/4",
+                                      "current": cur, "v1_copied": v1, "delta_vs_v1_tokens": delta}, indent=1) + "\n")
+        ok("golden: wrote tools/golden/request.json (declare any non-zero delta in CHANGELOG as `prefix: +N tokens/request`)", True)
+        return
+    g = json.loads(GOLDEN.read_text())
+    ok("golden: system+tools equal tools/golden/request.json (else: intended? --update-golden and write `prefix:` in CHANGELOG)",
+       cur["sha256"] == g["current"]["sha256"], "was %d tokens, now %d" % (g["current"]["approx_tokens"], cur["approx_tokens"]))
+    ok("golden: the copied v1 still produces the recorded baseline request", v1["sha256"] == g["v1_copied"]["sha256"])
+
+
+# ---------------------------------------------------------------------------------------------------------- hygiene
+SECRETS = [re.compile(r"\bsk-(?!selftest)[A-Za-z0-9_-]{20,}"), re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]{30,}"),
+           re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")]
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+EMAIL_OK = re.compile(r"(@example\.(com|invalid|org)$|noreply|@users\.noreply\.github\.com$)")
+
+
+@check("hygiene")
+def c_hygiene(w):
+    rep = pinew.baseline_report(REPO)
+    ok("hygiene: every baseline file is unchanged or declared in docs/baseline/intentional-changes.txt", not rep["undeclared"] and not rep["missing"], rep)
+    files = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "--cached", "--others", "--exclude-standard"], capture_output=True).stdout.decode().split("\0")
+    hits = []
+    for f in files:
+        p = REPO / f
+        if not f or not p.is_file() or p.stat().st_size > 3_000_000:
+            continue
+        try:
+            t = p.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        for rx in SECRETS:
+            if rx.search(t):
+                hits.append("%s: secret-like text" % f)
+        for m in EMAIL.finditer(t):
+            if not EMAIL_OK.search(m.group(0)):
+                hits.append("%s: e-mail address %s" % (f, m.group(0)))
+    ok("hygiene: no API keys and no real e-mail addresses in the repo", not hits, "\n".join(hits[:8]))
+    ok("hygiene: no CLAUDE.md / AGENTS.md at the repo root (pi would read it into the system prompt)",
+       not (REPO / "CLAUDE.md").exists() and not (REPO / "AGENTS.md").exists())
+    ver = json.loads((REPO / "package.json").read_text())["version"]
+    cl = (REPO / "CHANGELOG.md").read_text()
+    m = re.search(r"^## \[(\d+\.\d+\.\d+)\][^\n]*\n(.*?)(?=^## \[|\Z)", cl, re.S | re.M)
+    ok("hygiene: CHANGELOG top entry = package.json version (%s) and states `prefix:`" % ver, bool(m) and m.group(1) == ver and "prefix:" in m.group(2))
+    rc, out = subprocess.run([sys.executable, str(REPO / "tools" / "verify-baseline.py")], capture_output=True, text=True).returncode, ""
+    ok("hygiene: tools/verify-baseline.py runs (exit 1 is fine: it only lists declared changes)", rc in (0, 1))
+
+
+# ---------------------------------------------------------------------------------------------------------- installer scenarios
+@check("installer: fresh agent dir")
+def c_inst_fresh(w):
+    a = w.agent("i-fresh")
+    t0 = w.tree(a)
+    rc, out = w.pinew(a, "install", "--dry-run")
+    ok("installer/fresh: --dry-run succeeds and changes nothing", rc == 0 and w.tree(a) == t0 and not (a / ".pinew").exists(), out[-300:])
+    rc, out = w.pinew(a, "install")
+    ok("installer/fresh: install succeeds, AGENTS.md placed, package registered once", rc == 0 and (a / "AGENTS.md").is_file()
+       and json.loads((a / "settings.json").read_text())["packages"] == [os.path.relpath(str(w.repo), str(a))], out[-400:])
+    rc, out = w.pinew(a, "install")
+    ok("installer/fresh: a second install is a no-op", rc == 0 and "Everything is up to date" in out, out[-300:])
+    rc, out = w.pinew(a, "undo")
+    ok("installer/fresh: undo returns the agent dir byte for byte (settings.json included)", rc == 0 and w.tree(a) == t0, out[-400:])
+
+
+@check("installer: copied v1")
+def c_inst_v1(w):
+    a = w.agent("i-v1", v1=True)
+    w.pi(a, [])                                   # pi creates auth.json/models-store.json on its first run: take the "before" picture after it
+    t0 = w.tree(a)
+    rc, out = w.pinew(a, "install", "--dry-run")
+    ok("installer/v1: --dry-run lists 11 copies to move and changes nothing", rc == 0 and out.count("move away") == 11 and w.tree(a) == t0, out[-500:])
+    rc, out = w.pinew(a, "install")
+    ok("installer/v1: install succeeds", rc == 0 and "Done; every change was read back" in out, out[-500:])
+    left = [r for r in pinew.MIGRATE if (a / r).exists()]
+    ok("installer/v1: no copied v1 file is left in the agent dir", not left, left)
+    rc, out = w.pinew(a, "doctor")
+    ok("installer/v1: doctor is happy (no double load, nothing shadowed)", rc == 0 and "all good" in out, out[-500:])
+    p, rows = w.pi(a, ["--preset", "explore"])
+    ok("installer/v1: pi starts (the double-install crash is gone) and --preset explore applies",
+       p.returncode == 0 and rows and "READ-ONLY MODE" in sysblob(rows[-1]), p.stderr[-400:])
+    rc, out = w.pinew(a, "undo")
+    ok("installer/v1: undo restores the copied v1 byte for byte", rc == 0 and w.tree(a) == t0, out[-400:])
+
+
+@check("installer: modified v1 and user files")
+def c_inst_mod(w):
+    a = w.agent("i-mod", v1=True)
+    (a / "prompts" / "review.md").write_text("my own review prompt\n")
+    (a / "AGENTS.md").write_text("my own rules\n")
+    (a / "presets.json").write_text('{"mine": {"thinkingLevel": "low"}}\n')
+    (a / "extensions").mkdir(exist_ok=True)
+    mine = {"extensions/mine.ts": "export default function () {}\n", "prompts/mine.md": "mine\n", "skills/mine/SKILL.md": "---\nname: mine\ndescription: x\n---\n",
+            "auth.json": '{"k":"secret"}\n', "sessions/s2.jsonl": "{}\n"}
+    for rel, txt in mine.items():
+        (a / rel).parent.mkdir(parents=True, exist_ok=True)
+        (a / rel).write_text(txt)
+    t0 = w.tree(a)
+    rc, out = w.pinew(a, "install")
+    ok("installer/modified: install succeeds", rc == 0, out[-500:])
+    ok("installer/modified: your edited prompt is backed up and removed (it would hide the package's)", not (a / "prompts" / "review.md").exists()
+       and any(Path(dp, "review.md").exists() for dp, _, _ in os.walk(str(a / ".pinew"))))
+    ok("installer/modified: your own AGENTS.md and presets.json are untouched", (a / "AGENTS.md").read_text() == "my own rules\n"
+       and (a / "presets.json").read_text().startswith('{"mine"'))
+    ok("installer/user-files: your own extension, prompt, skill, auth.json and sessions are untouched",
+       all((a / rel).read_text() == txt for rel, txt in mine.items()))
+    rc, out = w.pinew(a, "undo")
+    ok("installer/modified: undo restores everything byte for byte", rc == 0 and w.tree(a) == t0, out[-400:])
+
+
+@check("installer: kill -9 at every step")
+def c_inst_kill(w):
+    bad, steps = [], 0
+    for n in range(1, 40):
+        a = w.agent("i-kill-%d" % n, v1=True)
+        t0 = w.tree(a)
+        rc, out = w.pinew(a, "install", env={"PINEW_TEST_KILL_AFTER": str(n)})
+        if rc == 0:
+            break
+        steps += 1
+        rc2, out2 = w.pinew(a, "undo")
+        if rc != 137 or rc2 != 0 or w.tree(a) != t0:
+            bad.append("after op %d: install rc=%s, undo rc=%s, tree %s" % (n, rc, rc2, "same" if w.tree(a) == t0 else "DIFFERENT"))
+        rc3, out3 = w.pinew(a, "install")
+        if rc3 != 0:
+            bad.append("after op %d: install again failed: %s" % (n, out3[-200:]))
+    ok("installer/kill: %d kill points; every one is undoable to the exact original and installable again" % steps, steps >= 10 and not bad, "\n".join(bad[:5]))
+
+
+@check("installer: repo has a newer AGENTS.md")
+def c_inst_sync(w):
+    a = w.agent("i-sync")
+    rc, out = w.pinew(a, "install")
+    new = w.dir / "sync-repo" / "pinew"
+    shutil.copytree(str(w.repo), str(new))
+    ag = new / "config" / "AGENTS.md"
+    ag.write_text(ag.read_text() + "\n9. A ninth rule for the test.\n")
+    (new / "docs" / "baseline" / "intentional-changes.txt").open("a").write("AGENTS.md  9.9.9  test\n")
+    # same registered folder, new content: emulate `git pull` by overwriting the files in place
+    shutil.copy(str(ag), str(w.repo / "config" / "AGENTS.md"))
+    try:
+        rc, out = w.pinew(a, "status", "--json")
+        ok("installer/sync: status says the repo has a newer AGENTS.md", json.loads(out)["placed"]["AGENTS.md"] == "repo-newer", out[-300:])
+        rc, out = w.pinew(a, "install")
+        ok("installer/sync: install places the new AGENTS.md", rc == 0 and (a / "AGENTS.md").read_bytes() == ag.read_bytes(), out[-300:])
+        (a / "AGENTS.md").write_text("I edited it myself\n")
+        shutil.copy(str(ag), str(w.repo / "config" / "AGENTS.md"))
+        (w.repo / "config" / "AGENTS.md").write_text(ag.read_text() + "10. and a tenth\n")
+        rc, out = w.pinew(a, "install")
+        ok("installer/sync: a file you edited is never overwritten (only reported)", (a / "AGENTS.md").read_text() == "I edited it myself\n" and "you edited" in out, out[-300:])
+    finally:
+        shutil.copy(str(REPO / "config" / "AGENTS.md"), str(w.repo / "config" / "AGENTS.md"))
+
+
+def make_archive(src, dest, top="pinew"):
+    with tarfile.open(str(dest), "w:gz") as tf:
+        tf.add(str(src), arcname=top)
+
+
+@check("installer: update --from archive")
+def c_inst_update(w):
+    a = w.agent("i-upd")
+    inst = w.dir / "inst" / "pinew"
+    shutil.copytree(str(w.repo), str(inst))
+    rc, out = w.pinew(a, "install", repo=inst)
+    ok("installer/update: install from the copy", rc == 0, out[-300:])
+    new = w.dir / "new" / "pinew"
+    shutil.copytree(str(w.repo), str(new))
+    pj = json.loads((new / "package.json").read_text())
+    pj["version"] = "9.9.9"
+    (new / "package.json").write_text(json.dumps(pj, indent=2))
+    ag = new / "config" / "AGENTS.md"
+    ag.write_text(ag.read_text() + "\n9. A ninth rule for the test.\n")
+    (new / "docs" / "baseline" / "intentional-changes.txt").open("a").write("AGENTS.md  9.9.9  test\n")
+    tgz = w.dir / "pinew-20261125-test.tar.gz"
+    make_archive(new, tgz)
+    before = w.tree(a)
+    rc, out = w.pinew(a, "update", "--from", str(tgz), "--dry-run", repo=inst)
+    ok("installer/update: --dry-run reports the plan and changes nothing", rc == 0 and "(--dry-run)" in out and w.tree(a) == before
+       and json.loads((inst / "package.json").read_text())["version"] != "9.9.9", out[-400:])
+    rc, out = w.pinew(a, "update", "--from", str(tgz), repo=inst)
+    ok("installer/update: the folder is replaced, the old one kept as .prev-*, install re-run, AGENTS.md synced",
+       rc == 0 and json.loads((inst / "package.json").read_text())["version"] == "9.9.9" and list(inst.parent.glob("pinew.prev-*"))
+       and (a / "AGENTS.md").read_bytes() == ag.read_bytes(), out[-500:])
+    rc, out = w.pinew(a, "doctor", repo=inst)
+    ok("installer/update: doctor is happy after the swap", rc == 0 and "all good" in out, out[-400:])
+    prev = sorted(inst.parent.glob("pinew.prev-*"))[-1]
+    rc, out = w.pinew(a, "update", "--from", str(prev), repo=inst)
+    ok("installer/update: refuses a downgrade without --allow-downgrade", rc == 2 and "older" in out, out[-300:])
+    rc, out = w.pinew(a, "update", "--from", str(prev), "--allow-downgrade", repo=inst)
+    ok("installer/update: roll back with --from <prev> --allow-downgrade", rc == 0 and json.loads((inst / "package.json").read_text())["version"]
+       == json.loads((REPO / "package.json").read_text())["version"], out[-400:])
+    fake_home = w.dir / "home"
+    (fake_home / "Downloads").mkdir(parents=True)
+    shutil.copy(str(tgz), str(fake_home / "Downloads" / "pinew-20261125-abc1234.tar.gz"))
+    rc, out = w.pinew(a, "update", "--from", "auto", repo=inst, env={"HOME": str(fake_home)})
+    ok("installer/update: --from auto finds the newest pinew-*.tar.gz in Downloads and updates", rc == 0 and "pinew-20261125-abc1234.tar.gz" in out
+       and json.loads((inst / "package.json").read_text())["version"] == "9.9.9", out[-500:])
+    bad = w.dir / "bad.tar.gz"
+    with tarfile.open(str(bad), "w:gz") as tf:
+        info = tarfile.TarInfo("../evil.txt")
+        info.size = 0
+        tf.addfile(info)
+    rc, out = w.pinew(a, "update", "--from", str(bad), repo=inst)
+    ok("installer/update: an archive with a path escaping its folder is refused", rc == 2 and "unsafe" in out, out[-300:])
+
+
+def git_env():
+    return dict(os.environ, GIT_AUTHOR_NAME="check", GIT_AUTHOR_EMAIL="check@example.invalid", GIT_COMMITTER_NAME="check",
+                GIT_COMMITTER_EMAIL="check@example.invalid", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null")
+
+
+def g(cwd, *args):
+    r = subprocess.run(["git", "-C", str(cwd)] + list(args), capture_output=True, text=True, env=git_env())
+    if r.returncode != 0:
+        raise RuntimeError("git %s failed: %s" % (" ".join(args), r.stderr))
+    return r.stdout.strip()
+
+
+@check("installer: update via git (release markers)")
+def c_inst_git(w):
+    remote, work, inst = w.dir / "remote.git", w.dir / "gwork", w.dir / "ginst" / "pinew"
+    g(w.dir, "init", "--bare", "-b", "main", str(remote))
+    shutil.copytree(str(w.repo), str(work))
+    g(work, "init", "-b", "main")
+    g(work, "add", "-A")
+    g(work, "commit", "-m", "Release v1.1.0")
+    g(work, "remote", "add", "origin", str(remote))
+    g(work, "push", "origin", "main")
+    inst.parent.mkdir(parents=True)
+    g(w.dir, "clone", str(remote), str(inst))
+    a = w.agent("i-git")
+    rc, out = w.pinew(a, "install", repo=inst)
+    ok("installer/git: install from a clone", rc == 0, out[-300:])
+    ag = work / "config" / "AGENTS.md"
+    ag.write_text(ag.read_text() + "\n9. A ninth rule for the test.\n")
+    (work / "docs" / "baseline" / "intentional-changes.txt").open("a").write("AGENTS.md  1.2.0  test\n")
+    g(work, "commit", "-am", "Release v1.2.0")
+    rel2 = g(work, "rev-parse", "HEAD")
+    (work / "README.md").write_text("unreleased work\n")
+    g(work, "commit", "-am", "wip: not released")
+    g(work, "push", "origin", "main")
+    rc, out = w.pinew(a, "update", repo=inst)
+    ok("installer/git: update stops at the newest release marker, not at the tip of main", rc == 0 and g(inst, "rev-parse", "HEAD") == rel2, out[-400:])
+    ok("installer/git: AGENTS.md was synced by the update", (a / "AGENTS.md").read_bytes() == ag.read_bytes())
+    rc, out = w.pinew(a, "update", "--to", "1.1.0", repo=inst)
+    ok("installer/git: update --to 1.1.0 rolls back (and re-syncs AGENTS.md)", rc == 0 and g(inst, "rev-parse", "HEAD") != rel2
+       and b"ninth rule" not in (a / "AGENTS.md").read_bytes(), out[-400:])
+    (inst / "stray.txt").write_text("uncommitted")
+    rc, out = w.pinew(a, "update", repo=inst)
+    ok("installer/git: refuses to update a repo with uncommitted changes", rc == 2 and "uncommitted" in out, out[-300:])
+
+
+@check("installer: refusals")
+def c_inst_refuse(w):
+    a = w.agent("i-bad")
+    (a / "settings.json").write_text("{oops")
+    t0 = w.tree(a)
+    rc, out = w.pinew(a, "install")
+    ok("installer/refuse: an invalid settings.json stops the install before anything changes", rc == 2 and "not valid JSON" in out and w.tree(a) == t0, out[-300:])
+    a2 = w.agent("i-two")
+    other = w.dir / "other" / "pinew"
+    other.mkdir(parents=True)
+    (other / "package.json").write_text('{"name":"pinew","version":"0.0.1"}')
+    st = json.loads((a2 / "settings.json").read_text())
+    st["packages"] = [os.path.relpath(str(other), str(a2))]
+    (a2 / "settings.json").write_text(json.dumps(st))
+    t1 = w.tree(a2)
+    rc, out = w.pinew(a2, "install")
+    ok("installer/refuse: another registered pinew checkout stops the install (it would load twice)", rc == 2 and "another pinew" in out and w.tree(a2) == t1, out[-300:])
+    a3 = w.dir / "agents" / "nonexistent"
+    rc, out = w.pinew(a3, "install")
+    ok("installer/refuse: a missing agent dir is not created without --create", rc == 2 and not a3.exists(), out[-300:])
+
+
+@check("smoke")
+def c_smoke(w):
+    a = w.fresh()
+    home = w.dir / "smokehome"
+    home.mkdir()
+    env = dict(os.environ, HOME=str(home), PI_CODING_AGENT_DIR=str(a))
+    w.script.write_text('{"steps":[],"final":"OK"}')
+    outs = [subprocess.run([sys.executable, str(REPO / "tools" / "smoke.py")] + list(args), capture_output=True, text=True, env=env, timeout=240, stdin=subprocess.DEVNULL)
+            for args in (("record", "before"), ("record", "after"), ("compare", "before", "after"))]
+    ok("smoke: record twice + compare exits 0 on the mock (identical prompt size)", all(o.returncode == 0 for o in outs), "\n".join(o.stdout + o.stderr for o in outs)[-600:])
+
+
+@check("installer: status")
+def c_inst_status(w):
+    a = w.agent("i-status", v1=True)
+    rc, out = w.pinew(a, "status", "--json")
+    d = json.loads(out) if rc == 0 else {}
+    ok("installer/status: a copied v1 is reported (11 copies, AGENTS.md in sync, not registered)", len(d.get("copies", [])) == 11
+       and d.get("placed", {}).get("AGENTS.md") == "same" and d.get("registered", {}).get("count") == 0, out[-300:])
+    w.pinew(a, "install")
+    rc, out = w.pinew(a, "status", "--json")
+    d = json.loads(out)
+    ok("installer/status: after install: no copies, registered once, one transaction", not d["copies"] and d["registered"]["count"] == 1
+       and len(d["transactions"]) == 1 and d["transactions"][0]["state"] == "installed")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--only", help="run only checks whose name contains this text")
+    ap.add_argument("--update-golden", action="store_true")
+    ap.add_argument("--keep", action="store_true", help="keep the temp folder")
+    args = ap.parse_args()
+    if not PI:
+        print("pi not found: run `. dev/env.sh` first (see dev/README.md)")
+        return 99
+    w = World()
+    t0 = time.time()
+    print("pi %s · work dir %s · mock port %d" % (subprocess.run([PI, "--version"], capture_output=True, text=True).stdout.strip().splitlines()[-1], w.dir, w.port))
+    w.mock_start()
+    try:
+        for name, fn in CHECKS:
+            if args.only and args.only not in name:
+                continue
+            try:
+                if name == "golden":
+                    fn(w, update=args.update_golden)
+                else:
+                    fn(w)
+            except Exception as e:  # noqa: BLE001
+                ok("%s: the check itself crashed" % name, False, "%s: %s" % (type(e).__name__, e))
+    finally:
+        w.mock_stop()
+        if not args.keep:
+            shutil.rmtree(str(w.dir), ignore_errors=True)
+    fails = RESULTS.count(False)
+    print("\n%d checks, %d failed, %.0f s" % (len(RESULTS), fails, time.time() - t0))
+    return fails
+
+
+if __name__ == "__main__":
+    sys.exit(main())

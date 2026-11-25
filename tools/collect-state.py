@@ -9,6 +9,7 @@ What it prints (all of it is safe to paste; API keys are replaced by "<redacted 
   3. settings.json and models.json (providers, model ids, prices, api overrides; no keys)
   4. `pi list` (installed packages) and any leftover installer backups (.v1-*)
   5. whether ~/pinew exists and which commit it is on
+  6. (v1.1+) the Windows Downloads folder and any pinew-*.tar.gz in it; 7. `pinew.py status`
 
 Use $PI_CODING_AGENT_DIR to inspect another agent dir (default ~/.pi/agent).
 """
@@ -122,6 +123,17 @@ def main():
         print("commit:", sh(["git", "-C", str(here), "log", "-1", "--format=%h %s"]))
         print("dirty :", sh(["git", "-C", str(here), "status", "--porcelain"]) or "clean")
 
+    print("\n== 6. where a downloaded pinew-*.tar.gz would be found (Windows Downloads folder)")
+    try:
+        sys.path.insert(0, str(REPO / "tools"))
+        import pinew  # noqa: E402
+        dl = pinew.windows_downloads()
+        print("download folders:", [str(d) for d in dl] or "none found")
+        print("pinew archives  :", [str(f) for f in pinew.find_incoming()[:5]] or "none")
+        print("\n== 7. pinew.py status (read-only)")
+        pinew.print_status(pinew.gather_status(pinew.Ctx(REPO, AGENT)))
+    except Exception as e:  # noqa: BLE001  (an older checkout has no tools/pinew.py)
+        print("(pinew.py not usable here: %s)" % e)
 
 if __name__ == "__main__":
     main()

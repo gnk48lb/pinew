@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.4.1] - 2026-11-26
+
+Fixes found by rehearsing the real-machine update.
+
+Changed
+- `pinew.py update --from` hands the job over to the `tools/pinew.py` of the NEW version when it differs from the installed one: the new version decides whether its own tree is acceptable and does the swap. New global option `--repo-dir` (the folder to replace; default: the folder the script lives in). Reason: the installed v1.3.0 updater refuses a tree that removes a baseline file on purpose (`prompts/plan.md`), so the first hop to 1.4.x runs the new updater from a staging folder: `python3 <staged>/tools/pinew.py --repo-dir ~/pinew update --from <staged>`.
+- An empty `--from` is an error (it used to fall through to git mode).
+- `tools/check.py`: 6 checks for the hand-over, including the real v1.3.0 case (108 -> 114 checks).
+
+prefix: +0 tokens/request (tools only; golden fingerprint unchanged).
+
 ## [1.4.0] - 2026-11-26
 
 Don't get lost: one plan mode, and a rule about specs versus tests. (The to-do tool and the verification loop of the v1.4 plan come as 1.4.1 / 1.4.2.)

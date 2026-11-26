@@ -3,7 +3,7 @@
 **每个工作段结束前更新这一页**（它是下一个 session 接上的唯一入口）。只写现状和下一步，历史看 `git log` 和 `CHANGELOG.md`。
 
 - 最后更新：2026-11-26 · 更新者：主力工程师 session（附件模式）
-- 当前版本：**v1.4.0**（发版提交 `Release v1.4.0`；`package.json` 1.4.0；CHANGELOG 有条目）。真机上装的还是 v1.3.0 代码。基线 v1.0.0 = `8e9114f`，哈希在 `docs/baseline/v1-SHA256SUMS.txt`（有意改动登记在 `docs/baseline/intentional-changes.txt`）。
+- 当前版本：**v1.4.1**（发版提交 `Release v1.4.1`；`package.json` 1.4.1；CHANGELOG 有条目）。真机上装的还是 v1.3.0 代码。基线 v1.0.0 = `8e9114f`，哈希在 `docs/baseline/v1-SHA256SUMS.txt`（有意改动登记在 `docs/baseline/intentional-changes.txt`）。
 - **会话环境**：用户是免费账号，没有云端会话，**附件模式**（HANDOFF §8）：仓库来自用户传的 tar.gz；GitHub 的 `main` 停在 `efe87b9`，附件模式推不了。每个工作段结束，把整个仓库（含 `.git`）打成 `pinew-YYYYMMDD-<提交号>.tar.gz` 交给用户，他下载保存，下次新对话传回最新的。沙箱能联网装包（`npm view` 返回 1.6.0；用户的 pi 是 1.5.0，**别升**）。沙箱里的 pi：`~/rt`（`npm i @earendil-works/pi-coding-agent@1.5.0`），`. dev/env.sh` 后 `python3 tools/check.py`。
 - 用户 WSL 上 pinew 的状态：**已装好**（11-26，FACTS M7）：`~/pinew` 是 v1.3.0 代码（544ec33），登记一次、旧复制品已清，`doctor` 通过；真网关前缀 1,902 → 1,901（FACTS C 末行）。他的项目在 WSL 盘：`~/pi`、`~/pinew`、`~/pi-practice`；归档放在 `/mnt/d/code/VisualStudioCode/AI/pi/pinew/`（FACTS M6，我之前猜“项目在 /mnt/d”是错的）。
 
@@ -13,7 +13,8 @@
 
 - **v1.1.0 机制**：`tools/pinew.py`（status / install [--dry-run] / update [--from auto|文件|目录] [--to] / undo / doctor）、`tools/check.py`（回归闸）、`tools/smoke.py`（真机首请求前后对比）、`tools/golden/`；`preset.ts` 读包内 `config/presets.json`。前缀 +0。
 - **v1.2.0 开局多档位**：quick/explore/deep/review 四档（每档一行说明）、`--thinking` 以命令行为准、中途 `/preset` 不再关 MCP、`install --launchers` 写 `pq/pe/pd/prv`（可选，undo 能删）、`tools/measure-tiers.py`。无预设时前缀 +0；带档位时 quick +84、review +179（mock 估算）。
-- **v1.4.0 计划模式**：`extensions/plan-mode/`（官方 plan-mode 的改版：`/plan`、`/plan 任务`、`pi --plan`、`/todos`、执行/修改菜单；白名单补了 `find -delete`、`curl -o`、`sed -i`）；删 `prompts/plan.md`；AGENTS.md 加“规格与测试矛盾按规格、测试不动”一行（**每个会话前缀 +46 token mock 估算，真机上约 +41**）。待办工具 / 验证闭环顺延为 v1.4.1 / v1.4.2。
+- **v1.4.0 计划模式**：`extensions/plan-mode/`（官方 plan-mode 的改版：`/plan`、`/plan 任务`、`pi --plan`、`/todos`、执行/修改菜单；白名单补了 `find -delete`、`curl -o`、`sed -i`）；删 `prompts/plan.md`；AGENTS.md 加“规格与测试矛盾按规格、测试不动”一行（**每个会话前缀 +46 token mock 估算，真机上约 +41**）。待办工具 / 验证闭环顺延为 v1.4.2 / v1.4.3。
+- **v1.4.1 更新器**：`update --from` 把活**移交给新版自己的 `pinew.py`**（新版自己判断新树是否可接受、自己换文件夹），新增 `--repo-dir`。起因：演练真机更新时，**已装的 v1.3.0 更新器会拒绝新树**（它不认识“`prompts/plan.md` 是有意删除”）。**已装的旧代码改不了，所以第一次升到 1.4.x 用“解压到临时目录 → 新代码 `--repo-dir ~/pinew update --from 临时目录`”**。教训：改更新器的校验规则时，要想想已装的旧更新器会不会拒绝新树。
 - **v1.3.1 真机体检后的补丁**：`update --from auto` 记住归档文件夹（`--inbox`）、`undo` 在 `/mnt/` 下时限放宽并提示慢、`smoke.py` 不再把失败请求当成 0 token。
 - **v1.3.0 撤得回 + 每轮花费**：`undo.ts`（`/undo`、`/undo redo|list|force`，git 检查点在 `refs/pinew/cp/`）、`cost-line.ts`（状态栏每轮一行 + `/cost`）。前缀 +0。
 
@@ -35,13 +36,13 @@
 - **计划模式在 MiniMax 上的表现**：模型会不会按 `Plan:` + 编号写、执行时会不会写 `[DONE:n]`（进度条靠它）——没测。
 - AGENTS.md 新增规则的**效果**没测（ROADMAP 要的 p16 式小题 + 对照臂没做）；它的真实 token 代价等这次更新后的烟测对比（预期约 +41）。
 - `/undo` 在他真实项目里的行为（项目在 ext4，应当很快）；换行转换（混合换行可能不是逐字节还原）；`--continue` 之后 `/undo`（`session_start` 重放，没测）。
-- v1.4.1（待办工具）、v1.4.2（验证闭环）起一律没做。
+- v1.4.2（待办工具）、v1.4.3（验证闭环）起一律没做。
 
 ## 下一步（按顺序）
 
-1. **用户真机：一条命令**（更新到 v1.4.0 → doctor → `undo`（会把新的 AGENTS.md 退回旧的）→ 再 `install` → doctor → 烟测对比前缀 → 最后把他放进临时 git 目录的 pi 里试玩：改文件 → `/undo` → `/undo redo` → `/preset` → `/plan` → `/cost`）。第一次更新用的是已装的 v1.3.0 代码，**还没有 `--inbox` 选项，别带**。
+1. **用户真机：一条命令**（先解压到临时目录，用新版的更新器换掉 `~/pinew`，失败自动退回旧文件夹；然后 doctor → doctor → `undo`（会把新的 AGENTS.md 退回旧的）→ 再 `install` → doctor → 烟测对比前缀 → 最后把他放进临时 git 目录的 pi 里试玩：改文件 → `/undo` → `/undo redo` → `/preset` → `/plan` → `/cost`）。第一次更新**不能**用已装的 v1.3.0 更新器（见上，它会拒绝），所以链条里是“新版更新器 + `--repo-dir`”；以后 `update --from` 自带移交。
 2. 他回“好”或一句话说哪里别扭（记进 `FRICTION.md` 并插队）。
-3. **v1.4.1** 待办工具（`todo.ts`，只在需要的档位出现，默认前缀 +0）；**v1.4.2** 验证闭环（`agent_before_settle`，默认关，≤2 轮；先查 1.5.0 有没有这个钩子）。
+3. **v1.4.2** 待办工具（`todo.ts`，只在需要的档位出现，默认前缀 +0）；**v1.4.3** 验证闭环（`agent_before_settle`，默认关，≤2 轮；先查 1.5.0 有没有这个钩子）。
 4. v1.5.0 子代理（默认关）→ v2.0 验收（含 `tools/upgrade-drill.py`、bench 子集，要真网关约 3 小时）→ v3+（ROADMAP 表）。
 
 ## 等用户的
@@ -69,3 +70,4 @@
 | 2026-11-26（晚） | 主力工程师 session（附件模式） | 用户第一次真机体检回来（FACTS M、C 末行）：计划吻合；发现归档在 D 盘、项目大概率在 /mnt/d → **v1.3.1**（`--inbox` 记忆、`undo` /mnt 时限与慢提示）；演练第一条命令时抓到 `smoke.py` 把失败请求记成 0 token 并修了；FACTS 加 C 末行与 M 节 | v1.3.1 发版；等用户跑正式安装命令 |
 | 2026-11-26（深夜） | 主力工程师 session（附件模式） | 用户回传真机安装输出：装好、doctor 通过、前缀 1,902→1,901、四档真实前缀（FACTS C 末行、G11、M6 更正、M7）；ROADMAP v1.1/v1.2 标记更新 | 下一步：用户在 TUI 里试玩；我继续 v1.4 |
 | 2026-11-26（深夜） | 主力工程师 session（附件模式） | **v1.4.0**：采用并改造官方 plan-mode（唯一计划入口，删 `prompts/plan.md`，补白名单漏洞）、AGENTS.md 加规格/测试规则；`check.py` 108 项（+6 plan）；FACTS F22–F23；黄金指纹重录（+46 mock token） | v1.4.0 发版；等用户在真机更新并试玩 |
+| 2026-11-26（凌晨） | 主力工程师 session（附件模式） | **v1.4.1**：演练真机更新时发现已装 v1.3.0 更新器会拒绝新树（声明过的删除）→ `update` 移交给新版 `pinew.py` + `--repo-dir`；`check.py` 114 项；待办 v1.4.2、验证闭环 v1.4.3 | v1.4.1 发版；等用户跑更新链并试玩 |

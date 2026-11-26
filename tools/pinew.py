@@ -1122,7 +1122,9 @@ def reexec_install(repo, dest, extra=(), bin_dir=None):
 
 
 def cmd_update(ctx, args):
-    if args.from_:
+    if args.from_ is not None:
+        if not args.from_.strip():
+            raise Stop("--from needs a file, a folder or `auto` (an empty value usually means the shell found no archive)")
         if args.from_ == "auto":
             extra = [args.inbox] if args.inbox else []
             files = find_incoming(extra)

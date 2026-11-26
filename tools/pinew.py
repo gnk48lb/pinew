@@ -232,7 +232,10 @@ def baseline_report(root):
     for rel, want in baseline_hashes(root).items():
         p = root / BASELINE_WHERE.get(rel, rel)
         if not p.is_file():
-            missing.append(rel)
+            if rel in declared:
+                changed.append(rel)                       # removed on purpose (declared)
+            else:
+                missing.append(rel)
         elif sha_file(p) != want:
             changed.append(rel)
             if rel not in declared:
@@ -854,7 +857,7 @@ def doctor(ctx):
         say("            if this says a flag conflicts, an old copy of v1 is still in %s/extensions: run `install`." % ctx.agent)
         return ["pi did not start"] + problems
     want = {}
-    for f in sorted((ctx.repo / "extensions").glob("*.ts")):
+    for f in sorted(list((ctx.repo / "extensions").glob("*.ts")) + list((ctx.repo / "extensions").glob("*/index.ts"))):
         for name in re.findall(r'registerCommand\(\s*"([^"]+)"', f.read_text(encoding="utf-8")):
             want[name] = "extensions/" + f.name
     for f in sorted((ctx.repo / "prompts").glob("*.md")):

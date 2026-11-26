@@ -1,10 +1,10 @@
 {
  "label": "pi 1.5.0 + mock gateway; system+tools; cwd/agent/pi paths normalised; approx_tokens = chars/4",
  "current": {
-  "sha256": "8c2487b7ad102486067491021b4d4b569f7ad12a1ec4498e05c9d25fb2c0971e",
-  "system_chars": 3375,
+  "sha256": "547fdbc7c9f54c3f87eb03f6b5a87776533e2bb8f77ef30a698ec88508e90fc9",
+  "system_chars": 3558,
   "tools_chars": 2952,
-  "approx_tokens": 1601,
+  "approx_tokens": 1647,
   "tools": [
    "bash",
    "edit",
@@ -24,5 +24,5 @@
    "write"
   ]
  },
- "delta_vs_v1_tokens": 0
+ "delta_vs_v1_tokens": 46
 }

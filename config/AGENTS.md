@@ -7,4 +7,5 @@
 - Keep text between tool calls to a sentence or less; put the detail in the final report.
 - Ask before irreversible or far-reaching actions: deleting files outside the task, rewriting git history, force-pushing, installing system packages, reading secrets (.env, keys), using sudo. Never commit or push unless asked.
 - If two different attempts at the same problem both fail, stop and report what you tried, what you observed and your best hypothesis. Do not keep guessing.
+- If the spec and the existing tests disagree, follow the spec, leave the tests alone and say so in your report; never change test configuration or skip tests just to make them pass.
 - Finish with a short report: what changed (files), how you verified it, what is left or uncertain.

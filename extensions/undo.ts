@@ -12,7 +12,8 @@
  *   /undo force    like /undo, even though HEAD moved since the checkpoint (a commit/checkout/reset happened)
  *
  * Limits (said out loud, not hidden): files only - not commits, branches or the git index; ignored files are neither saved nor touched;
- * a snapshot has a time limit (PINEW_UNDO_TIMEOUT_MS, default 5000) and an untracked-file cap (PINEW_UNDO_MAX_UNTRACKED, default 2000;
+ * a snapshot has a time limit (PINEW_UNDO_TIMEOUT_MS; default 5 s, 10 s under /mnt/ where git is slow; a checkpoint slower than
+ * PINEW_UNDO_SLOW_MS = 2 s is announced once) and an untracked-file cap (PINEW_UNDO_MAX_UNTRACKED, default 2000;
  * above it only tracked files are covered) so a huge repo never blocks the agent. Not a git repository: /undo says so and does nothing.
  *
  * Prefix cost: 0. No tool, no system-prompt change. After an undo ONE short message is appended for the model (append-only).
@@ -23,7 +24,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-const LIMIT_MS = Number(process.env.PINEW_UNDO_TIMEOUT_MS ?? 5000);
+const BASE_LIMIT_MS = 5000;
+/** Time limit of one snapshot: PINEW_UNDO_TIMEOUT_MS, else 5 s, or 10 s under /mnt/ (a Windows drive, where git is several times slower). */
+const limitFor = (cwd: string) => Number(process.env.PINEW_UNDO_TIMEOUT_MS) || (cwd.startsWith("/mnt/") ? 2 * BASE_LIMIT_MS : BASE_LIMIT_MS);
+/** A checkpoint that takes longer than this is announced once (PINEW_UNDO_SLOW_MS). */
+const SLOW_MS = Number(process.env.PINEW_UNDO_SLOW_MS ?? 2000);
 const MAX_UNTRACKED = Number(process.env.PINEW_UNDO_MAX_UNTRACKED ?? 2000);
 const KEEP_REFS = 40;
 const IDENT = {
@@ -57,7 +62,7 @@ function git(cwd: string, args: string[], o: { env?: Record<string, string>; tim
 		const child = execFile(
 			"git",
 			args,
-			{ cwd, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", ...o.env }, timeout: o.timeout ?? LIMIT_MS, maxBuffer: 256 * 1024 * 1024, encoding: "utf8" },
+			{ cwd, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", ...o.env }, timeout: o.timeout ?? BASE_LIMIT_MS, maxBuffer: 256 * 1024 * 1024, encoding: "utf8" },
 			(err, stdout, stderr) => {
 				const e = err as (NodeJS.ErrnoException & { killed?: boolean }) | null;
 				resolve({ code: e ? (typeof e.code === "number" ? e.code : 1) : 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? ""), killed: !!e?.killed });
@@ -70,8 +75,9 @@ function git(cwd: string, args: string[], o: { env?: Record<string, string>; tim
 /** Snapshot the working tree into a git tree object using a temporary copy of the index. */
 async function snapshot(cwd: string, forceTrackedOnly = false): Promise<Snap | Skip> {
 	const t0 = Date.now();
-	const left = () => Math.max(1, LIMIT_MS - (Date.now() - t0)); // never 0: Node reads 0 as "no timeout"
-	const slow = { skip: `took longer than ${LIMIT_MS / 1000}s (PINEW_UNDO_TIMEOUT_MS)` };
+	const limit = limitFor(cwd);
+	const left = () => Math.max(1, limit - (Date.now() - t0)); // never 0: Node reads 0 as "no timeout"
+	const slow = { skip: `took longer than ${limit / 1000}s (PINEW_UNDO_TIMEOUT_MS)` };
 	const top = await git(cwd, ["rev-parse", "--show-toplevel", "--absolute-git-dir"], { timeout: left() });
 	if (top.killed) return slow;
 	if (top.code !== 0) return { skip: "not a git repository" };
@@ -195,11 +201,15 @@ export default function undoExtension(pi: ExtensionAPI) {
 	// One checkpoint per user message (not per turn): the state BEFORE the agent touches anything.
 	pi.on("before_agent_start", async (event, ctx) => {
 		redoStack.length = 0; // a new message makes the old redo meaningless
+		const t0 = Date.now();
 		const s = await snapshot(ctx.cwd);
+		const tookMs = Date.now() - t0;
 		if ("skip" in s) {
 			sayOnce(ctx, `skip:${s.skip}`, s.skip === "not a git repository" ? "pinew: not a git repository here, so /undo is unavailable" : `pinew: no checkpoint for this message (${s.skip}); /undo cannot go back to before it`);
 			return;
 		}
+		if (tookMs > SLOW_MS)
+			sayOnce(ctx, "slow", `pinew: each checkpoint takes about ${(tookMs / 1000).toFixed(1)} s in this folder${ctx.cwd.startsWith("/mnt/") ? " (it is on a Windows drive, where git is slow; a copy under ~/ is much faster)" : ""}; above ${limitFor(ctx.cwd) / 1000} s a message gets no checkpoint`, "info");
 		const last = undoStack[undoStack.length - 1];
 		if (last && last.tree === s.tree && last.root === s.root) return; // same state as the previous checkpoint
 		if (s.trackedOnly) sayOnce(ctx, "tracked-only", `pinew: more than ${MAX_UNTRACKED} untracked files, so /undo covers tracked files only here`);

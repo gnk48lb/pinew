@@ -58,6 +58,7 @@
 | C9 | MCP：hidden / codemode / deferred / direct（3 个工具）/ direct（12）/ direct（30） | +0 / **+556** / **+292** / +277 / +1,174 / +3,007 | L6，12 与 30 个工具的服务器；codemode、deferred 与工具数无关 |
 | C10 | direct 每个工具 ≈101 token；盈亏点 556÷101 = **5.5 个工具** | 20 个工具的服务器：codemode +557、direct +1,961（每个 98）、n*=5.7；deferred +226（比 +292 少 66，没查） | L6 |
 | C11 | 换算：字符→token 约 4.6 字符/token；工具定义 JSON 偏贵（约 0.26 token/字符），写进消息/系统提示的文字偏便宜（0.15–0.24） | — | L5 |
+| C12 | **真网关上 pinew 的第一个请求**（v1.3.0 的默认：四个工具 + AGENTS.md 8 条 + 提示“Reply with the single word OK.”，thinking low） | 1,902 token（input 1,902 + 缓存读 0 + 写入 0），output 3，花费 $0.0002871（= 1,902×$0.15/M + 3×$0.6/M，和 models.json 价格表吻合）。同一请求在 mock 上数出 1,642（估算 1,601），真网关的 token 数约是 mock 计数的 1.16 倍（只此一例） | [MM] 真网关，pi 1.5.0，n=1，11-26，`tools/smoke.py record before` |
 
 ## D. 思考档位 [MM]
 
@@ -181,3 +182,14 @@
 5. **模型行为**：我押 codemode 至少有一次先读 codemode.md，实际 0/5；押压缩时每次运行压缩 1–2 次，没想到模型会自己多调几轮工具把会话拖长（K1 #6 压了 4 次）。
 6. **子代理**：固定开销押低（上限 $0.001011，实际 $0.001273）、回本点押早；子代理回传“针 C”只有 2/8（我押 ≤1/8）。
 7. **设计缺陷**（不是结论错）：L3 的题太容易，碰不到预算；阈值没对着噪声定；读法少了“全平”一档；背景会自己整段重付，所以“一半一半”的格子读不出东西。→ 想做新实验时：先估这个实验能分辨多大的差别，并设对照臂。
+
+## M. 用户的真机（2026-11-26 第一次体检，`pinew-first-run.txt`）
+
+| # | 事实 | 来源 |
+|---|---|---|
+| M1 | 机器：WSL2（内核 6.6.87.2-microsoft-standard-WSL2，glibc 2.39，Ubuntu 24.04 一类），python 3.12.3，node v24.15.0；用户 `gnk48`，家目录 `/home/gnk48`；环境里没有代理变量 | [真机，11-26] collect-state |
+| M2 | pi 1.5.0 托管安装：`~/.local/bin/pi` → `~/.pi/agent/bin/pi`；agent 目录 `~/.pi/agent`，顶层有 `.v1-backup-*`×3（旧安装器）、`models.json.before-magpie`、`settings.json.before-magpie`、`trust.json`、`install/`、`models-store.json` | [真机，11-26] |
+| M3 | `settings.json`：defaultModel `minimax-code/MiniMax-M3.1-Flash`、defaultProvider `magpie`、defaultThinkingLevel low、showCacheMissNotices true、**`packages: []`（已有这个空键）**、lastChangelogVersion 1.5.0；12 个 v1 文件与基线逐字节一致 | [真机，11-26] |
+| M4 | `models.json`：provider `magpie`，baseUrl `http://127.0.0.1:3425/v1`（本机网关），默认 api `openai-completions` + `sendSessionAffinityHeaders`；默认模型 `minimax-code/MiniMax-M3.1-Flash` 单独走 `anthropic-messages`；共 25 个模型条目（auto/ workbuddy/ qoder-cn/ trae-cn/ autoclaw/ autoclaw-cn/ codearts/ loomy/ 以及 minimax-code*）；MiniMax-M3.1-Flash 的思考档位是 high/low/max/medium/xhigh（没有 off） | [真机，11-26] |
+| M5 | 价格表（美元/百万 token，输入/输出/缓存读）：MiniMax-M3.1-Flash 0.15/0.6/0.015；auto/GLM-5.3-Flash 0.1195/0.4183/0.0344；deepseek-v4.1-flash-1017 0.3/1.2/0.007；loomy/qwen3.8-flash 0.15/0.47/0.016；kimi-k3.1-pro 2/10/0.2；其余 `cost=null`（pi 算不出花费）。按“5k 缓存命中 + 300 新输入 + 300 输出”粗算每轮：MiniMax $0.00030、qwen3.8-flash $0.00027、GLM $0.00033、deepseek-1017 $0.00049、kimi $0.0046。**没有哪个比现在这个便宜一截（±30% 内），所以不加“便宜档”；强档候选只有 kimi-k3.1-pro（贵约 15 倍，且换模型会断缓存）** | [粗算，价格表来自 models.json，没测质量] |
+| M6 | **pinew 的归档在 `D:\code\VisualStudioCode\AI\pi\pinew\`（WSL 里 `/mnt/d/code/VisualStudioCode/AI/pi/pinew/`），不在 `C:\Users\gnk48\Downloads`**；他的项目大概率也在 `/mnt/d/...`——Windows 盘上 git 慢，`/undo` 的检查点会受影响（v1.3.1 起超时 10 s + 慢了会提示）。`prompts/`、`skills/` 里有 `*:Zone.Identifier` 垃圾文件（Windows 下载标记，无害，pi 不读，安装器不动它们） | [真机，11-26] |

@@ -6,7 +6,7 @@ pinew 是给 pi（pi.dev 终端 coding agent）做的定制包：在用户自己
 
 ## 状态
 
-- 当前版本 **v1.3.0**（安装机制 + 开局多档位 + `/undo` 和每轮花费）：在 v1.0.0（实测过的 v1，字节级原样，`docs/baseline/`）之上加了**安装/迁移/更新/退回/自检**（`tools/pinew.py`、`tools/check.py`、`tools/smoke.py`）；模型看到的前缀与 v1 完全相同（+0）。下一步看 `docs/STATE.md`。
+- 当前版本 **v1.3.1**（安装机制 + 开局多档位 + `/undo` 和每轮花费）：在 v1.0.0（实测过的 v1，字节级原样，`docs/baseline/`）之上加了**安装/迁移/更新/退回/自检**（`tools/pinew.py`、`tools/check.py`、`tools/smoke.py`）；模型看到的前缀与 v1 完全相同（+0）。下一步看 `docs/STATE.md`。
 
 ## 开局选档（v1.2.0）
 
@@ -23,7 +23,7 @@ pi --preset review     # 审查改动：只读，会跑 git diff/log           �
 
 - `/undo`：把文件退回到你**上一条消息之前**的样子（改过的、删掉的、原本没跟踪的文件；之后新建的会被删）。`/undo redo` 反悔，`/undo list` 看检查点，`/undo force` 在 HEAD 变过之后硬撤。只管文件，不管提交/分支/暂存区；`.gitignore` 里的文件不碰；非 git 目录会明说“不可用”。
 - 状态栏每轮一行：`本轮 $0.00041 · 命中 91% · 入 5.0k / 出 210 · 本条消息 3 轮 $0.00130`；`/cost` 打印它累计的数（和 pi 的 `/session` 对得上）。`PINEW_COST_LINE=off` 关掉。
-- 仓库放在 Windows 盘（`/mnt/c/...`）上 git 会很慢，检查点可能超过 5 秒而降级并提示；放在 WSL 自己的盘（`~/…`）上就没事。
+- 项目放在 Windows 盘（`/mnt/c`、`/mnt/d` …）上 git 会慢好几倍：检查点的时限在那里放宽到 10 秒，慢于 2 秒会提示一次实测耗时；超时的那条消息就没有检查点（`/undo` 回不到它之前）。项目放在 WSL 自己的盘（`~/…`）上就没事。
 
 ## 安装 / 升级 / 退回 / 出问题怎么办
 
@@ -31,7 +31,7 @@ pi --preset review     # 审查改动：只读，会跑 git diff/log           �
 python3 ~/pinew/tools/pinew.py install --dry-run   # 先看计划（只读）
 python3 ~/pinew/tools/pinew.py install             # 装好：清掉复制式 v1、登记包、放 AGENTS.md、合并设置（每步可退）
 python3 ~/pinew/tools/pinew.py status              # 现在装了什么、和仓库差在哪（只读）；doctor 再验一遍 pi 真的加载了什么
-python3 ~/pinew/tools/pinew.py update --from auto  # 升级：先把新的 pinew-*.tar.gz 下载到 Windows 的 Downloads；有 git 就直接 update
+python3 ~/pinew/tools/pinew.py update --from auto  # 升级：把新的 pinew-*.tar.gz 存到 Downloads（或第一次用 --inbox 目录 告诉它放哪，会记住）；有 git 就直接 update
 python3 ~/pinew/tools/pinew.py undo                # 退回最近一次安装/同步；代码退回：update --from ~/pinew.prev-<时间> --allow-downgrade
 ```
 

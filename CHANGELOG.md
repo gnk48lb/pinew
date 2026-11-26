@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.3.1] - 2026-11-26
+
+Found by the first run on the real machine (WSL2; the projects and the archive folders live on a Windows drive).
+
+Changed
+- `pinew.py update --from auto` also looks in folders it has learned: the folder of any archive you gave with `--from FILE`, `--inbox DIR` (remembered in `~/.cache/pinew/inbox.json`) and `$PINEW_INBOX`. The Windows system profiles (Default, Public, ...) are no longer listed as download folders. A dry run learns nothing.
+- `extensions/undo.ts`: the time limit of a checkpoint is 10 s (was 5 s) for projects under `/mnt/` (a Windows drive, where git is several times slower); a checkpoint that takes more than 2 s (`PINEW_UNDO_SLOW_MS`) is announced once with the measured time.
+- `tools/smoke.py`: a failed or zero-token request is reported as a failure instead of being recorded (found by rehearsing the first-run command with a dead gateway); `tools/collect-state.py` also prints the remembered inbox.
+
+prefix: +0 tokens/request (extensions and tools only; golden fingerprint unchanged).
+
 ## [1.3.0] - 2026-11-26
 
 Take it back, and see what a turn cost.

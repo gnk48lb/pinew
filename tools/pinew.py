@@ -955,6 +955,9 @@ def is_wsl():
     return "microsoft" in platform.release().lower() or os.path.exists("/proc/sys/fs/binfmt_misc/WSLInterop")
 
 
+SYSTEM_PROFILES = {"Default", "Default User", "Public", "All Users"}
+
+
 def windows_downloads():
     """Candidate download folders (WSL: the Windows user's Downloads, found with cmd.exe; fallbacks: /mnt/c/Users/*/Downloads, ~/Downloads)."""
     cands = []
@@ -969,7 +972,8 @@ def windows_downloads():
                     cands.append(Path(w.stdout.strip()) / "Downloads")
         except (OSError, subprocess.TimeoutExpired):
             pass
-        cands += sorted(Path("/mnt/c/Users").glob("*/Downloads")) if Path("/mnt/c/Users").is_dir() else []
+        if Path("/mnt/c/Users").is_dir():
+            cands += [p for p in sorted(Path("/mnt/c/Users").glob("*/Downloads")) if p.parent.name not in SYSTEM_PROFILES]
     cands.append(Path.home() / "Downloads")
     seen, out = set(), []
     for c in cands:
@@ -979,9 +983,46 @@ def windows_downloads():
     return out
 
 
-def find_incoming():
+def inbox_file():
+    return Path.home() / ".cache" / "pinew" / "inbox.json"
+
+
+def known_inboxes():
+    """Folders where new pinew archives show up: $PINEW_INBOX (os.pathsep separated) plus the ones remembered from earlier updates."""
+    dirs = [Path(p).expanduser() for p in (os.environ.get("PINEW_INBOX") or "").split(os.pathsep) if p.strip()]
+    try:
+        dirs += [Path(x) for x in json.loads(inbox_file().read_text(encoding="utf-8")).get("dirs", [])]
+    except (OSError, ValueError):
+        pass
+    return [d for d in dirs if d.is_dir()]
+
+
+def remember_inbox(d):
+    d = str(Path(d).expanduser().resolve())
+    try:
+        old = json.loads(inbox_file().read_text(encoding="utf-8")).get("dirs", [])
+    except (OSError, ValueError):
+        old = []
+    try:
+        inbox_file().parent.mkdir(parents=True, exist_ok=True)
+        inbox_file().write_text(json.dumps({"dirs": ([d] + [x for x in old if x != d])[:5]}, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def search_dirs(extra=()):
+    seen, out = set(), []
+    for d in list(extra) + known_inboxes() + windows_downloads():
+        d = Path(d).expanduser()
+        if d.is_dir() and str(d.resolve()) not in seen:
+            seen.add(str(d.resolve()))
+            out.append(d)
+    return out
+
+
+def find_incoming(extra=()):
     files = []
-    for d in windows_downloads():
+    for d in search_dirs(extra):
         for pat in ("pinew-*.tar.gz", "pinew-*.zip"):
             files += [p for p in d.glob(pat) if p.is_file()]
     return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
@@ -1080,16 +1121,22 @@ def reexec_install(repo, dest, extra=(), bin_dir=None):
 def cmd_update(ctx, args):
     if args.from_:
         if args.from_ == "auto":
-            files = find_incoming()
+            extra = [args.inbox] if args.inbox else []
+            files = find_incoming(extra)
             if not files:
-                where = ", ".join(str(d) for d in windows_downloads()) or "(no Downloads folder found)"
-                raise Stop("no pinew-*.tar.gz found (looked in: %s). Download the newest one from the chat first, "
-                           "or pass the file with --from." % where)
+                where = ", ".join(str(d) for d in search_dirs(extra)) or "(no folder found)"
+                raise Stop("no pinew-*.tar.gz found (looked in: %s). Download the newest one from the chat, pass the file with --from, "
+                           "or name its folder once with --inbox DIR (it is remembered)." % where)
             src = files[0]
-            say("using %s  (newest of %d pinew archive(s) in Downloads)" % (src, len(files)))
+            say("using %s  (newest of %d pinew archive(s) found)" % (src, len(files)))
         else:
             src = Path(args.from_).expanduser()
         staged, tmp = stage_source(src)
+        if not args.dry_run:                                   # learn where the archives live; a dry run writes nothing
+            if Path(src).is_file():
+                remember_inbox(Path(src).parent)
+            if args.inbox:
+                remember_inbox(args.inbox)
         try:
             old, new = package_json(ctx.repo).get("version"), package_json(staged).get("version")
             say("pinew %s (%s)  ->  %s (%s)" % (old, ctx.repo, new, staged))
@@ -1215,6 +1262,7 @@ def main(argv=None):
     p.add_argument("--create", action="store_true")
     p.add_argument("--allow-downgrade", action="store_true")
     p.add_argument("--launchers", action="store_true")
+    p.add_argument("--inbox", help="folder that holds the downloaded pinew-*.tar.gz (remembered for the next --from auto)")
     p = sub.add_parser("undo", help="revert the latest transaction")
     p.add_argument("--all", action="store_true")
     p.add_argument("--dry-run", action="store_true")

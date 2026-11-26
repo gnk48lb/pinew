@@ -127,8 +127,8 @@ def main():
     try:
         sys.path.insert(0, str(REPO / "tools"))
         import pinew  # noqa: E402
-        dl = pinew.windows_downloads()
-        print("download folders:", [str(d) for d in dl] or "none found")
+        print("download folders:", [str(d) for d in pinew.windows_downloads()] or "none found")
+        print("remembered inbox:", [str(d) for d in pinew.known_inboxes()] or "none")
         print("pinew archives  :", [str(f) for f in pinew.find_incoming()[:5]] or "none")
         print("\n== 7. pinew.py status (read-only)")
         pinew.print_status(pinew.gather_status(pinew.Ctx(REPO, AGENT)))

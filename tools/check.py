@@ -548,6 +548,15 @@ def c_undo(w):
     finally:
         r.close()
 
+    R = mkrepo(w, "u6")
+    r = Rpc(a, R, env={"PINEW_UNDO_SLOW_MS": "0"})
+    try:
+        w.set_script([step("echo S >> a.txt")])
+        ev = r.prompt("slow checkpoint notice")
+        ok("undo: a checkpoint slower than the slow limit is announced once, with the measured time", sum("each checkpoint takes about" in n for n in notes(ev)) == 1, notes(ev))
+    finally:
+        r.close()
+
     R = mkrepo(w, "u5", untracked=("u.txt", "u2.txt", "u3.txt"))
     r = Rpc(a, R, env={"PINEW_UNDO_MAX_UNTRACKED": "1"})
     try:
@@ -834,6 +843,39 @@ def g(cwd, *args):
     if r.returncode != 0:
         raise RuntimeError("git %s failed: %s" % (" ".join(args), r.stderr))
     return r.stdout.strip()
+
+
+@check("installer: update remembers where the archives are")
+def c_inst_inbox(w):
+    a = w.agent("i-inbox")
+    inst = w.dir / "inbox-inst" / "pinew"
+    shutil.copytree(str(w.repo), str(inst))
+    w.pinew(a, "install", repo=inst)
+    home = w.dir / "inbox-home"
+    elsewhere = home / "d-drive" / "pinew-folder"
+    elsewhere.mkdir(parents=True)
+
+    def archive(version, name):
+        new = w.dir / ("inbox-new-" + version) / "pinew"
+        shutil.copytree(str(w.repo), str(new))
+        pj = json.loads((new / "package.json").read_text())
+        pj["version"] = version
+        (new / "package.json").write_text(json.dumps(pj, indent=2))
+        make_archive(new, elsewhere / name)
+
+    archive("9.9.8", "pinew-20261126-aaaaaaa.tar.gz")
+    rc, out = w.pinew(a, "update", "--from", str(elsewhere / "pinew-20261126-aaaaaaa.tar.gz"), "--dry-run", repo=inst, env={"HOME": str(home)})
+    ok("installer/inbox: a dry run learns nothing (writes no file)", rc == 0 and not (home / ".cache" / "pinew" / "inbox.json").exists(), out[-300:])
+    rc, out = w.pinew(a, "update", "--from", str(elsewhere / "pinew-20261126-aaaaaaa.tar.gz"), repo=inst, env={"HOME": str(home)})
+    ok("installer/inbox: updating from an explicit file in a folder that is not Downloads works and remembers that folder",
+       rc == 0 and str(elsewhere.resolve()) in (home / ".cache" / "pinew" / "inbox.json").read_text(), out[-300:])
+    time.sleep(1.1)
+    archive("9.9.9", "pinew-20261126-bbbbbbb.tar.gz")
+    rc, out = w.pinew(a, "update", "--from", "auto", repo=inst, env={"HOME": str(home)})
+    ok("installer/inbox: the next `--from auto` finds the newer archive there without being told", rc == 0 and "pinew-20261126-bbbbbbb.tar.gz" in out
+       and json.loads((inst / "package.json").read_text())["version"] == "9.9.9", out[-400:])
+    rc, out = w.pinew(a, "update", "--from", "auto", repo=inst, env={"HOME": str(w.dir / "empty-home")})
+    ok("installer/inbox: with nothing known and nothing in Downloads it says where it looked and how to fix it", rc == 2 and "--inbox" in out, out[-300:])
 
 
 @check("installer: update via git (release markers)")

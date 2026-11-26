@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.4.0] - 2026-11-26
+
+Don't get lost: one plan mode, and a rule about specs versus tests. (The to-do tool and the verification loop of the v1.4 plan come as 1.4.1 / 1.4.2.)
+
+Added
+- `extensions/plan-mode/` (adapted from pi's official example, MIT; the file header lists every change): `/plan` toggles read-only plan mode, `/plan <task>` turns it on and sends the task, `pi --plan` starts in plan mode (the read-only tool table from the very first request), `/todos` shows plan progress, a what-next menu after a plan (execute / stay / refine, in Chinese), `[DONE:n]` progress tracking. The read-only bash allowlist is hardened: `find -delete/-exec`, `curl -o/-d/-X` and `sed -i` are blocked too (the official list let them through). No Ctrl+Alt+P shortcut, and no mention of a `questionnaire` tool or a brave-search skill (neither exists in this package).
+- `config/AGENTS.md`: one more rule, "if the spec and the existing tests disagree, follow the spec, leave the tests alone and say so; never change test configuration or skip tests to make them pass" (FACTS J4). Its effect on MiniMax is untested.
+- `tools/check.py`: 6 plan-mode checks (tool table, appended message instead of system-prompt text, blocked commands, append-only prefix, toggle, `/plan <task>`); `baseline_report` accepts a declared deletion.
+
+Removed
+- `prompts/plan.md` (the v1 `/plan` template): `/plan` is now the extension, the single plan entry point. `pinew.py` still recognises and migrates a copy of the old template.
+
+prefix: +46 tokens/request for EVERY session (mock estimate, 4 chars per token, pi 1.5.0): the new AGENTS.md line, about +41 on the real tokenizer (FACTS C2); the golden fingerprint was regenerated for it. Plan mode adds no tool and no system-prompt text; while it is on, one message of about 110 tokens is appended after each user prompt (append-only), and switching it on or off in the middle of a session changes the tool table (one cache miss, FACTS B5), so start with `pi --plan` when you know you want it.
+
 ## [1.3.1] - 2026-11-26
 
 Found by the first run on the real machine (WSL2; the projects and the archive folders live on a Windows drive).

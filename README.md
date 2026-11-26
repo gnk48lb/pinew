@@ -6,7 +6,7 @@ pinew 是给 pi（pi.dev 终端 coding agent）做的定制包：在用户自己
 
 ## 状态
 
-- 当前版本 **v1.3.1**（安装机制 + 开局多档位 + `/undo` 和每轮花费）：在 v1.0.0（实测过的 v1，字节级原样，`docs/baseline/`）之上加了**安装/迁移/更新/退回/自检**（`tools/pinew.py`、`tools/check.py`、`tools/smoke.py`）；模型看到的前缀与 v1 完全相同（+0）。下一步看 `docs/STATE.md`。
+- 当前版本 **v1.4.0**（计划模式 + AGENTS.md 一条规则；v1.3.1：安装机制 + 开局多档位 + `/undo` 和每轮花费）：在 v1.0.0（实测过的 v1，字节级原样，`docs/baseline/`）之上加了**安装/迁移/更新/退回/自检**（`tools/pinew.py`、`tools/check.py`、`tools/smoke.py`）；模型看到的前缀与 v1 完全相同（+0）。下一步看 `docs/STATE.md`。
 
 ## 开局选档（v1.2.0）
 
@@ -18,6 +18,11 @@ pi --preset review     # 审查改动：只读，会跑 git diff/log           �
 ```
 
 档位在**开局**选；会话中途 `/preset` 会断一次缓存（5k 历史约 $0.0006）。`pinew.py install --launchers` 才会写 `pq/pe/pd/prv` 启动脚本（`undo` 能删）。`--thinking` 现在以命令行为准。
+
+## 计划模式（v1.4.0）
+
+- `pi --plan` 开局就是只读的计划模式（工具表从第一个请求起就是对的）；会话里 `/plan` 开/关，`/plan 要做的事` = 开计划模式并把这件事发出去。计划模式里写文件的工具关了，bash 只能跑只读命令（`find -delete`、`curl -o`、`sed -i`、重定向都会被拦）。它给出带编号的 `Plan:` 之后会问你：执行 / 留在计划模式 / 修改；`/todos` 看进度。
+- 中途 `/plan` 开关会改工具表、断一次缓存；知道要先计划就用 `pi --plan` 开局。
 
 ## 撤销和花费（v1.3.0）
 
@@ -45,7 +50,7 @@ pi 起不来：`pi -ne` 能进去（不加载扩展），然后跑 `doctor`；�
 | 安全带 | `extensions/safety-gate.ts` | 拦危险 bash（`rm -r`、sudo、`git reset --hard`…）、写 `.git/` `.env`、读密钥文件 | 0 |
 | 预算护栏 | `extensions/budget-guard.ts` | 一次运行输出 token / 调用次数 / 费用超限时提醒收尾，再超则中止 | 0 |
 | 预设 | `extensions/preset.ts` + `config/presets.json` | `pi --preset explore`（只读）、`deep`（高思考） | 0 |
-| 提示模板 | `prompts/` | `/init` `/plan` `/review` `/commit` `/explain` | 0（用时 +40） |
+| 提示模板 | `prompts/` | `/init` `/review` `/commit` `/explain`（`/plan` 自 v1.4.0 起是计划模式扩展） | 0（用时 +40） |
 | 隐藏技能 | `skills/` | `/skill:debug`、`/skill:refactor`（只能手动触发） | 0（用时 +97） |
 
 前缀数字：MiniMax-M3.1-Flash，pi 1.5.0，用户网关（`docs/FACTS.md` §C）。

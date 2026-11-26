@@ -263,6 +263,18 @@ class World:
             r.close()
         return [sorted(t["name"] for t in x.get("body", x).get("tools", [])) for x in self.rows_since(before)]
 
+    def rpc_requests(self, a, prompts, timeout=60):
+        """Like rpc() but returns the whole request body of every model request."""
+        self.set_script([])
+        before = self.nlines()
+        r = Rpc(a, self.cwd)
+        try:
+            for m in prompts:
+                r.prompt(m, timeout)
+        finally:
+            r.close()
+        return [x.get("body", x) for x in self.rows_since(before)]
+
     def fresh(self):
         """A brand-new agent dir with pinew installed (shared by the read-only checks)."""
         if self._fresh is None:
@@ -637,6 +649,54 @@ def c_cost(w):
         r.close()
 
 
+@check("plan")
+def c_plan(w):
+    a = w.fresh()
+    p0, r0 = w.pi(a, [])
+    p, rows = w.pi(a, ["--plan"])
+    b = rows[-1] if rows else {}
+    names = sorted(t["name"] for t in b.get("tools", []))
+    ok("plan: `pi --plan` starts in plan mode: no edit/write from the very first request (tools %s)" % ",".join(names), names == ["bash", "find", "grep", "ls", "read"], names)
+    msgs = json.dumps(b.get("messages", []), ensure_ascii=False)
+    p1, same_tools = w.pi(a, ["--tools", "read,bash,grep,find,ls"])           # the same tool set without plan mode: the system prompt must be the same text
+    ok("plan: the plan-mode rules are an appended message; the system prompt is exactly what the same tool set gets without plan mode",
+       "[PLAN MODE ACTIVE]" in msgs and "[PLAN MODE ACTIVE]" not in sysblob(b) and bool(same_tools) and sysblob(b) == sysblob(same_tools[-1]) and "questionnaire" not in msgs.lower(),
+       "plan %d chars, same tools %d chars" % (len(sysblob(b)), len(sysblob(same_tools[-1])) if same_tools else -1))
+    (w.cwd / "victim.txt").write_text("keep me")
+    steps = [step("ls"), step("echo x > plan-should-not-write.txt"), step("find . -name victim.txt -delete"), step("curl -s -o plan-curl.out http://127.0.0.1:9/")]
+    p, rows = w.pi(a, ["--plan"], prompt="try things", steps=steps, final="done")
+    ok("plan: read-only bash passes, redirects / find -delete / curl -o are blocked (and nothing was written or deleted)",
+       p.stdout.count("Plan mode: command blocked") >= 3 and (w.cwd / "victim.txt").exists() and not (w.cwd / "plan-should-not-write.txt").exists()
+       and not (w.cwd / "plan-curl.out").exists(), p.stdout[-300:])
+    p, rows = w.pi(a, ["--plan"], prompt="run two commands", steps=[step("ls"), step("pwd")], final="done")
+    if len(rows) == 3:
+        good = all(strip_cache(rows[i]["messages"])[:len(rows[i - 1]["messages"])] == strip_cache(rows[i - 1]["messages"]) for i in (1, 2)) \
+            and all(sysblob(r) == sysblob(rows[0]) and strip_cache(r.get("tools")) == strip_cache(rows[0].get("tools")) for r in rows)
+        ok("plan: a 3-request plan-mode session keeps system + tools identical and only appends messages", good)
+    else:
+        ok("plan: a 3-request plan-mode session was made", False, len(rows))
+    reqs = w.rpc_requests(a, ["/plan", "hi", "/plan", "hi again"])
+    if len(reqs) >= 2:
+        t1, t2 = sorted(x["name"] for x in reqs[0].get("tools", [])), sorted(x["name"] for x in reqs[1].get("tools", []))
+        ok("plan: /plan on -> read-only tools; /plan off -> full tools again and the stale plan message is filtered out",
+           "edit" not in t1 and "write" not in t1 and "edit" in t2 and "write" in t2 and "[PLAN MODE ACTIVE]" in json.dumps(reqs[0].get("messages"))
+           and "[PLAN MODE ACTIVE]" not in json.dumps(reqs[1].get("messages")), "%s | %s" % (t1, t2))
+    else:
+        ok("plan: the RPC toggle session made 2 requests", False, len(reqs))
+    w.set_script([])
+    before = w.nlines()
+    r = Rpc(a, w.cwd)
+    try:
+        r.prompt("/plan look at the repo and tell me how to add a flag")
+        r._read(lambda e: e.get("type") == "agent_end", 60)
+    finally:
+        r.close()
+    rows2 = [x.get("body", x) for x in w.rows_since(before)]
+    ok("plan: `/plan <task>` switches plan mode on and sends the task as the message",
+       bool(rows2) and "look at the repo and tell me how to add a flag" in json.dumps(rows2[-1].get("messages")) and "edit" not in [t["name"] for t in rows2[-1].get("tools", [])],
+       "%d requests" % len(rows2))
+
+
 # ---------------------------------------------------------------------------------------------------------- hygiene
 SECRETS = [re.compile(r"\bsk-(?!selftest)[A-Za-z0-9_-]{20,}"), re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]{30,}"),
            re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")]
@@ -985,8 +1045,8 @@ def c_inst_status(w):
     a = w.agent("i-status", v1=True)
     rc, out = w.pinew(a, "status", "--json")
     d = json.loads(out) if rc == 0 else {}
-    ok("installer/status: a copied v1 is reported (11 copies, AGENTS.md in sync, not registered)", len(d.get("copies", [])) == 11
-       and d.get("placed", {}).get("AGENTS.md") == "same" and d.get("registered", {}).get("count") == 0, out[-300:])
+    ok("installer/status: a copied v1 is reported (11 copies, its AGENTS.md is the older measured one so the repo's is newer, not registered)", len(d.get("copies", [])) == 11
+       and d.get("placed", {}).get("AGENTS.md") == "repo-newer" and d.get("registered", {}).get("count") == 0, out[-300:])
     w.pinew(a, "install")
     rc, out = w.pinew(a, "status", "--json")
     d = json.loads(out)

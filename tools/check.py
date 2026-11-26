@@ -938,6 +938,45 @@ def c_inst_inbox(w):
     ok("installer/inbox: with nothing known and nothing in Downloads it says where it looked and how to fix it", rc == 2 and "--inbox" in out, out[-300:])
 
 
+@check("installer: the new updater does the update")
+def c_inst_handover(w):
+    a = w.agent("i-hand")
+    inst = w.dir / "hand-inst" / "pinew"
+    shutil.copytree(str(w.repo), str(inst))
+    w.pinew(a, "install", repo=inst)
+    new = w.dir / "hand-new" / "pinew"
+    shutil.copytree(str(w.repo), str(new))
+    pj = json.loads((new / "package.json").read_text())
+    pj["version"] = "9.9.7"
+    (new / "package.json").write_text(json.dumps(pj, indent=2))
+    (new / "tools" / "pinew.py").write_text((new / "tools" / "pinew.py").read_text() + "\n# a different updater\n")
+    tgz = w.dir / "pinew-20261126-hand.tar.gz"
+    make_archive(new, tgz)
+    rc, out = w.pinew(a, "update", "--from", str(tgz), repo=inst)
+    ok("installer/handover: an archive whose pinew.py differs is updated by the NEW pinew.py (handed over), the folder is swapped, install re-run",
+       rc == 0 and "handing over" in out and json.loads((inst / "package.json").read_text())["version"] == "9.9.7" and list(inst.parent.glob("pinew.prev-*")), out[-500:])
+    ok("installer/handover: the temp folder the old updater extracted into is cleaned up", not [p for p in Path(tempfile.gettempdir()).glob("pinew-incoming-*") if p.is_dir()
+                                                                                          and (p / "pinew" / "package.json").exists() and "9.9.7" in (p / "pinew" / "package.json").read_text()])
+    # the real-life case that motivated it: an OLD installed updater (v1.3.0) cannot accept the new tree (plan.md was removed on purpose)
+    if (REPO / ".git").exists() and subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", "544ec33"], capture_output=True).returncode == 0:
+        old = w.dir / "hand-old" / "pinew"
+        old.mkdir(parents=True)
+        subprocess.run("git -C %s archive 544ec33 | tar -x -C %s" % (REPO, old), shell=True, check=True)
+        b = w.agent("i-hand-old")
+        rc, out = w.pinew(b, "install", repo=old)
+        rc, out = w.pinew(b, "update", "--from", str(w.repo), repo=old)
+        ok("installer/handover: (documented limit) the v1.3.0 updater refuses the new tree because it does not know the declared deletion", rc == 2 and "without declaring" in out, out[-300:])
+        stage = w.dir / "hand-stage"
+        shutil.copytree(str(w.repo), str(stage))
+        rc, out = subprocess.run([sys.executable, str(stage / "tools" / "pinew.py"), "--dest", str(b), "--repo-dir", str(old), "update", "--from", str(stage)],
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=240).returncode, ""
+        ok("installer/handover: the new updater run from a staging folder with --repo-dir replaces the old installed folder (the bootstrap used on the real machine)",
+           rc == 0 and json.loads((old / "package.json").read_text())["version"] == json.loads((REPO / "package.json").read_text())["version"], rc)
+        rc, out = w.pinew(b, "doctor", repo=old)
+        ok("installer/handover: doctor is happy after that (plan-mode loaded, no duplicate /plan)", rc == 0 and "all good" in out, out[-300:])
+        ok("installer/handover: the older AGENTS.md was replaced by the new one (with the spec-versus-tests rule)", b"spec and the existing tests disagree" in (b / "AGENTS.md").read_bytes())
+
+
 @check("installer: update via git (release markers)")
 def c_inst_git(w):
     remote, work, inst = w.dir / "remote.git", w.dir / "gwork", w.dir / "ginst" / "pinew"

@@ -1142,6 +1142,20 @@ def cmd_update(ctx, args):
                 remember_inbox(Path(src).parent)
             if args.inbox:
                 remember_inbox(args.inbox)
+        if os.environ.get("PINEW_DELEGATED") != "1" and sha_file(SELF) != sha_file(staged / "tools" / "pinew.py"):
+            # The checks that decide whether an update is acceptable belong to the NEW version (an older installed updater may not
+            # know what the new one changed on purpose, e.g. a declared deletion). Hand the whole job over to it.
+            say("handing over to the new version's tools/pinew.py (it does the checks and the swap)")
+            argv = [sys.executable, str(staged / "tools" / "pinew.py"), "--repo-dir", str(ctx.repo), "--dest", str(ctx.agent)]
+            if getattr(args, "bin_dir", None):
+                argv += ["--bin-dir", str(ctx.bin_dir)]
+            argv += ["update", "--from", str(staged)]
+            argv += ["--" + f.replace("_", "-") for f in ("dry_run", "create", "allow_downgrade", "launchers") if getattr(args, f, False)]
+            if args.inbox:
+                argv += ["--inbox", args.inbox]
+            sys.stdout.flush()
+            os.chdir(str(Path.home()))
+            os.execve(sys.executable, argv, dict(os.environ, PINEW_DELEGATED="1", PINEW_DELEGATE_CLEAN=str(tmp) if tmp else ""))
         try:
             old, new = package_json(ctx.repo).get("version"), package_json(staged).get("version")
             say("pinew %s (%s)  ->  %s (%s)" % (old, ctx.repo, new, staged))
@@ -1164,6 +1178,9 @@ def cmd_update(ctx, args):
         finally:
             if tmp:
                 shutil.rmtree(str(tmp), ignore_errors=True)
+            clean = os.environ.get("PINEW_DELEGATE_CLEAN")
+            if clean and Path(clean).name.startswith("pinew-incoming-") and Path(clean).parent == Path(tempfile.gettempdir()):
+                shutil.rmtree(clean, ignore_errors=True)       # the temp folder the delegating updater extracted into
         reexec_install(ctx.repo, str(ctx.agent), (["--create"] if args.create else []) + (["--launchers"] if args.launchers else []), bin_dir=args.bin_dir)
         return 0
     # git mode
@@ -1253,6 +1270,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="pinew.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("--dest", help="pi agent dir (default: $PI_CODING_AGENT_DIR or ~/.pi/agent)")
     ap.add_argument("--bin-dir", help="where launcher scripts go (default: $PINEW_BIN_DIR or ~/.local/bin)")
+    ap.add_argument("--repo-dir", help="the pinew folder pi loads (default: the folder this script lives in); `update` replaces THIS folder")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("status", help="read-only report")
     p.add_argument("--json", action="store_true")
@@ -1277,7 +1295,7 @@ def main(argv=None):
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, OSError):
         pass
-    ctx = Ctx(SELF_REPO, resolve_agent(args))
+    ctx = Ctx(os.path.expanduser(args.repo_dir) if args.repo_dir else SELF_REPO, resolve_agent(args))
     if args.bin_dir:
         ctx.bin_dir = Path(os.path.expanduser(args.bin_dir))
     try:

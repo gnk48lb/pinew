@@ -14,7 +14,7 @@
 - **v1.1.0 机制**：`tools/pinew.py`（status / install [--dry-run] / update [--from auto|文件|目录] [--to] / undo / doctor）、`tools/check.py`（回归闸）、`tools/smoke.py`（真机首请求前后对比）、`tools/golden/`；`preset.ts` 读包内 `config/presets.json`。前缀 +0。
 - **v1.2.0 开局多档位**：quick/explore/deep/review 四档（每档一行说明）、`--thinking` 以命令行为准、中途 `/preset` 不再关 MCP、`install --launchers` 写 `pq/pe/pd/prv`（可选，undo 能删）、`tools/measure-tiers.py`。无预设时前缀 +0；带档位时 quick +84、review +179（mock 估算）。
 - **v1.4.0 计划模式**：`extensions/plan-mode/`（官方 plan-mode 的改版：`/plan`、`/plan 任务`、`pi --plan`、`/todos`、执行/修改菜单；白名单补了 `find -delete`、`curl -o`、`sed -i`）；删 `prompts/plan.md`；AGENTS.md 加“规格与测试矛盾按规格、测试不动”一行（**每个会话前缀 +46 token mock 估算，真机上约 +41**）。待办工具 / 验证闭环顺延为 v1.4.2 / v1.4.3。
-- **v1.4.2 验证闭环 + 升级演练**：`verify.ts`（默认关；`pi --verify` / `/verify <命令>`；改完文件收工前跑检查命令，没过把输出交回去最多 2 轮；前缀 +0）、`tools/upgrade-drill.py`（沙箱装候选 pi 版本跑整套闸；pi 1.6.1：114/114 绿，FACTS F25）、pi ≥1.6.1 的 `notices` 设置兼容、mock 支持条件步骤。`check.py` 127 项。待办工具顺延 v1.4.3（优先级低）。
+- **v1.4.2 验证闭环 + 升级演练**：`verify.ts`（默认关；`pi --verify` / `/verify <命令>`；改完文件收工前跑检查命令，没过把输出交回去最多 2 轮；前缀 +0）、`tools/upgrade-drill.py`（沙箱装候选 pi 版本跑整套闸；pi 1.6.1：114/114 绿，FACTS F24）、pi ≥1.6.1 的 `notices` 设置兼容、mock 支持条件步骤。`check.py` 127 项。待办工具顺延 v1.4.3（优先级低）。
 - **v1.4.1 更新器**：`update --from` 把活**移交给新版自己的 `pinew.py`**（新版自己判断新树是否可接受、自己换文件夹），新增 `--repo-dir`。起因：演练真机更新时，**已装的 v1.3.0 更新器会拒绝新树**（它不认识“`prompts/plan.md` 是有意删除”）。**已装的旧代码改不了，所以第一次升到 1.4.x 用“解压到临时目录 → 新代码 `--repo-dir ~/pinew update --from 临时目录`”**。教训：改更新器的校验规则时，要想想已装的旧更新器会不会拒绝新树。
 - **v1.3.1 真机体检后的补丁**：`update --from auto` 记住归档文件夹（`--inbox`）、`undo` 在 `/mnt/` 下时限放宽并提示慢、`smoke.py` 不再把失败请求当成 0 token。
 - **v1.3.0 撤得回 + 每轮花费**：`undo.ts`（`/undo`、`/undo redo|list|force`，git 检查点在 `refs/pinew/cp/`）、`cost-line.ts`（状态栏每轮一行 + `/cost`）。前缀 +0。
@@ -40,7 +40,7 @@
 - **计划模式在 MiniMax 上的表现**：会不会按 `Plan:` + 编号写、执行时写不写 `[DONE:n]`（进度条靠它）。
 - AGENTS.md 新增规则的**效果**（p16 式小题 + 对照臂没做）。
 - `/undo` 在他真实项目里（ext4，应当很快）；换行转换；`--continue` 之后 `/undo`。
-- **pi 1.6.1 在真网关上**：只在 mock 上演练过（FACTS F25）。他还没升，也不必升（没有非升不可的理由）。
+- **pi 1.6.1 在真网关上**：只在 mock 上演练过（FACTS F24）。他还没升，也不必升（没有非升不可的理由）。
 - v1.4.3（待办工具）、v1.5.0（子代理）、v2.0 的 bench 子集一律没做。
 
 ## 下一步（按顺序）
@@ -77,4 +77,4 @@
 | 2026-11-26（深夜） | 主力工程师 session（附件模式） | 用户回传真机安装输出：装好、doctor 通过、前缀 1,902→1,901、四档真实前缀（FACTS C 末行、G11、M6 更正、M7）；ROADMAP v1.1/v1.2 标记更新 | 下一步：用户在 TUI 里试玩；我继续 v1.4 |
 | 2026-11-26（深夜） | 主力工程师 session（附件模式） | **v1.4.0**：采用并改造官方 plan-mode（唯一计划入口，删 `prompts/plan.md`，补白名单漏洞）、AGENTS.md 加规格/测试规则；`check.py` 108 项（+6 plan）；FACTS F22–F23；黄金指纹重录（+46 mock token） | v1.4.0 发版；等用户在真机更新并试玩 |
 | 2026-11-26（凌晨） | 主力工程师 session（附件模式） | **v1.4.1**：演练真机更新时发现已装 v1.3.0 更新器会拒绝新树（声明过的删除）→ `update` 移交给新版 `pinew.py` + `--repo-dir`；`check.py` 114 项；待办 v1.4.2、验证闭环 v1.4.3 | v1.4.1 发版；等用户跑更新链并试玩 |
-| 2026-11-27 | 主力工程师 session（附件模式） | 用户回传真机更新输出（更新链全过，AGENTS.md +38 token，TUI 试玩“好”）；**v1.4.2**：`verify.ts` 验证闭环、`upgrade-drill.py`（pi 1.6.1：114/114 绿）、pi 1.6 设置兼容；`check.py` 127 项（测试台去掉一个时序抖动）；HANDOFF 新增 4 条坑（`!` 历史展开、旧更新器拒新树、只在明确要求时才贴输出、用户目录）；FACTS F24–F25、M8 | v1.4.2 发版；等用户跑一条更新命令回一句话 |
+| 2026-11-27 | 主力工程师 session（附件模式） | 用户回传真机更新输出（更新链全过，AGENTS.md +38 token，TUI 试玩“好”）；**v1.4.2**：`verify.ts` 验证闭环、`upgrade-drill.py`（pi 1.6.1：114/114 绿）、pi 1.6 设置兼容；`check.py` 127 项（测试台去掉一个时序抖动）；HANDOFF 新增 4 条坑（`!` 历史展开、旧更新器拒新树、只在明确要求时才贴输出、用户目录）；FACTS F23–F24、M8 | v1.4.2 发版；等用户跑一条更新命令回一句话 |

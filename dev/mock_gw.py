@@ -26,6 +26,8 @@ reply and do not consume a step.  A step is a dict:
   {"tool": "bash", "arguments": {"command": "..."}}   call a tool (name matched case-insensitively,
                                                        so "bash" finds pi's `bash` and Claude Code's `Bash`)
   "say": "text"            optional text emitted before the tool call
+  "when_last_user_contains": "text"   the step applies only when the newest message is a user message containing that text
+                           (otherwise the model just answers with the final text); scripts "fail, then fix it after the verify message"
   "delay": 1.5             seconds to wait before answering
   "think": "text"          the model "reasons" first: OpenAI reasoning_content deltas / Anthropic thinking block
   "reasoning_tokens": 120  reported as reasoning tokens (OpenAI usage detail), counted inside the output tokens
@@ -162,6 +164,18 @@ def simulate_cache(elements, bp_index):
             "lcp": best, "best_seq": best_seq}
 
 
+def last_user_text(messages):
+    """Text of the newest message when it is a user message (a tool result carries no text); for `when_last_user_contains` steps."""
+    if not messages or messages[-1].get("role") != "user":
+        return ""
+    c = messages[-1].get("content")
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):
+        return " ".join(b.get("text", "") for b in c if isinstance(b, dict) and isinstance(b.get("text"), str))
+    return ""
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
 
@@ -241,7 +255,7 @@ class H(BaseHTTPRequestHandler):
         return self._json(404, {"error": "not found: " + path})
 
     # ------------------------------------------------------------ the fake model
-    def plan(self, tool_defs, n_calls):
+    def plan(self, tool_defs, n_calls, last_user=""):
         """-> (text, call|None, step) ; call = {"name","args"}; tool_defs: [(name, props)]"""
         if not tool_defs:
             return "OK", None, None
@@ -249,6 +263,9 @@ class H(BaseHTTPRequestHandler):
         if n_calls >= len(steps):
             return final, None, None
         step = steps[n_calls]
+        need = step.get("when_last_user_contains")
+        if need and need not in last_user:         # this step only applies when the newest user message contains the text
+            return final, None, None
         text = step.get("say")
         want = step.get("tool")
         if not want:
@@ -296,7 +313,7 @@ class H(BaseHTTPRequestHandler):
             fn = (t.get("function") or {}) if isinstance(t, dict) else {}
             if fn.get("name"):
                 tool_defs.append((fn["name"], (fn.get("parameters") or {}).get("properties") or {}))
-        text, call, step = self.plan(tool_defs, n_calls)
+        text, call, step = self.plan(tool_defs, n_calls, last_user_text(messages))
         if step and step.get("delay"):
             time.sleep(float(step["delay"]))
         seq = sim["seq"]
@@ -418,7 +435,7 @@ class H(BaseHTTPRequestHandler):
                 n_calls += sum(1 for b in m["content"] if isinstance(b, dict) and b.get("type") == "tool_use")
         tool_defs = [(t.get("name"), (t.get("input_schema") or {}).get("properties") or {})
                      for t in tools if isinstance(t, dict) and t.get("name")]
-        text, call, step = self.plan(tool_defs, n_calls)
+        text, call, step = self.plan(tool_defs, n_calls, last_user_text(messages))
         if step and step.get("delay"):
             time.sleep(float(step["delay"]))
         seq = sim["seq"]

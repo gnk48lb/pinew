@@ -1,0 +1,215 @@
+/**
+ * verify.ts - the verification loop (pinew v1.4.2): when the agent is about to finish a message in which it changed files, run the
+ * project's check command; if it fails, hand the output back to the model and let it fix the problem. At most 2 rounds per message,
+ * then it stops and tells you. OFF by default.
+ *
+ *   pi --verify              start with the loop on
+ *   /verify <command>        set the command (typed by you, so trusted), turn the loop on     e.g.  /verify npm test
+ *   /verify on | off         switch the loop;  /verify  shows the state
+ *   /verify run              run the check once now and show the result
+ *   /verify save             write the current command to .pi/verify.json  ({"cmd": "npm test", "timeoutSec": 300, "maxRounds": 2})
+ *
+ * A command that comes from the project's .pi/verify.json is NOT run silently: the first time in a session pi asks you to confirm it
+ * (a cloned repository must not be able to run commands on your machine just because you started pi in it). Without a UI (print / RPC
+ * mode) set PINEW_VERIFY_TRUST=1 to allow it.
+ *
+ * How: pi's `agent_before_settle` is the last actionable boundary of a run. The handler returns the proposed entries plus one
+ * custom_message and `continue: true`, which makes pi send one more request. The run is aborted (Escape) => pi skips this hook, so
+ * Escape always wins. "Changed files" = an edit/write tool call, or a bash command that is not on plan mode's read-only list; a message
+ * that only read things is never verified. The command runs with CI=1 (no watch mode), a timeout (default 300 s) and no stdin.
+ *
+ * Prefix cost: 0 (no tool, no system-prompt text). A failure appends ONE message (the output tail, at most ~4,000 characters) per round.
+ */
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { isSafeCommand } from "./plan-mode/utils.ts";
+
+const MAX_OUTPUT = 4000;
+const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+
+interface Config {
+	cmd: string;
+	timeoutSec: number;
+	maxRounds: number;
+}
+
+function clamp(n: number, lo: number, hi: number, dflt: number): number {
+	return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.floor(n))) : dflt;
+}
+
+function loadFile(cwd: string): { cfg?: Config; error?: string } {
+	const p = join(cwd, ".pi", "verify.json");
+	if (!existsSync(p)) return {};
+	try {
+		const j = JSON.parse(readFileSync(p, "utf-8"));
+		const cmd = typeof j.cmd === "string" ? j.cmd.trim() : "";
+		if (!cmd || cmd.length > 500) return { error: '.pi/verify.json needs a "cmd" string of 1-500 characters' };
+		return { cfg: { cmd, timeoutSec: clamp(Number(j.timeoutSec ?? 300), 5, 1800, 300), maxRounds: clamp(Number(j.maxRounds ?? 2), 1, 3, 2) } };
+	} catch (e) {
+		return { error: `.pi/verify.json is not valid JSON (${e})` };
+	}
+}
+
+function run(cmd: string, cwd: string, timeoutSec: number): Promise<{ ok: boolean; code: number; timedOut: boolean; out: string }> {
+	return new Promise((resolve) => {
+		const child = execFile(
+			"sh",
+			["-c", cmd],
+			{ cwd, timeout: timeoutSec * 1000, maxBuffer: 16 * 1024 * 1024, encoding: "utf8", env: { ...process.env, CI: "1" } },
+			(err, stdout, stderr) => {
+				const e = err as (NodeJS.ErrnoException & { killed?: boolean }) | null;
+				const out = `${stdout ?? ""}${stderr ? `\n${stderr}` : ""}`.replace(ANSI, "").trim();
+				resolve({ ok: !e, code: e ? (typeof e.code === "number" ? e.code : 1) : 0, timedOut: !!e?.killed, out });
+			},
+		);
+		child.stdin?.end();
+	});
+}
+
+function tail(out: string): string {
+	const t = out.split("\n").slice(-80).join("\n");
+	return t.length > MAX_OUTPUT ? `...${t.slice(-MAX_OUTPUT)}` : t;
+}
+
+export default function verifyExtension(pi: ExtensionAPI) {
+	pi.registerFlag("verify", { description: "Run the project's check after the agent edits files and let it fix failures (see /verify)", type: "boolean", default: false });
+
+	let enabled = false;
+	let typed: Config | undefined; // /verify <cmd>: typed by the user, so trusted
+	let confirmed: string | undefined; // a command from .pi/verify.json that the user confirmed in this session
+	let rounds = 0; // continuations asked for in the current user message
+	let edited = false; // did this user message change files?
+	let continuing = false; // the next run is our own continuation: do not reset the counters
+
+	const setStatus = (ctx: ExtensionContext, text?: string) => ctx.ui.setStatus("pinew-verify", text ?? (enabled ? "verify:on" : undefined));
+
+	async function resolveConfig(ctx: ExtensionContext): Promise<Config | undefined> {
+		if (typed) return typed;
+		const f = loadFile(ctx.cwd);
+		if (f.error) {
+			ctx.ui.notify(`验证：${f.error}`, "warning");
+			return undefined;
+		}
+		if (!f.cfg) {
+			ctx.ui.notify('验证：还没有验证命令。用 /verify <命令>，或在项目里写 .pi/verify.json：{"cmd":"npm test"}', "warning");
+			return undefined;
+		}
+		if (confirmed === f.cfg.cmd || process.env.PINEW_VERIFY_TRUST === "1") return f.cfg;
+		if (!ctx.hasUI) {
+			ctx.ui.notify("验证：.pi/verify.json 里的命令要先确认，这里没有界面；设 PINEW_VERIFY_TRUST=1，或用 /verify <命令>", "warning");
+			return undefined;
+		}
+		const yes = await ctx.ui.confirm("运行这个验证命令？", `${f.cfg.cmd}\n\n来自这个项目的 .pi/verify.json。模型改完文件后会自动运行它，失败时把输出交给模型接着修。`);
+		if (!yes) {
+			enabled = false;
+			setStatus(ctx);
+			ctx.ui.notify("验证已关闭", "info");
+			return undefined;
+		}
+		confirmed = f.cfg.cmd;
+		return f.cfg;
+	}
+
+	pi.on("session_start", async (_event, ctx) => {
+		enabled = pi.getFlag("verify") === true;
+		rounds = 0;
+		edited = false;
+		continuing = false;
+		setStatus(ctx);
+		if (enabled) {
+			const f = loadFile(ctx.cwd);
+			ctx.ui.notify(f.cfg ? `验证已开：改完文件后会跑 ${f.cfg.cmd}（第一次会先问你）` : "验证已开，但还没有命令：/verify <命令> 或写 .pi/verify.json", "info");
+		}
+	});
+
+	pi.on("before_agent_start", async () => {
+		if (!continuing) {
+			rounds = 0;
+			edited = false;
+		}
+	});
+
+	pi.on("tool_result", async (event) => {
+		const e = event as { toolName?: string; isError?: boolean; input?: { command?: unknown } };
+		if (e.isError) return;
+		if (e.toolName === "edit" || e.toolName === "write") edited = true;
+		else if (e.toolName === "bash" && typeof e.input?.command === "string" && !isSafeCommand(e.input.command)) edited = true;
+	});
+
+	pi.on("agent_before_settle", async (event, ctx) => {
+		if (!enabled) return;
+		if (!edited && rounds === 0) return; // this message changed nothing: nothing to verify
+		const cfg = await resolveConfig(ctx);
+		if (!cfg) return;
+		setStatus(ctx, `verify:运行中 ${cfg.cmd.slice(0, 28)}`);
+		const r = await run(cfg.cmd, ctx.cwd, cfg.timeoutSec);
+		setStatus(ctx);
+		if (r.ok) {
+			ctx.ui.notify(`验证通过：${cfg.cmd}`, "info");
+			continuing = false;
+			rounds = 0;
+			edited = false;
+			return;
+		}
+		if (rounds >= cfg.maxRounds) {
+			ctx.ui.notify(`验证仍然没过（已让模型修了 ${rounds} 轮），停下来了：${cfg.cmd}\n${tail(r.out).split("\n").slice(-6).join("\n")}`, "error");
+			continuing = false;
+			return;
+		}
+		rounds += 1;
+		continuing = true;
+		ctx.ui.notify(`验证没过（第 ${rounds}/${cfg.maxRounds} 轮）：已把输出交给模型接着修`, "warning");
+		const content =
+			`[pinew verify] The check command failed${r.timedOut ? ` (timed out after ${cfg.timeoutSec}s)` : ` (exit ${r.code})`}: ${cfg.cmd}\n\n${tail(r.out) || "(no output)"}\n\n` +
+			"Fix the cause. Do not edit test files or test configuration, and do not skip tests, just to make the check pass unless the task asks for it. If you cannot fix it, say so plainly in your report.";
+		return { entries: [...event.entries, { type: "custom_message", customType: "pinew-verify", content, display: false }], continue: true };
+	});
+
+	pi.on("agent_settled", async () => {
+		continuing = false; // pi will not continue by itself any more (also after an Escape)
+	});
+
+	pi.registerCommand("verify", {
+		description: "Verification loop: /verify <command> | on | off | run | save",
+		handler: async (args, ctx) => {
+			const a = (args ?? "").trim();
+			if (a === "") {
+				const f = loadFile(ctx.cwd);
+				const c = typed?.cmd ?? f.cfg?.cmd;
+				ctx.ui.notify(`验证：${enabled ? "开" : "关"}；命令：${c ?? "（没有）"}${typed ? "（你输入的）" : f.cfg ? "（.pi/verify.json）" : ""}；这条消息里已让模型修了 ${rounds} 轮`, "info");
+			} else if (a === "on") {
+				enabled = true;
+				setStatus(ctx);
+				const f = loadFile(ctx.cwd);
+				ctx.ui.notify(typed ? `验证已开：${typed.cmd}` : f.cfg ? `验证已开：改完文件后会跑 ${f.cfg.cmd}（第一次会先问你）` : "验证已开，但还没有命令：/verify <命令> 或写 .pi/verify.json", "info");
+			} else if (a === "off") {
+				enabled = false;
+				setStatus(ctx);
+				ctx.ui.notify("验证已关", "info");
+			} else if (a === "run") {
+				const cfg = await resolveConfig(ctx);
+				if (!cfg) return;
+				const r = await run(cfg.cmd, ctx.cwd, cfg.timeoutSec);
+				ctx.ui.notify(r.ok ? `验证通过：${cfg.cmd}` : `验证没过（exit ${r.code}${r.timedOut ? "，超时" : ""}）：${cfg.cmd}\n${tail(r.out).split("\n").slice(-8).join("\n")}`, r.ok ? "info" : "warning");
+			} else if (a === "save") {
+				const cmd = typed?.cmd ?? loadFile(ctx.cwd).cfg?.cmd;
+				if (!cmd) {
+					ctx.ui.notify("没有可保存的命令：先 /verify <命令>", "warning");
+					return;
+				}
+				mkdirSync(join(ctx.cwd, ".pi"), { recursive: true });
+				writeFileSync(join(ctx.cwd, ".pi", "verify.json"), `${JSON.stringify({ cmd, timeoutSec: typed?.timeoutSec ?? 300, maxRounds: typed?.maxRounds ?? 2 }, null, 2)}\n`);
+				ctx.ui.notify("已写入 .pi/verify.json", "info");
+			} else if (a.length <= 500) {
+				typed = { cmd: a, timeoutSec: 300, maxRounds: 2 };
+				enabled = true;
+				setStatus(ctx);
+				ctx.ui.notify(`验证已开：改完文件后会跑 ${a}（最多让模型修 2 轮）`, "info");
+			} else {
+				ctx.ui.notify("命令太长（最多 500 字符）", "warning");
+			}
+		},
+	});
+}

@@ -6,7 +6,7 @@ pinew 是给 pi（pi.dev 终端 coding agent）做的定制包：在用户自己
 
 ## 状态
 
-- 当前版本 **v1.4.1**（更新由新版自己的 pinew.py 来做；v1.4.0：计划模式 + AGENTS.md 一条规则；v1.3.1：安装机制 + 开局多档位 + `/undo` 和每轮花费）：在 v1.0.0（实测过的 v1，字节级原样，`docs/baseline/`）之上加了**安装/迁移/更新/退回/自检**（`tools/pinew.py`、`tools/check.py`、`tools/smoke.py`）；模型看到的前缀与 v1 完全相同（+0）。下一步看 `docs/STATE.md`。
+- 当前版本 **v1.4.2**（验证闭环 + 升级演练；v1.4.1：更新由新版自己的 pinew.py 来做；v1.4.0：计划模式 + AGENTS.md 一条规则；v1.3.1：安装机制 + 开局多档位 + `/undo` 和每轮花费）：在 v1.0.0（实测过的 v1，字节级原样，`docs/baseline/`）之上加了**安装/迁移/更新/退回/自检**（`tools/pinew.py`、`tools/check.py`、`tools/smoke.py`）；模型看到的前缀与 v1 完全相同（+0）。下一步看 `docs/STATE.md`。
 
 ## 开局选档（v1.2.0）
 
@@ -18,6 +18,11 @@ pi --preset review     # 审查改动：只读，会跑 git diff/log           �
 ```
 
 档位在**开局**选；会话中途 `/preset` 会断一次缓存（5k 历史约 $0.0006）。`pinew.py install --launchers` 才会写 `pq/pe/pd/prv` 启动脚本（`undo` 能删）。`--thinking` 现在以命令行为准。
+
+## 验证闭环（v1.4.2，默认关）
+
+- `pi --verify`，或会话里 `/verify <命令>`（例 `/verify npm test`）：模型改完文件、准备收工时自动跑这条命令；没过就把输出尾部交给它再修一次，**每条消息最多 2 轮**，还不过就停下来告诉你。没改文件的消息不验证；按 Esc 一定能停；命令带 `CI=1`、有超时（默认 300 秒）。
+- `/verify on|off|run|save` 开/关/手动跑一次/把命令存进 `.pi/verify.json`。项目里 `.pi/verify.json` 的命令第一次会先问你（别人的仓库不能一启动 pi 就在你机器上跑命令）。
 
 ## 计划模式（v1.4.0）
 
@@ -36,7 +41,7 @@ pi --preset review     # 审查改动：只读，会跑 git diff/log           �
 python3 ~/pinew/tools/pinew.py install --dry-run   # 先看计划（只读）
 python3 ~/pinew/tools/pinew.py install             # 装好：清掉复制式 v1、登记包、放 AGENTS.md、合并设置（每步可退）
 python3 ~/pinew/tools/pinew.py status              # 现在装了什么、和仓库差在哪（只读）；doctor 再验一遍 pi 真的加载了什么
-python3 ~/pinew/tools/pinew.py update --from auto  # 升级：把新的 pinew-*.tar.gz 存到 Downloads（或第一次用 --inbox 目录 告诉它放哪，会记住）；有 git 就直接 update
+python3 ~/pinew/tools/pinew.py update --from auto --inbox /你放归档的文件夹  # 升级：它在 Downloads 和这个文件夹里找最新的 pinew-*.tar.gz（--inbox 只需第一次带，会记住）；换文件夹的活由新版自己做
 python3 ~/pinew/tools/pinew.py undo                # 退回最近一次安装/同步；代码退回：update --from ~/pinew.prev-<时间> --allow-downgrade
 ```
 

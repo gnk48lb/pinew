@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.4.2] - 2026-11-27
+
+The verification loop, and an upgrade drill for new pi versions.
+
+Added
+- `extensions/verify.ts`, OFF by default. `pi --verify` or `/verify <command>` turns it on. When the agent is about to finish a message in which it changed files (an edit/write call, or a bash command that is not on plan mode's read-only list), the project's check command runs; if it fails, the output tail goes back to the model as ONE appended message and it gets another go, at most 2 rounds per message, then it stops and tells you. `/verify on|off|run|save`, `.pi/verify.json` (`cmd`, `timeoutSec`, `maxRounds`). A command that comes from that file needs your confirmation (without a UI: `PINEW_VERIFY_TRUST=1`); a message that changed nothing is never verified; Escape skips pi's hook, so Escape wins; the command runs with `CI=1`, a timeout and no stdin.
+- `tools/upgrade-drill.py`: installs a candidate pi version in the sandbox, runs `check.py` with it, sorts failures into version-bound (golden fingerprint) and functional, and lists the pi CHANGELOG lines that look breaking. First drill: pi 1.6.1, 114 of 114 checks green on the mock (FACTS F25).
+- `pinew.py`: when pi >= 1.6.1's `notices` settings object is present, the legacy `showCacheMissNotices` key is not added back (pi 1.6.1 migrates the old key in memory and does not rewrite `settings.json`).
+- `dev/mock_gw.py`: a step may carry `when_last_user_contains`. `tools/check.py`: 11 verify checks and 2 settings-compat checks (127 in total); its RPC helper now waits for a message's own `agent_settled` (a continuation makes several `agent_end` events), which also removed one timing flake.
+
+prefix: +0 tokens/request (no tool, no system-prompt text). With the loop on, a failed check appends one message of at most about 4,000 characters per round.
+
 ## [1.4.1] - 2026-11-26
 
 Fixes found by rehearsing the real-machine update.

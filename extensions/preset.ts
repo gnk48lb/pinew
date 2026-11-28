@@ -71,8 +71,9 @@ interface PresetsConfig {
 	[name: string]: Preset;
 }
 
-/** MCP entry tools: direct tools are `mcp__<server>__<tool>`; the other exposure modes go through `codemode` / `tool_search`. */
-const MCP_ENTRY = /^(mcp__|codemode$|tool_search$)/;
+/** Tools a preset must not switch off: MCP entry tools (direct ones are `mcp__<server>__<tool>`; the other exposure modes go through
+ *  `codemode` / `tool_search`) and the `delegate` helper tool when it was switched on with `--delegate` or `/delegate on`. */
+const MCP_ENTRY = /^(mcp__|codemode$|tool_search$|delegate$)/;
 
 /** True when the command line itself gave a thinking level: `--thinking X`, `--thinking=X` or `--model name:level`. */
 function cliGaveThinking(argv: string[]): boolean {

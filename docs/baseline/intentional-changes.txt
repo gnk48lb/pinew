@@ -7,3 +7,4 @@ presets.json  1.2.0  adds the quick and review tiers and a description per prese
 extensions/preset.ts  1.2.0  an explicit --thinking wins over a preset (FACTS G7); preset tools keep MCP entry tools (FACTS G3); /preset list shows a description
 prompts/plan.md  1.4.0  removed: replaced by the plan-mode extension, the single plan entry point (ROADMAP v1.4)
 AGENTS.md  1.4.0  one more rule: when the spec and the tests disagree, follow the spec and say so (ROADMAP v1.4, FACTS J4)
+extensions/preset.ts  1.5.0  a preset keeps the delegate tool when it was switched on (so `pi --preset quick --delegate` works)

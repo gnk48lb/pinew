@@ -104,7 +104,17 @@ class Rpc:
     def prompt(self, msg, timeout=60):
         self._send({"type": "prompt", "message": msg})
         slash = msg.startswith("/")
-        evs = self._read(lambda e: e.get("type") == ("response" if slash else "agent_end"), timeout)
+        started = [False]
+
+        def done(e):                                   # a message is finished at the first agent_settled AFTER its agent_start (never a stale one)
+            t = e.get("type")
+            if slash:
+                return t == "response"
+            if t == "agent_start":
+                started[0] = True
+            return started[0] and t == "agent_settled"
+
+        evs = self._read(done, timeout)
         if slash:
             time.sleep(0.4)
         return evs
@@ -236,7 +246,7 @@ class World:
                            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=240, env=dict(os.environ, **(env or {})))
         return r.returncode, r.stdout + r.stderr
 
-    def pi(self, a, args=(), prompt="hi", steps=None, final="OK", cwd=None):
+    def pi(self, a, args=(), prompt="hi", steps=None, final="OK", cwd=None, env=None):
         """One print-mode pi run against the mock. Returns (CompletedProcess, [request bodies of this run])."""
         self.script.write_text(json.dumps({"steps": steps or [], "final": final}))
         try:
@@ -245,7 +255,7 @@ class World:
             pass
         before = self.nlines()
         p = subprocess.run([PI, "-p", prompt, "--mode", "json", "--no-session"] + list(args), cwd=str(cwd or self.cwd), stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, timeout=240, env=dict(os.environ, PI_CODING_AGENT_DIR=str(a), PI_OFFLINE="1"))
+                           capture_output=True, text=True, timeout=240, env=dict(os.environ, PI_CODING_AGENT_DIR=str(a), PI_OFFLINE="1", **(env or {})))
         return p, [r.get("body", r) for r in self.rows_since(before)]
 
     def set_script(self, steps, final="OK"):
@@ -695,6 +705,96 @@ def c_plan(w):
     ok("plan: `/plan <task>` switches plan mode on and sends the task as the message",
        bool(rows2) and "look at the repo and tell me how to add a flag" in json.dumps(rows2[-1].get("messages")) and "edit" not in [t["name"] for t in rows2[-1].get("tools", [])],
        "%d requests" % len(rows2))
+
+
+@check("verify")
+def c_verify(w):
+    a = w.agent("verify")
+    w.pinew(a, "install")
+
+    def mk(name):
+        d = w.dir / name
+        d.mkdir()
+        return d
+
+    def fix_step():
+        return dict(step("echo fixed > state.txt"), when_last_user_contains="pinew verify")
+
+    def session(d, cmd, steps, prompt="change things", env=None):
+        r = Rpc(a, d, env=env)
+        try:
+            if cmd:
+                r.prompt("/verify " + cmd)
+            w.set_script(steps)
+            before = w.nlines()
+            ev = r.prompt(prompt)
+            return ev, [x.get("body", x) for x in w.rows_since(before)]
+        finally:
+            r.close()
+
+    d = mk("v1")
+    ev, rows = session(d, "echo run >> verify.log; grep -q fixed state.txt", [step("echo broken > state.txt"), fix_step()])
+    ok("verify: check fails -> the output goes back as a message -> the model fixes it -> check passes (4 requests, check run twice)",
+       len(rows) == 4 and (d / "state.txt").read_text().strip() == "fixed" and (d / "verify.log").read_text().count("run") == 2, "%d requests; %s" % (len(rows), notes(ev)))
+    n = " ".join(notes(ev))
+    ok("verify: you are told both the failed round and the pass", "验证没过（第 1/2 轮）" in n and "验证通过" in n, n[:300])
+    if len(rows) >= 3:
+        ok("verify: the hand-back is ONE appended message that carries the output tail (prefix stays append-only)",
+           "[pinew verify]" in json.dumps(rows[2]["messages"][-1]) and "grep" in json.dumps(rows[2]["messages"][-1]) and
+           strip_cache(rows[2]["messages"])[:len(rows[1]["messages"])] == strip_cache(rows[1]["messages"]) and sysblob(rows[2]) == sysblob(rows[0]))
+
+    d = mk("v2")
+    ev, rows = session(d, "echo run >> verify.log; false", [step("echo broken > state.txt"), dict(step("echo try1 >> state.txt"), when_last_user_contains="pinew verify"),
+                                                         dict(step("echo try2 >> state.txt"), when_last_user_contains="pinew verify")])
+    ok("verify: a check that never passes stops after 2 rounds (6 requests, check run 3 times) and says so",
+       len(rows) == 6 and (d / "verify.log").read_text().count("run") == 3 and "验证仍然没过" in " ".join(notes(ev)), "%d requests; %s" % (len(rows), notes(ev)))
+
+    d = mk("v3")
+    ev, rows = session(d, "echo run >> verify.log; true", [step("echo fine > state.txt")])
+    ok("verify: a check that passes at once costs no extra request", len(rows) == 2 and (d / "verify.log").read_text().count("run") == 1 and "验证通过" in " ".join(notes(ev)), len(rows))
+
+    d = mk("v4")
+    ev, rows = session(d, "echo run >> verify.log; false", [])
+    ok("verify: a message that changed nothing is not verified", len(rows) == 1 and not (d / "verify.log").exists())
+    d = mk("v5")
+    ev, rows = session(d, "echo run >> verify.log; false", [step("ls")])
+    ok("verify: a message that only ran read-only commands is not verified either", len(rows) == 2 and not (d / "verify.log").exists())
+
+    d = mk("v6")
+    (d / ".pi").mkdir()
+    (d / ".pi" / "verify.json").write_text(json.dumps({"cmd": "echo run >> verify.log; false"}))
+    ev, rows = session(d, None, [step("echo changed > state.txt")])
+    ok("verify: off by default - a .pi/verify.json alone never runs anything", len(rows) == 2 and not (d / "verify.log").exists())
+
+    d = mk("v7")
+    (d / ".pi").mkdir()
+    (d / ".pi" / "verify.json").write_text(json.dumps({"cmd": "echo run >> verify.log; true"}))
+    p, rows = w.pi(a, ["--verify"], prompt="change", steps=[step("echo changed > state.txt")], cwd=d)
+    ok("verify: a command from .pi/verify.json is not run without confirmation (no UI -> needs PINEW_VERIFY_TRUST=1)", not (d / "verify.log").exists() and len(rows) == 2, len(rows))
+    p, rows = w.pi(a, ["--verify"], prompt="change", steps=[step("echo changed > state.txt")], cwd=d, env={"PINEW_VERIFY_TRUST": "1"})
+    ok("verify: ... with PINEW_VERIFY_TRUST=1 it runs (print mode, --verify flag)", (d / "verify.log").exists() and (d / "verify.log").read_text().count("run") == 1, len(rows))
+
+    d = mk("v8")
+    r = Rpc(a, d)
+    try:
+        r.prompt("/verify echo hi")
+        r.prompt("/verify save")
+    finally:
+        r.close()
+    ok("verify: /verify save writes .pi/verify.json", (d / ".pi" / "verify.json").exists() and json.loads((d / ".pi" / "verify.json").read_text())["cmd"] == "echo hi")
+
+
+@check("installer: pi 1.6 settings compat")
+def c_inst_compat(w):
+    a = w.agent("i-compat")
+    st = json.loads((a / "settings.json").read_text())
+    st["notices"] = {"cacheMisses": True}
+    (a / "settings.json").write_text(json.dumps(st))
+    rc, out = w.pinew(a, "install")
+    after = json.loads((a / "settings.json").read_text())
+    ok("installer/compat: with pi >= 1.6.1's notices object present, the legacy showCacheMissNotices is not added back", rc == 0 and "showCacheMissNotices" not in after and after.get("notices") == {"cacheMisses": True}, out[-300:])
+    rc, out = w.pinew(a, "status", "--json")
+    ok("installer/compat: status calls it migrated", json.loads(out)["settings"].get("showCacheMissNotices") == "migrated", out[-200:])
 
 
 # ---------------------------------------------------------------------------------------------------------- hygiene

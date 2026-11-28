@@ -341,6 +341,9 @@ def classify_settings(ctx, st):
     res = {}
     for k, v in want.items():
         if k not in cur:
+            if k == "showCacheMissNotices" and isinstance(cur.get("notices"), dict):
+                res[k] = {"state": "migrated", "want": v}      # pi >= 1.6.1 replaced this key by notices.* (it migrates an old value itself)
+                continue
             res[k] = {"state": "unset", "want": v}
         elif cur[k] == v:
             res[k] = {"state": "same", "want": v, "cur": cur[k]}
@@ -448,6 +451,8 @@ def make_plan(ctx, create=False, launchers=False):
         elif c["state"] == "same":
             if (st.get("settings") or {}).get(k) != c["want"]:
                 adopt[k] = c["want"]
+        elif c["state"] == "migrated":
+            pass
         else:
             plan["notes"].append("settings.json %s = %s (pinew suggests %s): left as you have it" % (k, json.dumps(c["cur"]), json.dumps(c["want"])))
     register = not here
@@ -912,7 +917,7 @@ COPY_WORDS = {"v1-copy": "unmodified copy of v1 -> install moves it to the backu
               "link-other": "symlink elsewhere -> you decide", "dir": "is a directory (unexpected)"}
 PLACED_WORDS = {"same": "in sync", "repo-newer": "the repo has a newer version (update/install will sync it)", "user-edited": "you edited it (never overwritten)",
                 "user-owned": "your own file (never touched)", "missing": "was placed, now missing", "unplaced": "not placed yet"}
-SETTING_WORDS = {"same": "in sync", "unset": "not set yet", "repo-newer": "the repo suggests a newer value", "user-set": "you set a different value (kept)"}
+SETTING_WORDS = {"migrated": "pi >= 1.6.1 keeps this as notices.* (fine)", "same": "in sync", "unset": "not set yet", "repo-newer": "the repo suggests a newer value", "user-set": "you set a different value (kept)"}
 
 
 def print_status(d):

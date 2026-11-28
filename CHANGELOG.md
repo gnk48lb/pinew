@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.5.0] - 2026-11-27
+
+A helper agent for read-heavy jobs, OFF by default (lesson 8 said: not a default, FACTS I10).
+
+Added
+- `extensions/delegate.ts`: the `delegate` tool starts a second `pi` process with an empty context, the read-only tools (read, grep, find, ls), no extensions, skills, prompt templates or context files, the same model and thinking `low`, and returns only its final answer. `pi --delegate` (or `PINEW_DELEGATE=1`, or `/delegate on` in the middle of a session: one cache miss) makes the tool available; `/delegate` shows state, runs and cost. The limits lesson 8 asked for are built in: the reply is cut at 6,000 characters and the cut is announced to the model; the model is told which files the helper read, so a missing detail is read directly instead of delegated a second time (the big cost in lesson 8, FACTS I4); the helper's tokens and cost go into the tool result's top-level `usage`, so pi's footer, `/session` and RPC stats include them (FACTS F4); at most 8 helper runs per session, 3 at a time, 300 s each; the status bar shows the running helper total. Knobs: `PINEW_DELEGATE_CAP`, `_MAX`, `_TIMEOUT_SEC`, `_TOOLS`.
+- `tools/check.py`: 12 delegate checks (the helper's tool table and prompt, answer plus file pointers, usage counted by pi, cap, run limit, timeout, toggle, preset interplay); `tools/measure-tiers.py` gets a `--delegate` row; `dev/mock_gw.py`: `when_first_user_contains` and a list of alternative steps per index (a main session and its helper share one script).
+
+Changed
+- `extensions/preset.ts`: a preset keeps the `delegate` tool when it was switched on (`pi --preset quick --delegate`), like MCP entry tools.
+
+prefix: +0 tokens/request while off (golden fingerprint unchanged); about +125 tokens/request while on (mock estimate, 4 chars per token, pi 1.5.0; the real-gateway number comes from `python3 tools/measure-tiers.py`). Not done: the lesson-8 acceptance on the real gateway (follow-up cost <= 0.25x reading it yourself, payback <= 7 follow-ups, replies within the cap 10 of 10).
+
 ## [1.4.2] - 2026-11-27
 
 The verification loop, and an upgrade drill for new pi versions.

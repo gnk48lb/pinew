@@ -22,7 +22,7 @@ PROMPT = "Reply with the single word OK."
 
 def main():
     tiers = json.loads((REPO / "config" / "presets.json").read_text(encoding="utf-8"))
-    rows = [("(no preset)", "read,bash,edit,write", []), ("(no preset) + grep,find,ls", "read,bash,edit,write,grep,find,ls", [])]
+    rows = [("(no preset)", "read,bash,edit,write", []), ("(no preset) + grep,find,ls", "read,bash,edit,write,grep,find,ls", []), ("(no preset) + --delegate", None, ["--delegate"])]
     rows += [(name, None, ["--preset", name]) for name in tiers]
     out, base = [], None
     for label, tools, extra in rows:

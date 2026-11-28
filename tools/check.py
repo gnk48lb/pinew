@@ -76,8 +76,8 @@ class Rpc:
     """One `pi --mode rpc` process. A prompt is sent when the previous one is finished: a message is done at agent_end, a slash command when its
     response arrives (its notify/setStatus events come before that)."""
 
-    def __init__(self, a, cwd, env=None):
-        self.p = subprocess.Popen([PI, "--mode", "rpc", "--no-session"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    def __init__(self, a, cwd, env=None, args=()):
+        self.p = subprocess.Popen([PI, "--mode", "rpc", "--no-session"] + list(args), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                   cwd=str(cwd), env=dict(os.environ, PI_CODING_AGENT_DIR=str(a), PI_OFFLINE="1", **(env or {})))
         self.n = 0
 
@@ -795,6 +795,79 @@ def c_inst_compat(w):
     ok("installer/compat: with pi >= 1.6.1's notices object present, the legacy showCacheMissNotices is not added back", rc == 0 and "showCacheMissNotices" not in after and after.get("notices") == {"cacheMisses": True}, out[-300:])
     rc, out = w.pinew(a, "status", "--json")
     ok("installer/compat: status calls it migrated", json.loads(out)["settings"].get("showCacheMissNotices") == "migrated", out[-200:])
+
+
+@check("delegate")
+def c_delegate(w):
+    a = w.fresh()
+    base = fp_of(w, a)
+    on = fp_of(w, a, ["--delegate"])
+    p, rows = w.pi(a, [])
+    ok("delegate: off by default - the tool is registered but not in the tool table (prefix identical to a session without the extension)",
+       "delegate" not in [t["name"] for t in rows[-1].get("tools", [])] and base and base["sha256"] == json.loads(GOLDEN.read_text())["current"]["sha256"])
+    if base and on:
+        d = on["approx_tokens"] - base["approx_tokens"]
+        print("      info: --delegate adds %+d tokens/request (mock estimate, 4 chars per token)" % d)
+        ok("delegate: switched on it costs at most about 140 tokens per request (ROADMAP v1.5 aimed at 42-95; the JSON schema boilerplate is the floor)", "delegate" in on["tools"] and 0 < d <= 140, "%+d" % d)
+    p, rows = w.pi(a, ["--preset", "quick", "--delegate"])
+    ok("delegate: `--preset quick --delegate` keeps the tool (a preset must not switch a switched-on tool off)", "delegate" in [t["name"] for t in rows[-1].get("tools", [])] if rows else False)
+
+    d = w.dir / "dl1"
+    d.mkdir()
+    (d / "notes.txt").write_text("first line of the notes\nsecond line\n")
+    task = "HELPER-TASK: read notes.txt and report its first line"
+    ask = "use the helper to read notes.txt"
+    steps = [[{"tool": "delegate", "arguments": {"task": task}, "when_last_user_contains": "use the helper"},
+              {"tool": "read", "arguments": {"path": "notes.txt"}, "when_last_user_contains": "HELPER-TASK"}]]
+    p, rows = w.pi(a, ["--delegate"], prompt=ask, steps=steps, final="HELPER SAYS DONE", cwd=d)
+    ok("delegate: one helper run = 4 requests (main, helper x2, main); the helper has the 4 read-only tools only and loads no AGENTS.md",
+       len(rows) == 4 and sorted(t["name"] for t in rows[1].get("tools", [])) == ["find", "grep", "ls", "read"] and "Finish with a short report" not in sysblob(rows[1]) and "Finish with a short report" in sysblob(rows[0]),
+       "%d requests; helper tools %s" % (len(rows), [t["name"] for t in rows[1].get("tools", [])] if len(rows) > 1 else None))
+    res = json.dumps(rows[-1]["messages"], ensure_ascii=False) if rows else ""
+    ok("delegate: the main model gets the helper's answer plus the list of files it read (and is told to read them instead of delegating again)",
+       "HELPER SAYS DONE" in res and "files the helper read: notes.txt" in res and "read them yourself instead of delegating again" in res, res[-400:])
+
+    w.set_script(steps, final="HELPER SAYS DONE")
+    before = w.nlines()
+    r = Rpc(a, d, args=["--delegate"])
+    try:
+        evs = r.prompt(ask)
+        stats = r.request("get_session_stats")
+        ev2 = r.prompt("/delegate")
+    finally:
+        r.close()
+    main = [e["message"]["usage"] for e in evs if e.get("type") == "message_end" and (e.get("message") or {}).get("role") == "assistant" and e["message"].get("usage")]
+    main_tokens = sum(u["input"] + u["output"] + u["cacheRead"] + u["cacheWrite"] for u in main)
+    st = (stats or {}).get("tokens", {})
+    stats_tokens = (st.get("input") or 0) + (st.get("output") or 0) + (st.get("cacheRead") or 0) + (st.get("cacheWrite") or 0)
+    ok("delegate: the helper's tokens and cost are counted by pi (get_session_stats > the main session's own usage) - FACTS F4",
+       len(main) == 2 and stats_tokens > main_tokens + 500 and (stats or {}).get("cost", 0) > sum(u["cost"]["total"] for u in main), "stats %s tokens vs main %s" % (stats_tokens, main_tokens))
+    ok("delegate: /delegate shows on/off, runs and cost", any("开" in n and "本会话已跑 1 次" in n for n in notes(ev2)), notes(ev2))
+    ok("delegate: the status bar carries the helper total", any("助手 1 次" in s for s in statuses(evs, "pinew-delegate")), statuses(evs, "pinew-delegate"))
+
+    p, rows = w.pi(a, ["--delegate"], prompt=ask, steps=steps, final="Z" * 120, cwd=d, env={"PINEW_DELEGATE_CAP": "50"})
+    txt = json.dumps(rows[-1]["messages"], ensure_ascii=False) if rows else ""
+    ok("delegate: a reply above the cap is cut and the cut is announced (50 of 120 characters)", "reply truncated: 50 of 120 characters" in txt and "Z" * 50 in txt and "Z" * 51 not in txt, txt[-300:])
+
+    two = [[{"tool": "delegate", "arguments": {"task": task}, "when_last_user_contains": "use the helper"},
+            {"tool": "read", "arguments": {"path": "notes.txt"}, "when_last_user_contains": "HELPER-TASK"}],
+           [{"tool": "delegate", "arguments": {"task": "HELPER-TASK second"}, "when_first_user_contains": "use the helper"}]]
+    p, rows = w.pi(a, ["--delegate"], prompt=ask, steps=two, final="OK", cwd=d, env={"PINEW_DELEGATE_MAX": "1"})
+    ok("delegate: the run limit is enforced without starting another helper (5 requests, the second call gets 'limit reached')",
+       len(rows) == 5 and "limit reached: 1 helper runs" in json.dumps(rows[-1]["messages"]), "%d requests" % len(rows))
+
+    slow = [[{"tool": "delegate", "arguments": {"task": task}, "when_last_user_contains": "use the helper"},
+             {"tool": "read", "arguments": {"path": "notes.txt"}, "when_last_user_contains": "HELPER-TASK", "delay": 8}]]
+    t0 = time.time()
+    p, rows = w.pi(a, ["--delegate"], prompt=ask, steps=slow, final="OK", cwd=d, env={"PINEW_DELEGATE_TIMEOUT_SEC": "1"})
+    ok("delegate: a helper that hangs is killed at the timeout and the main model is told (not left waiting)", "timed out after 1s" in json.dumps(rows[-1]["messages"]) and time.time() - t0 < 60, "%.0f s" % (time.time() - t0))
+
+    reqs = w.rpc_requests(a, ["/delegate on", "hi", "/delegate off", "hi again"])
+    if len(reqs) >= 2:
+        t1, t2 = [x["name"] for x in reqs[0].get("tools", [])], [x["name"] for x in reqs[1].get("tools", [])]
+        ok("delegate: /delegate on / off switches the tool in the middle of a session", "delegate" in t1 and "delegate" not in t2, "%s | %s" % (t1, t2))
+    else:
+        ok("delegate: the RPC toggle session made 2 requests", False, len(reqs))
 
 
 # ---------------------------------------------------------------------------------------------------------- hygiene

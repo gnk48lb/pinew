@@ -28,6 +28,8 @@ reply and do not consume a step.  A step is a dict:
   "say": "text"            optional text emitted before the tool call
   "when_last_user_contains": "text"   the step applies only when the newest message is a user message containing that text
                            (otherwise the model just answers with the final text); scripts "fail, then fix it after the verify message"
+  "when_first_user_contains": "text"  the same for the FIRST user message of the conversation
+  a step may also be a LIST of such steps: the first one whose conditions hold is used (lets a main session and its helper share one script)
   "delay": 1.5             seconds to wait before answering
   "think": "text"          the model "reasons" first: OpenAI reasoning_content deltas / Anthropic thinking block
   "reasoning_tokens": 120  reported as reasoning tokens (OpenAI usage detail), counted inside the output tokens
@@ -176,6 +178,18 @@ def last_user_text(messages):
     return ""
 
 
+def first_user_text(messages):
+    """Text of the first user message of the conversation (for `when_first_user_contains` steps)."""
+    for m in messages or []:
+        if m.get("role") == "user":
+            c = m.get("content")
+            if isinstance(c, str):
+                return c
+            if isinstance(c, list):
+                return " ".join(b.get("text", "") for b in c if isinstance(b, dict) and isinstance(b.get("text"), str))
+    return ""
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
 
@@ -255,7 +269,7 @@ class H(BaseHTTPRequestHandler):
         return self._json(404, {"error": "not found: " + path})
 
     # ------------------------------------------------------------ the fake model
-    def plan(self, tool_defs, n_calls, last_user=""):
+    def plan(self, tool_defs, n_calls, last_user="", first_user=""):
         """-> (text, call|None, step) ; call = {"name","args"}; tool_defs: [(name, props)]"""
         if not tool_defs:
             return "OK", None, None
@@ -263,8 +277,16 @@ class H(BaseHTTPRequestHandler):
         if n_calls >= len(steps):
             return final, None, None
         step = steps[n_calls]
-        need = step.get("when_last_user_contains")
-        if need and need not in last_user:         # this step only applies when the newest user message contains the text
+
+        def applies(s):                            # conditions: the newest / the first user message of THIS conversation contains a text
+            a, b = s.get("when_last_user_contains"), s.get("when_first_user_contains")
+            return (not a or a in last_user) and (not b or b in first_user)
+
+        if isinstance(step, list):                 # alternatives for one index (main session vs helper, which share the script)
+            step = next((s for s in step if applies(s)), None)
+            if step is None:
+                return final, None, None
+        elif not applies(step):
             return final, None, None
         text = step.get("say")
         want = step.get("tool")
@@ -313,7 +335,7 @@ class H(BaseHTTPRequestHandler):
             fn = (t.get("function") or {}) if isinstance(t, dict) else {}
             if fn.get("name"):
                 tool_defs.append((fn["name"], (fn.get("parameters") or {}).get("properties") or {}))
-        text, call, step = self.plan(tool_defs, n_calls, last_user_text(messages))
+        text, call, step = self.plan(tool_defs, n_calls, last_user_text(messages), first_user_text(messages))
         if step and step.get("delay"):
             time.sleep(float(step["delay"]))
         seq = sim["seq"]
@@ -435,7 +457,7 @@ class H(BaseHTTPRequestHandler):
                 n_calls += sum(1 for b in m["content"] if isinstance(b, dict) and b.get("type") == "tool_use")
         tool_defs = [(t.get("name"), (t.get("input_schema") or {}).get("properties") or {})
                      for t in tools if isinstance(t, dict) and t.get("name")]
-        text, call, step = self.plan(tool_defs, n_calls, last_user_text(messages))
+        text, call, step = self.plan(tool_defs, n_calls, last_user_text(messages), first_user_text(messages))
         if step and step.get("delay"):
             time.sleep(float(step["delay"]))
         seq = sim["seq"]

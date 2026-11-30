@@ -56,6 +56,7 @@ SETTINGS_SRC = "config/settings.json"          # the keys pinew owns in ~/.pi/ag
 # a name that already resolves to some other command is skipped, never shadowed.
 LAUNCHERS = {"pq": "quick", "pe": "explore", "pd": "deep", "prv": "review"}
 STATE_DIR = ".pinew"
+CARRY = ("bench/arena/configs", "bench/arena/runs")   # local data that lives inside the repo folder and must survive a folder swap
 TMP_PREFIX = ".pinewtmp-"
 MANIFEST = "MANIFEST.json"
 UNDONE = "UNDONE"
@@ -1105,11 +1106,23 @@ def swap_repo(repo, staged):
     if sha_file(new / "package.json") != sha_file(staged / "package.json"):
         shutil.rmtree(str(new), ignore_errors=True)
         raise Stop("the copy does not match the source; nothing was replaced")
-    os.rename(str(repo), str(prev))
+    moved = []
     try:
-        os.rename(str(new), str(repo))
-    except OSError:
-        os.rename(str(prev), str(repo))
+        for rel in CARRY:                                                      # the arena's configs/ and runs/ live in the repo folder
+            if (repo / rel).is_dir() and not (new / rel).exists():
+                (new / rel).parent.mkdir(parents=True, exist_ok=True)
+                os.rename(str(repo / rel), str(new / rel))                     # same filesystem: instant
+                moved.append(rel)
+        os.rename(str(repo), str(prev))
+        try:
+            os.rename(str(new), str(repo))
+        except OSError:
+            os.rename(str(prev), str(repo))
+            raise
+    except BaseException:
+        for rel in moved:
+            if (new / rel).is_dir() and not (repo / rel).exists():
+                os.rename(str(new / rel), str(repo / rel))
         raise
     olds = sorted(p for p in repo.parent.glob(repo.name + ".prev-*") if p.is_dir() and is_pinew_repo(p))
     for p in olds[:-3]:                                                        # keep the newest three rollbacks

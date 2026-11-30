@@ -16,4 +16,5 @@ dev/env.sh
 # run output of benches and mock gateways
 bench/arena/results/
 bench/arena/runs/
+bench/arena/configs/
 *.pid

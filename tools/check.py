@@ -870,6 +870,49 @@ def c_delegate(w):
         ok("delegate: the RPC toggle session made 2 requests", False, len(reqs))
 
 
+@check("acceptance")
+def c_acceptance(w):
+    home = w.dir / "acc-home"
+    (home / ".pi" / "agent").mkdir(parents=True)
+    (home / ".pi" / "agent" / "settings.json").write_text(json.dumps({"defaultProvider": "magpie", "defaultModel": "minimax-code/MiniMax-M3.1-Flash"}))
+    r = subprocess.run([sys.executable, str(REPO / "tools" / "acceptance.py"), "--dry-run"], capture_output=True, text=True, env=dict(os.environ, HOME=str(home)), timeout=60)
+    ok("acceptance: --dry-run prints the 3-batch plan (model from settings.json, pinew overlay, --resume only when a batch dir exists) and writes nothing",
+       r.returncode == 0 and all(x in r.stdout for x in ("acc-base1", "acc-pinew", "acc-base2", "--pi-model minimax-code/MiniMax-M3.1-Flash", "--pi-config", "arena.py pack"))
+       and not (home / ".cache").exists(), r.stdout[-300:] + r.stderr[-200:])
+    cand = w.dir / "cand"
+    subprocess.run([sys.executable, str(REPO / "tools" / "arena-candidate.py"), str(cand)], capture_output=True, text=True)
+    st = json.loads((cand / "settings.json").read_text())
+    ok("acceptance: the candidate overlay loads this repo as a package by path and carries pinew's AGENTS.md and owned settings",
+       st["packages"] == [str(REPO)] and st.get("defaultThinkingLevel") == "low" and (cand / "AGENTS.md").read_bytes() == (REPO / "config" / "AGENTS.md").read_bytes(), st)
+    prices = json.loads((REPO / "bench" / "arena" / "prices.json").read_text())["models"]
+    mm = next((v for v in prices.values() if "minimax-m3.1-flash" in [m.lower() for m in v.get("match", [])]), {})
+    ok("acceptance: the arena price table knows MiniMax-M3.1-Flash (0.15 in / 0.6 out / 0.015 cache read, FACTS M5)", (mm.get("input"), mm.get("output"), mm.get("cache_read")) == (0.15, 0.6, 0.015), mm)
+
+
+@check("installer: arena data survives an update")
+def c_inst_carry(w):
+    a = w.agent("i-carry")
+    inst = w.dir / "carry" / "pinew"
+    shutil.copytree(str(w.repo), str(inst))
+    w.pinew(a, "install", repo=inst)
+    (inst / "bench" / "arena" / "configs").mkdir(parents=True, exist_ok=True)
+    (inst / "bench" / "arena" / "configs" / "setup.json").write_text('{"x": 1}')
+    (inst / "bench" / "arena" / "runs" / "L").mkdir(parents=True, exist_ok=True)
+    (inst / "bench" / "arena" / "runs" / "L" / "results.jsonl").write_text("{}\n")
+    new = w.dir / "carry-new" / "pinew"
+    shutil.copytree(str(w.repo), str(new))
+    pj = json.loads((new / "package.json").read_text())
+    pj["version"] = "9.9.6"
+    (new / "package.json").write_text(json.dumps(pj, indent=2))
+    tgz = w.dir / "pinew-20261127-carry.tar.gz"
+    make_archive(new, tgz)
+    rc, out = w.pinew(a, "update", "--from", str(tgz), repo=inst)
+    prevs = sorted(inst.parent.glob("pinew.prev-*"))
+    ok("installer/carry: the arena's configs/ and runs/ move into the new folder on update (an update mid-run keeps its state), not left in the .prev copy",
+       rc == 0 and (inst / "bench" / "arena" / "configs" / "setup.json").read_text() == '{"x": 1}' and (inst / "bench" / "arena" / "runs" / "L" / "results.jsonl").exists()
+       and prevs and not (prevs[-1] / "bench" / "arena" / "configs").exists(), out[-300:])
+
+
 # ---------------------------------------------------------------------------------------------------------- hygiene
 SECRETS = [re.compile(r"\bsk-(?!selftest)[A-Za-z0-9_-]{20,}"), re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]{30,}"),
            re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")]

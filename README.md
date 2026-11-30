@@ -6,7 +6,7 @@ pinew 是给 pi（pi.dev 终端 coding agent）做的定制包：在用户自己
 
 ## 状态
 
-- 当前版本 **v1.5.0**（助手 delegate，默认关；v1.4.2：验证闭环 + 升级演练；v1.4.1：更新由新版自己的 pinew.py 来做；v1.4.0：计划模式 + AGENTS.md 一条规则；v1.3.1：安装机制 + 开局多档位 + `/undo` 和每轮花费）：在 v1.0.0（实测过的 v1，字节级原样，`docs/baseline/`）之上加了**安装/迁移/更新/退回/自检**（`tools/pinew.py`、`tools/check.py`、`tools/smoke.py`）；模型看到的前缀与 v1 完全相同（+0）。下一步看 `docs/STATE.md`。
+- 当前版本 **v1.5.1**（验收脚本 `acceptance.py`；v1.5.0：助手 delegate，默认关；v1.4.2：验证闭环 + 升级演练；v1.4.1：更新由新版自己的 pinew.py 来做；v1.4.0：计划模式 + AGENTS.md 一条规则；v1.3.1：安装机制 + 开局多档位 + `/undo` 和每轮花费）：在 v1.0.0（实测过的 v1，字节级原样，`docs/baseline/`）之上加了**安装/迁移/更新/退回/自检**（`tools/pinew.py`、`tools/check.py`、`tools/smoke.py`）；模型看到的前缀与 v1 完全相同（+0）。下一步看 `docs/STATE.md`。
 
 ## 开局选档（v1.2.0）
 
@@ -18,6 +18,10 @@ pi --preset review     # 审查改动：只读，会跑 git diff/log           �
 ```
 
 档位在**开局**选；会话中途 `/preset` 会断一次缓存（5k 历史约 $0.0006）。`pinew.py install --launchers` 才会写 `pq/pe/pd/prv` 启动脚本（`undo` 能删）。`--thinking` 现在以命令行为准。
+
+## 验收（v2.0）
+
+`python3 ~/pinew/tools/acceptance.py --dry-run` 看计划；去掉 `--dry-run` 就跑（评测台开发题 8×3，基线 ×2 + pinew ×1，约 2–3 小时，跑完得到一个 `.txt` 结果文件；中断了再运行同一条命令就接着跑）。
 
 ## 助手（delegate，v1.5.0，默认关）
 

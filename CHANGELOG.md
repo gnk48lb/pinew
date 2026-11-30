@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.5.1] - 2026-11-27
+
+Tooling for the v2.0 acceptance run (the arena's dev tasks on the real gateway).
+
+Added
+- `tools/acceptance.py`: `--dry-run` prints the plan; without it, it runs `arena.py setup` (model read from your pi `settings.json`), `selftest`, then three suites of 8 dev tasks x 3 repetitions with pi, in the order `acc-base1` (plain pi), `acc-pinew` (pinew loaded by path), `acc-base2` (plain pi again: base1 vs base2 is the noise), then `report` and `pack`. Resumable: start it again after an interruption. About 2-3 hours, an estimated $0.4-1.5 on MiniMax-M3.1-Flash.
+- `tools/arena-candidate.py`: the `--pi-config` overlay that makes the arena load this repo as a package (the way pi loads it on your machine) plus pinew's `AGENTS.md` and owned settings.
+- `bench/arena/prices.json`: MiniMax-M3.1-Flash (0.15 / 0.6 / 0.015 per million tokens, from your `models.json`).
+- `tools/check.py`: 4 checks (143 in total).
+
+Changed
+- `pinew.py update` carries `bench/arena/configs` and `bench/arena/runs` into the new folder (they live inside the repo folder, so an update used to leave the arena's state in the `.prev` copy).
+- `.gitignore`: `bench/arena/configs/` (it holds the gateway settings).
+
+prefix: +0 tokens/request (tools only). Dry run with the arena's scripted-solver mock and the real pi 1.5.0, also inside its Landlock sandbox: pinew solves the same tasks as the baseline; its first request is larger by the 9 AGENTS.md rules (FACTS F26).
+
 ## [1.5.0] - 2026-11-27
 
 A helper agent for read-heavy jobs, OFF by default (lesson 8 said: not a default, FACTS I10).

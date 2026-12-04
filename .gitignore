@@ -17,4 +17,7 @@ dev/env.sh
 bench/arena/results/
 bench/arena/runs/
 bench/arena/configs/
+bench/arena/day1/
+bench/arena/suite/
+bench/arena/arena-results-*
 *.pid

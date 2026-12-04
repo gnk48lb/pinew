@@ -203,3 +203,21 @@
 | M6 | **他的项目在 WSL 自己的盘上**：`~/pi`、`~/pinew`、`~/pi-practice`（从 Windows 里用 `\\wsl.localhost\Ubuntu\home\gnk48\…` 打开）。pinew 项目 WSL 和 Windows 两边都有；归档先下载到 `C:\Users\gnk48\Downloads`，后来他搬到 `D:\code\VisualStudioCode\AI\pi\pinew\`（WSL 里 `/mnt/d/code/VisualStudioCode/AI/pi/pinew/`）。**我 11-26 曾猜“项目在 /mnt/d 下、git 会慢”——猜错了**：项目在 ext4 上，`/undo` 不会慢；v1.3.1 的 `/mnt/` 放宽只是保险。`prompts/`、`skills/` 里有 `*:Zone.Identifier` 垃圾文件（Windows 下载标记，无害，pi 不读，安装器不动它们） | [真机，11-26] 用户的话 + collect-state |
 | M7 | **真机上装好了**（11-26）：`~/pinew`（v1.3.0 代码）已登记一次、11 个旧复制文件已清掉，`doctor` 通过（`pi list` 1 次；加载 11 个命令，其中 10 个是 pinew 的，全部来自包）。看起来他在跑我给的命令之前已经自己跑过一次真装（这次 `install` 回答“什么都不用做”） | [真机，11-26] `pinew-install-run.txt` |
 | M8 | 用户**自己跑了 `install --launchers`**：`pq` `pe` `pd` `prv` 四个启动脚本都在（`status` 显示 ok）；他自己的扩展 `~/.pi/agent/extensions/magpie.ts`（网关适配）原封不动地和 pinew 一起加载；`pi` 启动页会列出 [Context] [Skills] [Prompts] [Extensions]，可以拿它核对加载了什么；pi 弹出了“1.6.1 可更新”的横幅（他的是 1.5.0） | [真机，11-27] 更新输出 |
+
+## N. 验收（v2.0 第一次，2026-12-02，顺序跑法）[MM, pi 1.5.0, 真网关]
+
+数据：`docs/evidence/acceptance-20261202-seq/`（`results.jsonl.gz` 72 行、`arena-report.txt`）；读法：`python3 tools/acceptance-summary.py --rows docs/evidence/acceptance-20261202-seq/results.jsonl.gz`；规程与判定规则：`docs/ACCEPTANCE.md`。
+
+| # | 结论 | 数 | 范围 · 出处 |
+|---|---|---|---|
+| N1 | 做法 | 评测台开发题 8 道 × 3 次 × 三批（acc-base1 普通 pi → acc-pinew → acc-base2 普通 pi）= 72 次运行；思考档 low，工具四件套；pinew 以路径包 + AGENTS.md 载入（v1.5.1 代码，候选覆盖层 6e54413587d8）。05:10–06:54 UTC（台北 13:10–14:54），三批各 25 / 43 / 35 分钟 | [MM] pi 1.5.0 · 用户 WSL2 · 经 magpie 网关 · n = 24（pinew）/ 48（普通 pi） |
+| N2 | 对不对 | pinew **24/24**，普通 pi 47/48（一次 p03 失败，在 acc-base1）；两边的超时都是 0，工具报错和“改动大小 / 参考改动”都平 | 同上 |
+| N3 | 成本 | pinew / 普通 pi 的几何平均比 **1.10**（90% 自助区间 0.93–1.30，每个运行除以自己题目的基线中位数）；三批总额 $0.1913 / $0.2082 / $0.2003（base1 / pinew / base2，价格表 M5） | 同上 |
+| N4 | 前缀 | 首个请求比普通 pi **多约 321 token**（8 道题 315–334，+18%）= AGENTS.md 的 9 条规则（v1.0.0 的 285 + v1.5.0 加的 38）；缓存命中后按缓存读价算，估每次运行成本 +1–2%；LLM 调用数 1.00 [0.89–1.12]、总输入 1.01、输出 1.01，全是“没变”级 | 同上；C 节 |
+| N5 | 耗时 | pinew / 普通 pi 比 1.33（1.06–1.67）：p06 239 秒 vs 81、p07 212 秒 vs 120。但**同一个普通 pi 的两批差得更多**：p07 base1 65 秒、base2 197 秒；输出速度（输出 token / LLM 秒）三批 141 / 99 / 103 | 同上 |
+| N6 | 首个请求之后的未命中输入 | 比 1.40（1.09–1.79），集中在 7/24 个 pinew 运行（p05 r1 r2、p06 r1 r2、p07 r1 r2 r3）的“缓存悬崖”（一个请求没命中上一个请求刚写的大部分前缀）；每百请求悬崖数 pinew **6.3** vs 普通 pi **1.3**；有悬崖的运行 7/24 vs 5/48（都在 base2：p03×3、p07×2，base1 为 0）；第 2、3 次重复的首请求没命中（冷启动）6/16 vs 3/32 | 同上 |
+| N7 | 悬崖不像 TTL 过期，也不像 pinew 改了前缀 | 24 个 r1 运行的原始事件（320 个请求）：悬崖与“这一轮新增几块内容”无关（16 个悬崖里 13 个这一轮只新增 2–4 块；pinew 11 个、普通 pi 5 个）；与“距上个请求多久”无关（悬崖请求距上一个请求的中位 6–12 秒；间隔 >40 秒的 12 个请求里只有 1 个是悬崖）；普通 pi 也有“第 2 个请求就没命中第 1 个请求刚写的前缀”（base2 的 p07 r1、p06 r1）；p07 pinew r1 的第 2–6 个请求连着 5 个都没命中。**pinew 的前缀是稳定的**：p01 p03 p04 p11 的第 2、3 次重复首请求命中 96–100%（整个 1972–2338 token 的首请求逐字相同），沙箱检查“系统提示和工具逐请求不变、消息只追加”也是绿的。悬崖请求的 TTFT 中位 2.6–2.7 秒、整体耗时 6.4–9.1 秒，比其余请求（1.1–1.6 / 3.1–4.0 秒）慢 | 同上（原始事件 tgz 只在用户那里；摘要见 `docs/ACCEPTANCE.md` §3） |
+| N8 | 为什么判“再看看”而不是“通过” | 三批首尾相接，网关的慢段（05:46–06:16，每请求耗时 p06 约 15 秒、p07 约 19 秒、p05 9 秒；普通 pi 的 base2 里 p07 也有 13.5 秒）整段落在 pinew 那批里；两批普通 pi 各自也有悬崖（base2 的 p03、p07）。顺序跑法分不开“pinew 的问题”和“那段时间网关的问题”：base1/base2 的比是 成本 0.97、耗时 1.11、未命中 1.00（两批互相一致），而 pinew 对两批都是 1.40 → 既可能是真有 pinew 的代价，也可能是 pinew 那 30 分钟刚好碰上抖动。**下一步是交替跑**（`tools/acceptance.py` 默认）| 同上 |
+| N9 | 噪声 | 评测台自己的噪声表（普通 pi 两批合并，去掉 33 个冷启动）：成本 CV 中位 43%（最大 77%）、耗时 46%（106%）、首请求之后的未命中输入 33%（86%）。所以评测台默认的 15–20% 平局带太窄，建议带宽 成本 64% / 耗时 69%；W/T/L 板用的是默认带，所以出现了“成本 1 负、耗时 5 负”这种读数 | 同上 |
+| N10 | 网关：pi 的 api 是 `anthropic-messages`，不是 setup.json 里写的 provider 默认 `openai-completions` | 事件流里 `api: anthropic-messages`、`provider: magpie`、模型 `minimax-code-global/MiniMax-M3.1-Flash`；网关带 `sendSessionAffinityHeaders` | M4；事件流 |
+| N11 | 升级演练（沙箱，mock，不是真网关） | pi **1.7.0 和 1.8.0** 上 `tools/upgrade-drill.py` 143/143 全过（golden 前缀指纹不变）；pi 1.5.1 起 `cacheWarming` 默认 `idle`，但只在“模型声明了缓存寿命且估计省下 ≥ $0.05”时才跑，便宜模型不会触发；1.6.1 起 `showCacheMissNotices` 改成 `notices.cacheMisses` 等四项（旧值自动迁移；pinew 的设置同时认新旧写法，v1.4.2 起） | [mock] [src] · 12-04 |

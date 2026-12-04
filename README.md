@@ -6,7 +6,7 @@ pinew 是给 pi（pi.dev 终端 coding agent）做的定制包：在用户自己
 
 ## 状态
 
-- 当前版本 **v1.5.1**（验收脚本 `acceptance.py`；v1.5.0：助手 delegate，默认关；v1.4.2：验证闭环 + 升级演练；v1.4.1：更新由新版自己的 pinew.py 来做；v1.4.0：计划模式 + AGENTS.md 一条规则；v1.3.1：安装机制 + 开局多档位 + `/undo` 和每轮花费）：在 v1.0.0（实测过的 v1，字节级原样，`docs/baseline/`）之上加了**安装/迁移/更新/退回/自检**（`tools/pinew.py`、`tools/check.py`、`tools/smoke.py`）；模型看到的前缀与 v1 完全相同（+0）。下一步看 `docs/STATE.md`。
+- 当前版本 **v1.5.2**（验收打分脚本 + 交替跑；v1.5.1：验收脚本 `acceptance.py`；v1.5.0：助手 delegate，默认关；v1.4.2：验证闭环 + 升级演练；v1.4.1：更新由新版自己的 pinew.py 来做；v1.4.0：计划模式 + AGENTS.md 一条规则；v1.3.1：安装机制 + 开局多档位 + `/undo` 和每轮花费）：在 v1.0.0（实测过的 v1，字节级原样，`docs/baseline/`）之上加了**安装/迁移/更新/退回/自检**（`tools/pinew.py`、`tools/check.py`、`tools/smoke.py`）。默认前缀比 v1.0.0 多 38 token/请求（v1.4.0 的 AGENTS.md 一条规则），开 `--delegate` 等才会再加。v2.0 第一次验收（pi 1.5.0）的结论是“再看看”（没发现变差，但噪声盖住了耗时和缓存），详见 `docs/ACCEPTANCE.md`。下一步看 `docs/STATE.md`。
 
 ## 开局选档（v1.2.0）
 
@@ -21,7 +21,7 @@ pi --preset review     # 审查改动：只读，会跑 git diff/log           �
 
 ## 验收（v2.0）
 
-`python3 ~/pinew/tools/acceptance.py --dry-run` 看计划；去掉 `--dry-run` 就跑（评测台开发题 8×3，基线 ×2 + pinew ×1，约 2–3 小时，跑完得到一个 `.txt` 结果文件；中断了再运行同一条命令就接着跑）。
+`python3 ~/pinew/tools/acceptance.py --dry-run` 看计划；去掉 `--dry-run` 就跑：评测台开发题 8 道，每题“普通 pi ×3 → pinew ×3”交替跑（网关的快慢对两臂一视同仁），共 48 次，约 1–1.5 小时、约 $0.4，跑完终端会打印结论并给一个 `.txt` 结果文件；中断了再运行同一条命令就接着跑。怎么判、判定规则和第一次的结果见 `docs/ACCEPTANCE.md`。
 
 ## 助手（delegate，v1.5.0，默认关）
 
@@ -50,7 +50,8 @@ pi --preset review     # 审查改动：只读，会跑 git diff/log           �
 python3 ~/pinew/tools/pinew.py install --dry-run   # 先看计划（只读）
 python3 ~/pinew/tools/pinew.py install             # 装好：清掉复制式 v1、登记包、放 AGENTS.md、合并设置（每步可退）
 python3 ~/pinew/tools/pinew.py status              # 现在装了什么、和仓库差在哪（只读）；doctor 再验一遍 pi 真的加载了什么
-python3 ~/pinew/tools/pinew.py update --from auto --inbox /你放归档的文件夹  # 升级：它在 Downloads 和这个文件夹里找最新的 pinew-*.tar.gz（--inbox 只需第一次带，会记住）；换文件夹的活由新版自己做
+python3 ~/pinew/tools/pinew.py update --dry-run   # 升级先看计划（只读）：从 GitHub 拉最新的 Release 提交；去掉 --dry-run 才真升；换文件夹的活由新版自己做
+python3 ~/pinew/tools/pinew.py update             # 真升级。没网或拉不下来时：update --from auto --inbox <放 pinew-*.tar.gz 的文件夹>（归档模式）
 python3 ~/pinew/tools/pinew.py undo                # 退回最近一次安装/同步；代码退回：update --from ~/pinew.prev-<时间> --allow-downgrade
 ```
 

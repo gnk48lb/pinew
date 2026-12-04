@@ -875,10 +875,19 @@ def c_acceptance(w):
     home = w.dir / "acc-home"
     (home / ".pi" / "agent").mkdir(parents=True)
     (home / ".pi" / "agent" / "settings.json").write_text(json.dumps({"defaultProvider": "magpie", "defaultModel": "minimax-code/MiniMax-M3.1-Flash"}))
-    r = subprocess.run([sys.executable, str(REPO / "tools" / "acceptance.py"), "--dry-run"], capture_output=True, text=True, env=dict(os.environ, HOME=str(home)), timeout=60)
-    ok("acceptance: --dry-run prints the 3-batch plan (model from settings.json, pinew overlay, --resume only when a batch dir exists) and writes nothing",
-       r.returncode == 0 and all(x in r.stdout for x in ("acc-base1", "acc-pinew", "acc-base2", "--pi-model minimax-code/MiniMax-M3.1-Flash", "--pi-config", "arena.py pack"))
-       and not (home / ".cache").exists(), r.stdout[-300:] + r.stderr[-200:])
+    # PI_CODING_AGENT_DIR is pinned too: when a sandbox exports it (dev/env.sh does), acceptance.py would read that agent dir instead of the
+    # fake HOME and the check would pass or fail depending on the machine it runs on.
+    r = subprocess.run([sys.executable, str(REPO / "tools" / "acceptance.py"), "--dry-run"], capture_output=True, text=True,
+                       env=dict(os.environ, HOME=str(home), PI_CODING_AGENT_DIR=str(home / ".pi" / "agent")), timeout=60)
+    env = dict(os.environ, HOME=str(home), PI_CODING_AGENT_DIR=str(home / ".pi" / "agent"))
+    ok("acceptance: --dry-run prints the interleaved plan (16 batches ABBA, model from settings.json, pinew overlay, summary, pack) and writes nothing",
+       r.returncode == 0 and all(x in r.stdout for x in ("interleaved", "acc2-p01-base", "acc2-p01-pinew", "--tasks p01", "--pi-model minimax-code/MiniMax-M3.1-Flash", "--pi-config",
+                                                         "acceptance-summary.py", "arena.py pack"))
+       and r.stdout.index("acc2-p02-pinew --tasks p02") < r.stdout.index("acc2-p02-base --tasks p02")        # the order flips on every second task
+       and r.stdout.count("arena.py suite --label") == 16 and not (home / ".cache").exists(), r.stdout[-300:] + r.stderr[-200:])
+    r2 = subprocess.run([sys.executable, str(REPO / "tools" / "acceptance.py"), "--dry-run", "--sequential"], capture_output=True, text=True, env=env, timeout=60)
+    ok("acceptance: --sequential keeps the first design (acc-base1, acc-pinew, acc-base2, --resume only when a batch dir exists)",
+       r2.returncode == 0 and all(x in r2.stdout for x in ("acc-base1", "acc-pinew", "acc-base2", "72 pi runs")) and not (home / ".cache").exists(), r2.stdout[-300:])
     cand = w.dir / "cand"
     subprocess.run([sys.executable, str(REPO / "tools" / "arena-candidate.py"), str(cand)], capture_output=True, text=True)
     st = json.loads((cand / "settings.json").read_text())
@@ -887,6 +896,42 @@ def c_acceptance(w):
     prices = json.loads((REPO / "bench" / "arena" / "prices.json").read_text())["models"]
     mm = next((v for v in prices.values() if "minimax-m3.1-flash" in [m.lower() for m in v.get("match", [])]), {})
     ok("acceptance: the arena price table knows MiniMax-M3.1-Flash (0.15 in / 0.6 out / 0.015 cache read, FACTS M5)", (mm.get("input"), mm.get("output"), mm.get("cache_read")) == (0.15, 0.6, 0.015), mm)
+
+
+@check("acceptance summary")
+def c_acc_summary(w):
+    tool = str(REPO / "tools" / "acceptance-summary.py")
+    ev = REPO / "docs" / "evidence" / "acceptance-20261202-seq" / "results.jsonl.gz"
+    r = subprocess.run([sys.executable, "-I", tool, "--rows", str(ev)], capture_output=True, text=True, timeout=120)
+    ok("acceptance-summary: the first real acceptance (FACTS N1: 72 runs, pi 1.5.0, MiniMax-M3.1-Flash) reads back as 24/24 vs 47/48, cost ratio 1.10, verdict 再看看",
+       r.returncode == 0 and "pinew 24/24 通过，普通 pi 47/48" in r.stdout and "综合：再看看" in r.stdout and re.search(r"cost \(USD\)\s+1\.1\d", r.stdout) is not None
+       and "设计成本：每次请求的前缀大了约 321 个 token" in r.stdout, r.stdout[-400:] + r.stderr[-200:])
+
+    def fake(label, arm, task, rep, cost, wall):
+        series = [[2000 + 400 * i, 1600 + 400 * i if i else 0, 0, 400 if i else 2000, 100] for i in range(6)]
+        return {"label": label, "run_id": "%03d_pi_%s_r%d" % (rep, task, rep), "seq": rep, "attempt": 1, "task": task, "rep": rep, "agent_version": "9.9.9", "model": "fake/model",
+                "thinking_level": "low", "started_at": "2026-12-04T00:%02d:00Z" % rep, "pass": True, "wall_s": wall, "llm_s": wall * 0.9, "cost_usd": cost,
+                "tokens": {"input": 2400, "cache_read": 8000, "output": 600, "prompt_total": 12000}, "cache_hit_rate": 0.8,
+                "first_req": {"prompt_total": 2000 + (320 if arm == "pinew" else 0), "cache_read": 0, "hit_rate": 0.0}, "series": series, "cliffs": [], "lost_tokens": 0,
+                "variant": {"pi_overlay_sha": "abc123" if arm == "pinew" else None}}
+
+    def runs_dir(name, factor):
+        d = w.dir / name
+        for arm in ("base", "pinew"):
+            for task, c0 in (("p01", 0.002), ("p02", 0.006), ("p03", 0.012)):
+                label = "acc2-%s-%s" % (task, arm)
+                (d / label).mkdir(parents=True)
+                with open(d / label / "results.jsonl", "w") as f:
+                    for rep, jit in ((1, 0.92), (2, 1.0), (3, 1.08)):
+                        f.write(json.dumps(fake(label, arm, task, rep, c0 * jit * (factor if arm == "pinew" else 1.0), 30 * jit * (factor if arm == "pinew" else 1.0))) + "\n")
+        return d
+    good = subprocess.run([sys.executable, "-I", tool, "--runs-dir", str(runs_dir("acc-good", 1.0))], capture_output=True, text=True, timeout=60)
+    ok("acceptance-summary: identical arms (interleaved acc2-* labels found by default) -> 综合：通过, exit 0", good.returncode == 0 and "综合：通过" in good.stdout, good.stdout[-300:] + good.stderr[-200:])
+    bad = subprocess.run([sys.executable, "-I", tool, "--runs-dir", str(runs_dir("acc-bad", 2.0))], capture_output=True, text=True, timeout=60)
+    ok("acceptance-summary: a pinew twice as expensive and slow -> 综合：不通过 naming cost and wall, exit 1",
+       bad.returncode == 1 and "综合：不通过（变差：cost" in bad.stdout and "wall" in bad.stdout.split("综合：不通过")[1], bad.stdout[-300:] + bad.stderr[-200:])
+    none = subprocess.run([sys.executable, "-I", tool, "--runs-dir", str(w.dir / "no-such-dir")], capture_output=True, text=True, timeout=60)
+    ok("acceptance-summary: with nothing to read it says so and exits 2", none.returncode == 2 and "no acc2-* labels" in none.stdout, none.stdout[-200:])
 
 
 @check("installer: arena data survives an update")
@@ -1222,9 +1267,15 @@ def c_inst_git(w):
     rc, out = w.pinew(a, "update", "--to", "1.1.0", repo=inst)
     ok("installer/git: update --to 1.1.0 rolls back (and re-syncs AGENTS.md)", rc == 0 and g(inst, "rev-parse", "HEAD") != rel2
        and b"ninth rule" not in (a / "AGENTS.md").read_bytes(), out[-400:])
-    (inst / "stray.txt").write_text("uncommitted")
+    (inst / "README.md").write_text("edited by hand\n")
     rc, out = w.pinew(a, "update", repo=inst)
-    ok("installer/git: refuses to update a repo with uncommitted changes", rc == 2 and "uncommitted" in out, out[-300:])
+    ok("installer/git: refuses to update a repo with uncommitted changes to a tracked file", rc == 2 and "uncommitted" in out, out[-300:])
+    g(inst, "checkout", "--", "README.md")
+    (inst / "bench" / "arena" / "day1").mkdir(parents=True, exist_ok=True)
+    (inst / "bench" / "arena" / "arena-results-20261202-145424.txt").write_text("untracked arena output\n")
+    rc, out = w.pinew(a, "update", repo=inst)
+    ok("installer/git: untracked files (arena output) do not block the update, and `status` does not call that dirty",
+       rc == 0 and g(inst, "rev-parse", "HEAD") == rel2 and "uncommitted" not in w.pinew(a, "status", repo=inst)[1], out[-400:])
 
 
 @check("installer: refusals")

@@ -2,10 +2,10 @@
 
 **每个工作段结束前更新这一页**（它是下一个 session 接上的唯一入口）。只写现状和下一步，历史看 `git log` 和 `CHANGELOG.md`。
 
-- 最后更新：2026-11-27 · 更新者：主力工程师 session（附件模式）
-- 当前版本：**v1.5.1**（发版提交 `Release v1.5.1`；`package.json` 1.5.1；CHANGELOG 有条目）。真机上装的是 **v1.4.2**（11-27 用 `update --from auto --inbox` 更新，用户回报“一切正常”）。基线 v1.0.0 = `8e9114f`，哈希在 `docs/baseline/v1-SHA256SUMS.txt`（有意改动登记在 `docs/baseline/intentional-changes.txt`）。
-- **会话环境**：用户是免费账号，没有云端会话，**附件模式**（HANDOFF §8）：仓库来自用户传的 tar.gz；GitHub 的 `main` 停在 `efe87b9`，附件模式推不了。每个工作段结束，把整个仓库（含 `.git`）打成 `pinew-YYYYMMDD-<提交号>.tar.gz` 交给用户，他下载保存，下次新对话传回最新的。沙箱能联网装包（`npm view` 返回 1.6.0；用户的 pi 是 1.5.0，**别升**）。沙箱里的 pi：`~/rt`（`npm i @earendil-works/pi-coding-agent@1.5.0`），`. dev/env.sh` 后 `python3 tools/check.py`。
-- 用户 WSL 上 pinew 的状态：**已装好**（11-26，FACTS M7）：`~/pinew` 是 v1.3.0 代码（544ec33），登记一次、旧复制品已清，`doctor` 通过；真网关前缀 1,902 → 1,901（FACTS C 末行）。他的项目在 WSL 盘：`~/pi`、`~/pinew`、`~/pi-practice`；归档放在 `/mnt/d/code/VisualStudioCode/AI/pi/pinew/`（FACTS M6，我之前猜“项目在 /mnt/d”是错的）。
+- 最后更新：2026-12-04 · 更新者：主力工程师 session（云端会话；接手上一个被反复截断的 session 的 v1.5.1，没有重来）
+- 当前版本：**v1.5.2**（发版提交 `Release v1.5.2`；`package.json` 1.5.2；CHANGELOG 有条目）。真机：`~/pinew` 在 v1.5.1（8af9230），pi 登记的包路径指向它；`pinew.py status` 写的“已装 v1.4.1”是指装进 `~/.pi/agent` 的东西（AGENTS.md、设置、启动脚本）最后一次变动在 v1.4.1，之后的代码拉进来不需要重装。基线 v1.0.0 = `8e9114f`，哈希在 `docs/baseline/v1-SHA256SUMS.txt`（有意改动登记在 `docs/baseline/intentional-changes.txt`）。
+- **会话环境（12-03 起）**：云端会话，`add_repo(…, access="push")` 成功，`git push origin HEAD:main` 能推（HANDOFF §5.23）；GitHub 的 `main` 已追到发版提交，仓库是公开的，所以用户那边 `pinew.py update`（git 模式）能直接拉，不用 tar.gz。**但用户 `~/pinew` 里的 v1.5.1 更新器会拒绝“有未跟踪文件”的仓库**（评测在里面留了 `bench/arena/{arena-results-*,day1,suite}`）：第一次拉取要用 `git -C ~/pinew pull --ff-only origin main`，v1.5.2 起 `.gitignore` 和更新器都已修好。沙箱：pi 1.5.0 在 `~/rt`，`. dev/env.sh` 后 `python3 tools/check.py`；npm 上 pi 最新 1.8.0（12-04），用户还是 1.5.0，他说我让升再升。
+- 用户 WSL 上 pinew 的状态：**已装好**（11-26，FACTS M7），12-02 跑完 v2.0 第一次验收（FACTS N）；`collect-state` 12-03：pi 1.5.0、包登记 1 次、旧复制品 0、AGENTS.md/设置 in sync、`pq/pe/pd/prv` 在。他的项目在 WSL 盘：`~/pi`、`~/pinew`、`~/pi-practice`；归档放在 `/mnt/d/code/VisualStudioCode/AI/pi/pinew/`（FACTS M6）。
 
 > **推进规则（用户 11-23 定、11-25 重申）**：没有“先用一两周、攒摩擦再做”的门槛；按 `ROADMAP.md` 的顺序 v1.1 → v1.2 → … → v2.0 → v3+ **连续推进**；他报摩擦就记 `FRICTION.md` 并插队；验收用可测标准；只有“要他拍板的事”或“要他在 WSL 里跑一条命令才能继续的验证”才停下来等；结束这一轮之前先把不依赖他的活做完。
 
@@ -41,23 +41,24 @@
 - AGENTS.md 新增规则的**效果**（p16 式小题 + 对照臂没做）。
 - `/undo` 在他真实项目里（ext4，应当很快）；换行转换；`--continue` 之后 `/undo`。
 - **pi 1.6.1 在真网关上**：只在 mock 上演练过（FACTS F24）。他还没升，也不必升。
-- **v2.0 的评测台子集**（`bench/arena`，开发题 8×3：基线 ×2 + pinew ×1，真网关约 2–3 小时）：脚本 `acceptance.py`/`arena-candidate.py` 已写好并在沙箱里干跑通过（含 Landlock，FACTS F26），**真网关一次都没跑过**。
+- **v2.0 的评测台子集**：第一次（12-02，三批首尾相接，72 次）判“再看看”：通过率 24/24 vs 47/48、调用数/输入/输出都没变，**成本 1.10、耗时 1.33、首请求后未命中 1.40 的区间都盖住了 1**（pinew 那批碰上了网关半小时的慢段和缓存悬崖，普通 pi 的两批各自也有；FACTS N，`docs/ACCEPTANCE.md`）。**交替跑（v1.5.2 的默认）还没在真网关上跑过。**
 - v1.4.3（待办工具，优先级低，可能直接砍）、v3+ 一律没做。
 
 ## 下一步（按顺序）
 
-1. **用户真机：v2.0 验收**（一条命令：更新到 v1.5.1 → `acceptance.py`；约 2–3 小时、全程不用输入、估计花费 $0.4–1.5；别关终端、别让 Windows 睡眠；中断了再运行同一条命令就接着跑）。跑完把它打印的 `.txt` 结果文件**上传**给我（唯一要他做的事）。我分析：pinew 不比空白基线差（超出 base1/base2 噪声才算）→ 宣布 **v2.0.0**；有退步就按数据修。
-2. 之后：用户日常用，别扭 → `FRICTION.md` 插队；v1.4.3 待办工具（低优先级/可能砍）；v3+ 候选（ROADMAP 表）；pi 升级只在他想升时做（先 `upgrade-drill.py`）。
+1. **用户真机：v2.0 交替跑验收**（一条命令；约 1–1.5 小时、约 $0.4、全程不用输入、不改他的 pi 配置；别关终端、别让 Windows 睡眠；中断了再跑同一条命令接着跑）：`git -C ~/pinew pull --ff-only origin main && python3 ~/pinew/tools/acceptance.py`。跑完把终端末尾打印的 `.txt` 结果文件**上传**给我（唯一要他做的事）。我用 `tools/acceptance-summary.py --pack` 读：通过 → 发 `Release v2.0.0`；再看看 → 只补判不了的项；不通过 → 二分（ACCEPTANCE.md §3）。
+2. 等他跑的时候我做不依赖他的事：v3+ 候选里能先做的（压缩/交接前先量真实会话长度、MCP 的暴露方式表、edit-fidelity 在 1.5.0/1.8.0 上复核、安全带日志）；FRICTION 有报就插队。
+3. pi 升级（1.5.0 → 1.8.0）：沙箱演练已全绿（FACTS N11），**真网关没测**；建议在交替跑验收**之后**让他升，再用 `--tag acc3` 跑一次交替跑当复验（同一条命令，约 1–1.5 小时）。不急。
+4. v1.4.3 待办工具（低优先级，可能直接砍）。
 
 ## 等用户的
 
 - 第 1 条那一条命令，跑完上传 `.txt`。
-- 每个工作段结束：下载 `pinew-*.tar.gz` 存到 `D:\\code\\VisualStudioCode\\AI\\pi\\pinew\\`；开新对话时把最新的传回来。旧的 tar.gz 可以删。
 
 ## 开放问题（只有用户能答；一次一个，二选一；他没回就先做不依赖答案的部分）
 
 - ~~启动脚本还是 alias~~：他已自己装了启动脚本，不用问了。
-- **pi 要不要升到 1.6.1？**（他机器上弹了更新横幅）我的建议：**暂时不升**——mock 上全绿，但真网关没测，缓存保温默认行为变了，也没有我们要用的新功能；他想升再说，我给一条带前后对比的命令。
+- **pi 要不要升到 1.8.0？**（npm 最新；沙箱演练 143/143 全绿，golden 前缀不变，但真网关没测）我的建议：**等交替跑验收出结果再升**，升完用 `--tag acc3` 复验一次；他想先升也行，没有已知的坑。
 - 他日常主要拿 pi 做什么？（改自己的项目 / 写脚本运维 / 读别人的代码 / 混合）→ 微调档位的指令，不阻塞。
 - ~~`pi --list-models` 有没有更便宜的备选模型~~：已看（FACTS M5），没有便宜一截的，不加便宜档。**可选**：要不要一个“强档”（kimi-k3.1-pro，贵约 15 倍，换模型会断缓存）？默认不加。
 - （可选）旧仓库 `gnk48lb/pi` 归档；GitHub 上的 `auto-tag.yml`。都不影响功能。
@@ -79,3 +80,5 @@
 | 2026-11-27 | 主力工程师 session（附件模式） | 用户回传真机更新输出（更新链全过，AGENTS.md +38 token，TUI 试玩“好”）；**v1.4.2**：`verify.ts` 验证闭环、`upgrade-drill.py`（pi 1.6.1：114/114 绿）、pi 1.6 设置兼容；`check.py` 127 项（测试台去掉一个时序抖动）；HANDOFF 新增 4 条坑（`!` 历史展开、旧更新器拒新树、只在明确要求时才贴输出、用户目录）；FACTS F23–F24、M8 | v1.4.2 发版；等用户跑一条更新命令回一句话 |
 | 2026-11-27（下午） | 主力工程师 session（附件模式） | 用户回“一切正常”（v1.4.2 的 `update --from auto --inbox` 真机通过）；**v1.5.0**：`delegate.ts`（默认关的助手工具，回传封顶/文件清单/用量计入/次数并发超时上限）、`preset.ts` 保留已开的 delegate、mock 支持条件步骤列表；`check.py` 139 项；`measure-tiers.py` 加 `--delegate` 行；FACTS F25 | v1.5.0 发版；下一步我准备 v2.0 评测台子集 |
 | 2026-11-27（傍晚） | 主力工程师 session（附件模式） | **v1.5.1**：v2.0 验收工具（`acceptance.py` 可续跑、`arena-candidate.py`、MiniMax 价格进评测台、`update` 带走 `bench/arena/{configs,runs}`、`.gitignore` 加 configs）；评测台干跑通过（FACTS F26）；`check.py` 143 项 | v1.5.1 发版；等用户跑验收命令并上传结果 |
+| 2026-12-03 | 主力工程师 session（云端会话，新接手） | 用户说上一个 session 老被截断、让我接着做：**没有重来**，在 v1.5.1 上继续；`add_repo` + `git push origin HEAD:main` 成功（main efe87b9 → 8af9230，34 个提交，先做了隐私扫描：作者都是 noreply、无密钥）；读用户传来的 v2.0 验收结果（72 次真网关运行）| 判不了：pinew 那批碰上网关抖动 |
+| 2026-12-04 | 主力工程师 session（云端会话） | **v1.5.2**：`acceptance-summary.py`（几何平均比 + 自助区间 + 缓存健康 + 判定）、`acceptance.py` 默认交替跑、`docs/ACCEPTANCE.md`、FACTS §N、证据数据入库；修 `check.py` 对环境变量的依赖；`update` 不再被未跟踪文件拦住；pi 1.7.0/1.8.0 升级演练 143/143；`check.py` 149 项 | v1.5.2 发版；等用户跑交替跑验收 |

@@ -1,0 +1,447 @@
+arena day1 results   (made 2026-12-02 14:54:24 CST +0800)
+
+====================================================================================================
+== system
+====================================================================================================
+time    : 2026-12-02 14:54:24 CST +0800 (local)  =  2026-12-02 06:54 UTC
+kernel  : Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39
+python  : 3.12.3
+node    : v24.15.0
+npm     : 11.12.1
+git     : git version 2.43.0
+cpus    : 4
+memory  : 8133876 kB
+pi      : ~/.local/bin/pi  1.5.0
+cc      : ~/.local/bin/claude  2.1.302
+setup   : home_mode=isolated  claude usage convention=None
+
+====================================================================================================
+== steps
+====================================================================================================
+step        status                      minutes
+setup       not run                           -
+selftest    not run                           -
+smoke       not run                           -
+cacheprobe  not run                           -
+calib       not run                           -
+pilot       not run                           -
+report      not run                           -
+
+====================================================================================================
+== configs/setup.json (versions and paths; no secrets)
+====================================================================================================
+{
+  "created": "2026-12-01T10:58:57Z",
+  "python": "3.12.3",
+  "tools": {
+    "git": "/usr/bin/git",
+    "bash": "/usr/bin/bash",
+    "python3": "/usr/bin/python3",
+    "node": "~/.nvm/versions/node/v24.15.0/bin/node",
+    "npm": "~/.nvm/versions/node/v24.15.0/bin/npm",
+    "make": "/usr/bin/make",
+    "tar": "/usr/bin/tar"
+  },
+  "home_mode": "isolated",
+  "cc": {
+    "bin": "~/.local/bin/claude",
+    "version": "2.1.302",
+    "model": "workbuddy-ai/deepseek-v4.1-flash[1m]",
+    "base_url": "http://127.0.0.1:3425",
+    "env_keys": [
+      "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_BASE_URL",
+      "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+      "ANTHROPIC_DEFAULT_OPUS_MODEL",
+      "ANTHROPIC_DEFAULT_SONNET_MODEL",
+      "ANTHROPIC_MODEL",
+      "ANTHROPIC_SMALL_FAST_MODEL"
+    ]
+  },
+  "pi": {
+    "provider": "magpie",
+    "model": "minimax-code-global/MiniMax-M3.1-Flash",
+    "api": "openai-completions",
+    "base_url": "http://127.0.0.1:3425/v1",
+    "reasoning_flag": true,
+    "context_window": 1048576,
+    "max_tokens": 524288,
+    "bin": "~/.local/bin/pi",
+    "version": "1.5.0"
+  }
+}
+
+====================================================================================================
+== run label acc-base1: report
+====================================================================================================
+ARENA REPORT  labels=acc-base1,acc-pinew,acc-base2  runs=72  (re-run attempts superseded: 0)
+arms     : pi@acc-base1+acc-base2, pi@acc-pinew
+versions : pi 1.5.0
+models   : pi=minimax-code-global/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=6e54413587d8 extra=none; pi overlay=none extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 72 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run                      result     wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-----------------------  ---------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+acc-base1/001_pi_p01_r1  PASS        11s      5        4/0       14605     1523      2458  73%       8%      916  0.00131      1.85  K
+acc-base1/002_pi_p01_r2  PASS        11s      5        4/0       14058      115      2167  84%      93%      834  0.00102      1.25
+acc-base1/003_pi_p01_r3  PASS        14s      6        7/0       18428      115      2697  85%      93%     1317  0.00145      1.45
+acc-base1/004_pi_p02_r1  PASS       141s     11       12/0      105896     2009      7887  91%       6%     9594  0.00868      1.00  K
+acc-base1/005_pi_p02_r2  PASS        62s      9        9/0       60739       89      7786  87%      96%     3989  0.00437      1.08
+acc-base1/006_pi_p02_r3  PASS       227s     24       24/2      396190       89     14405  96%      96%    15458  0.01717      1.08
+acc-base1/007_pi_p03_r1  PASS        34s     15       14/0       95989     1420      8425  90%      21%     4089  0.00522      1.24  K
+acc-base1/008_pi_p03_r2  fail 1/30   19s      8       10/0       39707       12      6031  85%      99%     2764  0.00307      1.20
+acc-base1/009_pi_p03_r3  PASS        24s     10        9/0       57013       12      6697  88%      99%     2829  0.00346      1.16
+acc-base1/010_pi_p04_r1  PASS        66s     14       16/0      135520     1532      9572  92%       8%     4010  0.00594      2.32  K
+acc-base1/011_pi_p04_r2  PASS        75s     17       16/1      171897      124      9469  94%      93%     4751  0.00672      3.14
+acc-base1/012_pi_p04_r3  PASS        52s     11       12/0       89984      124      8836  90%      93%     2674  0.00416      1.91
+acc-base1/013_pi_p05_r1  PASS        63s     10       10/0       74874     1479     13235  80%      15%     9532  0.00883      1.88  K
+acc-base1/014_pi_p05_r2  PASS        89s     10       10/2      140092      199     17525  87%      89%    13990  0.01289      3.88
+acc-base1/015_pi_p05_r3  PASS        90s     20       20/1      218621      199     17206  92%      89%    10611  0.01200      1.77
+acc-base1/016_pi_p06_r1  PASS       119s     22       25/0      339569     1530     23880  93%      11%    18770  0.01979      5.17  K
+acc-base1/017_pi_p06_r2  PASS        66s     14       16/0      140303        1     15434  89%     100%    10082  0.01024      2.44
+acc-base1/018_pi_p06_r3  PASS        35s     12       16/1       87338        1      8536  90%     100%     5315  0.00565      2.61
+acc-base1/019_pi_p07_r1  PASS        65s     19       18/0      219650     1545     14170  93%      11%    11684  0.01243         -  K
+acc-base1/020_pi_p07_r2  PASS        53s     12       12/0      105993     1605     11332  88%       7%     8053  0.00817         -  K
+acc-base1/021_pi_p07_r3  PASS        75s     13       13/0      150204       69     16247  89%      96%    12491  0.01195         -
+acc-base1/022_pi_p11_r1  PASS        40s     14       16/0      148117     1829     13398  90%       9%     7828  0.00897      1.51  K
+acc-base1/023_pi_p11_r2  PASS        49s     15       14/0      172153        1     16149  91%     100%    10332  0.01096      1.71
+acc-base1/024_pi_p11_r3  PASS        32s     12       13/0      115965        1     12192  89%     100%     5822  0.00688      1.49
+acc-pinew/001_pi_p01_r1  PASS        16s      6        6/0       21405     1844      2703  79%       6%     1348  0.00174      1.65  K
+acc-pinew/002_pi_p01_r2  PASS        10s      5        5/0       17279        1      2677  85%     100%     1281  0.00139      1.45
+acc-pinew/003_pi_p01_r3  PASS        10s      6        5/0       21276        1      2653  88%     100%     1306  0.00146      1.75
+acc-pinew/004_pi_p02_r1  PASS       140s     11       12/1      110214     2330      3948  94%       5%     8555  0.00763      0.87  K
+acc-pinew/005_pi_p02_r2  PASS        49s      8       10/1       51664       26      6838  87%      99%     3455  0.00377      0.98
+acc-pinew/006_pi_p02_r3  PASS       161s     12       12/0      164768     2270     17307  88%       8%    13224  0.01305      1.26  K
+acc-pinew/007_pi_p03_r1  PASS        29s     13       16/0       77859     1869      8406  87%      12%     3486  0.00465      1.20  K
+acc-pinew/008_pi_p03_r2  PASS        78s     29       28/1      324738       77     19765  94%      96%     8663  0.01275      1.07
+acc-pinew/009_pi_p03_r3  PASS        33s     14       13/0       85689       77      8300  90%      96%     3443  0.00448      1.13
+acc-pinew/010_pi_p04_r1  PASS        30s     10       12/0       83336     1597     11339  84%      19%     3008  0.00480      1.32  K
+acc-pinew/011_pi_p04_r2  PASS        28s     10       12/0       78482       61     11285  86%      97%     2981  0.00450      1.41
+acc-pinew/012_pi_p04_r3  PASS        52s     12       14/0      116834       61     15013  87%      97%     5732  0.00723      2.14
+acc-pinew/013_pi_p05_r1  PASS       279s     13       13/1      156888     1685     22211  85%      19%    12524  0.01309      2.98  CK
+acc-pinew/014_pi_p05_r2  PASS        72s      9        9/0       46612     1941     19583  54%       6%     3098  0.00546      1.15  CK
+acc-pinew/015_pi_p05_r3  PASS        84s      9       10/0       48448     1685     11179  73%      19%     3443  0.00453      1.35  K
+acc-pinew/016_pi_p06_r1  PASS       342s     23       24/0      249395     1029     60846  75%      50%    13160  0.01999      1.94  CK
+acc-pinew/017_pi_p06_r2  PASS       239s     16       18/0      144924     1029     45207  68%      50%     9884  0.01435      1.89  CK
+acc-pinew/018_pi_p06_r3  PASS        63s     16       19/0      131469     1400     11093  90%      31%     6571  0.00760      2.72  K
+acc-pinew/019_pi_p07_r1  PASS       276s     16       17/0      218477     1043     61146  72%      50%    15460  0.02095         -  CK
+acc-pinew/020_pi_p07_r2  PASS       212s     11       11/1      125427     1683     54240  55%      19%    12105  0.01669         -  CK
+acc-pinew/021_pi_p07_r3  PASS       205s      9       10/0       98406       19     32979  66%      99%    11721  0.01296         -  C
+acc-pinew/022_pi_p11_r1  PASS        65s     16       15/1      172744     1314     13990  91%      44%     7587  0.00921      1.37  K
+acc-pinew/023_pi_p11_r2  PASS        48s     14       14/0      135458       34     12288  91%      99%     6207  0.00742      1.38
+acc-pinew/024_pi_p11_r3  PASS        55s     15       18/0      151627       34     13225  91%      99%     7393  0.00850      1.26
+acc-base2/001_pi_p01_r1  PASS        14s      6        5/0       18996     1395      3265  75%      16%     1380  0.00174      1.70  K
+acc-base2/002_pi_p01_r2  PASS        15s      6        7/0       18752      115      3277  82%      93%     1232  0.00148      1.20
+acc-base2/003_pi_p01_r3  PASS        15s      5        6/0       16592      115      3677  77%      93%     1787  0.00183      1.55
+acc-base2/004_pi_p02_r1  PASS       127s     12       12/0      221494     1625     27101  87%      24%    21748  0.02025      0.92  K
+acc-base2/005_pi_p02_r2  PASS        53s     15       17/2      155328       89     13671  91%      96%     6639  0.00817      0.87
+acc-base2/006_pi_p02_r3  PASS        28s     10       11/0       61404       89      7811  87%      96%     3464  0.00407      1.05
+acc-base2/007_pi_p03_r1  PASS        56s     11       14/0       64288     1177     16647  72%      35%     3615  0.00554      1.24  CK
+acc-base2/008_pi_p03_r2  PASS       165s     18       17/0      155392       25     19303  88%      99%     9171  0.01044      1.24  C
+acc-base2/009_pi_p03_r3  PASS        50s     11       10/0       58217       25     16720  71%      99%     2971  0.00492      1.09  C
+acc-base2/010_pi_p04_r1  PASS        22s     11       12/1       83026     1532     10254  86%       8%     2780  0.00450      2.05  K
+acc-base2/011_pi_p04_r2  PASS        28s     11       10/1       97343        1     10520  89%     100%     2803  0.00456      1.23
+acc-base2/012_pi_p04_r3  PASS        21s     10        9/1       86848        1     10208  88%     100%     2392  0.00412      1.59
+acc-base2/013_pi_p05_r1  PASS        35s      6        6/0       23663     1351      2216  85%      22%     1866  0.00196      0.95  K
+acc-base2/014_pi_p05_r2  PASS        25s      7        7/0       28331       71      2404  91%      96%     1807  0.00184      1.10
+acc-base2/015_pi_p05_r3  PASS        71s      8        7/0       41241       71      2642  93%      96%     3844  0.00329      1.07
+acc-base2/016_pi_p06_r1  PASS       484s     23       22/0      485788     1591     10213  98%       7%    31017  0.02749      5.33  K
+acc-base2/017_pi_p06_r2  PASS        69s     17       16/0      143945     1591     12626  90%       7%     8038  0.00890      2.17  K
+acc-base2/018_pi_p06_r3  PASS        94s     24       23/1      238839        1     19070  92%     100%    13427  0.01421      3.00
+acc-base2/019_pi_p07_r1  PASS       197s     16       17/2      213954     1106     22128  89%      37%    14435  0.01501         -  CK
+acc-base2/020_pi_p07_r2  PASS       257s     18       17/0      246748     1106     41866  83%      37%    15968  0.01908         -  CK
+acc-base2/021_pi_p07_r3  PASS       166s     12       13/0      140845       82      5211  96%      95%    13236  0.01077         -
+acc-base2/022_pi_p11_r1  PASS        44s     17       17/1      182607     1829     13849  91%       9%     8162  0.00975      1.68  K
+acc-base2/023_pi_p11_r2  PASS        42s     16       15/0      173931        1     13593  92%     100%     7350  0.00885      1.44
+acc-base2/024_pi_p11_r3  PASS        33s     12       12/0      118025        1     12639  89%     100%     6743  0.00752      1.37
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent                   n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  ----------------------  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p01   pi@acc-base1+acc-base2  6   6/6   14s      6       17510         1651          1523      2981  80%     1274  0.00146      1.50    1.00
+p01   pi@acc-pinew            3   3/3   10s      6       21276         1972          1844      2677  85%     1306  0.00146      1.65    1.00
+p02   pi@acc-base1+acc-base2  6   6/6   95s     12      130612         2137          2009     10779  89%     8116  0.00843      1.02    1.00
+p02   pi@acc-pinew            3   3/3  140s     11      110214         2458          2330      6838  88%     8555  0.00763      0.98    1.00
+p03   pi@acc-base1+acc-base2  6   5/6   42s     11       61252         1810          1420     12536  86%     3293  0.00507      1.22    0.99
+p03   pi@acc-pinew            3   3/3   33s     14       85689         2125          1869      8406  90%     3486  0.00465      1.13    1.00
+p04   pi@acc-base1+acc-base2  6   6/6   40s     11       93664         1660          1532      9890  90%     2792  0.00453      1.98    1.00
+p04   pi@acc-pinew            3   3/3   30s     10       83336         1981          1597     11339  86%     3008  0.00480      1.41    1.00
+p05   pi@acc-base1+acc-base2  6   6/6   67s      9       58058         1735          1479      7938  89%     6688  0.00606      1.44    1.00
+p05   pi@acc-pinew            3   3/3   84s      9       48448         2069          1941     19583  73%     3443  0.00546      1.35    1.00
+p06   pi@acc-base1+acc-base2  6   6/6   81s     20      191392         1719          1591     14030  91%    11754  0.01223      2.81       -
+p06   pi@acc-pinew            3   3/3  239s     16      144924         2053          1400     45207  75%     9884  0.01435      1.94       -
+p07   pi@acc-base1+acc-base2  6   6/6  120s     14      182079         1740          1605     15208  89%    12864  0.01219         -    1.00
+p07   pi@acc-pinew            3   3/3  212s     11      125427         2067          1683     54240  66%    12105  0.01669         -    1.00
+p11   pi@acc-base1+acc-base2  6   6/6   41s     14      160135         2017          1829     13496  90%     7589  0.00891      1.50    1.00
+p11   pi@acc-pinew            3   3/3   55s     15      151627         2338          1314     13225  91%     7393  0.00850      1.37    1.00
+
+== failing runs: why (verifier notes) ==
+acc-base1/008_pi_p03_r2: hidden/visible tests failed
+
+== guard extensions: gate blocks (safety-gate, fidelity-gate) and budget-guard events (from stderr, non-interactive mode) ==
+arm                     runs  runs with a block  gate blocks  of them fidelity  budget soft  budget hard
+----------------------  ----  -----------------  -----------  ----------------  -----------  -----------
+pi@acc-base1+acc-base2    48                  0            0                 0            0            0
+pi@acc-pinew              24                  0            0                 0            0            0
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent                   runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  ----------------------  ----  ----  -----------------  -----------------  --------------
+p01   pi@acc-base1+acc-base2     6     2               1459                115             93%
+p01   pi@acc-pinew               3     1               1844                  1            100%
+p02   pi@acc-base1+acc-base2     6     2               1817                 89             96%
+p02   pi@acc-pinew               3     2               2300                 26              8%
+p03   pi@acc-base1+acc-base2     6     2               1298                 18             99%
+p03   pi@acc-pinew               3     1               1869                 77             96%
+p04   pi@acc-base1+acc-base2     6     2               1532                 62             93%
+p04   pi@acc-pinew               3     1               1597                 61             97%
+p05   pi@acc-base1+acc-base2     6     2               1415                135             89%
+p05   pi@acc-pinew               3     3               1685                  -             19%
+p06   pi@acc-base1+acc-base2     6     3               1591                  1             55%
+p06   pi@acc-pinew               3     3               1029                  -             50%
+p07   pi@acc-base1+acc-base2     6     4               1326                 76             37%
+p07   pi@acc-pinew               3     2               1363                 19             50%
+p11   pi@acc-base1+acc-base2     6     2               1829                  1            100%
+p11   pi@acc-pinew               3     1               1314                 34             99%
+
+== noise: coefficient of variation across repetitions (33 cold-start run(s) left out) ==
+metric                                       groups  median CV  max CV  default tie band
+-------------------------------------------  ------  ---------  ------  ----------------
+cost (USD)                                        7        43%     77%               15%
+uncached input tokens after the 1st request       7        33%     86%               20%
+first-request prompt tokens                       7         0%      0%                5%
+total prompt tokens                               7        49%     94%               15%
+output tokens                                     7        42%     75%               20%
+LLM calls                                         7        37%     53%               15%
+wall seconds                                      7        46%    106%               20%
+minimality (diff / reference diff)                7        11%     67%               20%
+suggested tie bands (1.5 x median CV, never below the default): cost=64%, first=5%, fresh=50%, minimal=20%, out=64%, prompt=74%, turns=56%, wall=69%
+
+== provisional variant pi@acc-pinew vs baseline pi@acc-base1+acc-base2, per task (W/T/L from the first one's side; band = tie) ==
+task  pass         cost $             rest unc       cold 1st unc  1st prompt   all prompt       out tok        calls        wall s         tool err     diff/ref     timeout
+----  -----------  -----------------  -------------  ------------  -----------  ---------------  -------------  -----------  -------------  -----------  -----------  -------
+p01   T 100%/100%  T 0.00146/0.00146  T 2677/2981    L 1844/1523   L 1972/1651  L 21276/17510    T 1306/1274    T 6.0/5.5    W 10.1/14.0    T 0.0%/0.0%  T 1.65/1.50  T 0%/0%
+p02   T 100%/100%  T 0.00763/0.00843  W 6838/10779   L 2330/2009   L 2458/2137  W 110214/130612  T 8555/8116    T 11.0/11.5  L 140.0/94.6   L 8.3%/0.0%  T 0.98/1.02  T 0%/0%
+p03   T 100%/83%   T 0.00465/0.00507  W 8406/12536   L 1869/1420   L 2125/1810  L 85689/61252    T 3486/3293    L 14.0/11.0  W 32.8/42.1    T 0.0%/0.0%  T 1.13/1.22  T 0%/0%
+p04   T 100%/100%  T 0.00480/0.00453  T 11339/9890   T 1597/1532   L 1981/1660  T 83336/93664    T 3008/2792    T 10.0/11.0  W 30.1/39.9    W 0.0%/7.3%  W 1.41/1.98  T 0%/0%
+p05   T 100%/100%  T 0.00546/0.00606  L 19583/7938   L 1941/1479   L 2069/1735  W 48448/58058    W 3443/6688    T 9.0/9.0    L 83.7/66.8    T 0.0%/0.0%  T 1.35/1.44  T 0%/0%
+p06   T 100%/100%  T 0.01435/0.01223  L 45207/14030  W 1400/1591   L 2053/1719  W 144924/191392  T 9884/11754   W 16.0/19.5  L 239.0/81.4   T 0.0%/0.0%  W 1.94/2.81  T 0%/0%
+p07   T 100%/100%  L 0.01669/0.01219  L 54240/15208  T 1683/1605   L 2067/1740  W 125427/182079  T 12105/12864  W 11.0/14.5  L 211.6/120.4  T 0.0%/0.0%  n/a          T 0%/0%
+p11   T 100%/100%  T 0.00850/0.00891  T 13225/13496  W 1314/1829   L 2338/2017  T 151627/160135  T 7393/7589    T 15.0/14.5  L 55.5/41.1    T 0.0%/0.0%  T 1.37/1.50  T 0%/0%
+
+metric                                       W  T  L
+-------------------------------------------  -  -  -  -------------------------------------------
+pass rate                                    0  8  0  higher is better
+cost (USD)                                   0  7  1  lower is better
+uncached input tokens after the 1st request  2  3  3  lower is better
+1st-request uncached tokens (worst run)      2  2  4  lower is better (worst run, not the median)
+first-request prompt tokens                  0  0  8  lower is better
+total prompt tokens                          4  2  2  lower is better
+output tokens                                1  7  0  lower is better
+LLM calls                                    2  5  1  lower is better
+wall seconds                                 3  0  5  lower is better
+tool error rate                              1  6  1  lower is better
+minimality (diff / reference diff)           2  5  0  lower is better
+timeout rate                                 0  8  0  lower is better
+
+note: 8 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+
+== cache cliffs (call index, tokens that should have been cache hits but were not) ==
+013_pi_p05_r1: call 7 lost 13602
+014_pi_p05_r2: call 7 lost 5644, call 8 lost 3479
+016_pi_p06_r1: call 6 lost 6427, call 8 lost 7793, call 11 lost 6345, call 21 lost 16818
+017_pi_p06_r2: call 6 lost 3993, call 8 lost 6624, call 12 lost 5896
+019_pi_p07_r1: call 4 lost 3016, call 5 lost 5052, call 6 lost 12095, call 7 lost 11490
+020_pi_p07_r2: call 5 lost 9685, call 6 lost 10186, call 7 lost 11119, call 9 lost 10366
+021_pi_p07_r3: call 7 lost 13123
+007_pi_p03_r1: call 5 lost 4348, call 7 lost 5430
+008_pi_p03_r2: call 6 lost 3493, call 9 lost 5350
+009_pi_p03_r3: call 7 lost 5295
+019_pi_p07_r1: call 10 lost 12357
+020_pi_p07_r2: call 9 lost 12082, call 10 lost 12879
+
+WARNING: almost every repeat after the first started cold for: p05 pi@acc-pinew, p06 pi@acc-pinew, p07 pi@acc-base1+acc-base2. The prompt prefix is not stable between runs (something early in the system prompt or tool list changes), which is a cache regression.
+
+====================================================================================================
+== run label acc-base2: report
+====================================================================================================
+ARENA REPORT  labels=acc-base2  runs=24  (re-run attempts superseded: 0)
+versions : pi 1.5.0
+models   : pi=minimax-code-global/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=none extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 24 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run            result  wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-------------  ------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+001_pi_p01_r1  PASS     14s      6        5/0       18996     1395      3265  75%      16%     1380  0.00174      1.70  K
+002_pi_p01_r2  PASS     15s      6        7/0       18752      115      3277  82%      93%     1232  0.00148      1.20
+003_pi_p01_r3  PASS     15s      5        6/0       16592      115      3677  77%      93%     1787  0.00183      1.55
+004_pi_p02_r1  PASS    127s     12       12/0      221494     1625     27101  87%      24%    21748  0.02025      0.92  K
+005_pi_p02_r2  PASS     53s     15       17/2      155328       89     13671  91%      96%     6639  0.00817      0.87
+006_pi_p02_r3  PASS     28s     10       11/0       61404       89      7811  87%      96%     3464  0.00407      1.05
+007_pi_p03_r1  PASS     56s     11       14/0       64288     1177     16647  72%      35%     3615  0.00554      1.24  CK
+008_pi_p03_r2  PASS    165s     18       17/0      155392       25     19303  88%      99%     9171  0.01044      1.24  C
+009_pi_p03_r3  PASS     50s     11       10/0       58217       25     16720  71%      99%     2971  0.00492      1.09  C
+010_pi_p04_r1  PASS     22s     11       12/1       83026     1532     10254  86%       8%     2780  0.00450      2.05  K
+011_pi_p04_r2  PASS     28s     11       10/1       97343        1     10520  89%     100%     2803  0.00456      1.23
+012_pi_p04_r3  PASS     21s     10        9/1       86848        1     10208  88%     100%     2392  0.00412      1.59
+013_pi_p05_r1  PASS     35s      6        6/0       23663     1351      2216  85%      22%     1866  0.00196      0.95  K
+014_pi_p05_r2  PASS     25s      7        7/0       28331       71      2404  91%      96%     1807  0.00184      1.10
+015_pi_p05_r3  PASS     71s      8        7/0       41241       71      2642  93%      96%     3844  0.00329      1.07
+016_pi_p06_r1  PASS    484s     23       22/0      485788     1591     10213  98%       7%    31017  0.02749      5.33  K
+017_pi_p06_r2  PASS     69s     17       16/0      143945     1591     12626  90%       7%     8038  0.00890      2.17  K
+018_pi_p06_r3  PASS     94s     24       23/1      238839        1     19070  92%     100%    13427  0.01421      3.00
+019_pi_p07_r1  PASS    197s     16       17/2      213954     1106     22128  89%      37%    14435  0.01501         -  CK
+020_pi_p07_r2  PASS    257s     18       17/0      246748     1106     41866  83%      37%    15968  0.01908         -  CK
+021_pi_p07_r3  PASS    166s     12       13/0      140845       82      5211  96%      95%    13236  0.01077         -
+022_pi_p11_r1  PASS     44s     17       17/1      182607     1829     13849  91%       9%     8162  0.00975      1.68  K
+023_pi_p11_r2  PASS     42s     16       15/0      173931        1     13593  92%     100%     7350  0.00885      1.44
+024_pi_p11_r3  PASS     33s     12       12/0      118025        1     12639  89%     100%     6743  0.00752      1.37
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent  n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  -----  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p01   pi     3   3/3   15s      6       18752         1651          1395      3277  77%     1380  0.00174      1.55    1.00
+p02   pi     3   3/3   53s     12      155328         2137          1625     13671  87%     6639  0.00817      0.92    1.00
+p03   pi     3   3/3   56s     11       64288         1817          1177     16720  72%     3615  0.00554      1.24    1.00
+p04   pi     3   3/3   22s     11       86848         1660          1532     10254  88%     2780  0.00450      1.59    1.00
+p05   pi     3   3/3   35s      7       28331         1735          1351      2404  91%     1866  0.00196      1.07    1.00
+p06   pi     3   3/3   94s     23      238839         1719          1591     12626  92%    13427  0.01421      3.00       -
+p07   pi     3   3/3  197s     16      213954         1746          1106     22128  89%    14435  0.01501         -    1.00
+p11   pi     3   3/3   42s     16      173931         2017          1829     13593  91%     7350  0.00885      1.44    1.00
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent  runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  -----  ----  ----  -----------------  -----------------  --------------
+p01   pi        3     1               1395                115             93%
+p02   pi        3     1               1625                 89             96%
+p03   pi        3     1               1177                 25             99%
+p04   pi        3     1               1532                  1            100%
+p05   pi        3     1               1351                 71             96%
+p06   pi        3     2               1591                  1              7%
+p07   pi        3     2               1106                 82             37%
+p11   pi        3     1               1829                  1            100%
+
+== noise: coefficient of variation across repetitions (10 cold-start run(s) left out) ==
+metric  groups  median CV  max CV  default tie band
+------  ------  ---------  ------  ----------------
+
+== provisional comparison ==
+(need both agents, or a variant next to its baseline)
+
+note: 8 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+
+== cache cliffs (call index, tokens that should have been cache hits but were not) ==
+007_pi_p03_r1: call 5 lost 4348, call 7 lost 5430
+008_pi_p03_r2: call 6 lost 3493, call 9 lost 5350
+009_pi_p03_r3: call 7 lost 5295
+019_pi_p07_r1: call 10 lost 12357
+020_pi_p07_r2: call 9 lost 12082, call 10 lost 12879
+
+====================================================================================================
+== run label acc-pinew: report
+====================================================================================================
+ARENA REPORT  labels=acc-pinew  runs=24  (re-run attempts superseded: 0)
+versions : pi 1.5.0
+models   : pi=minimax-code-global/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=6e54413587d8 extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 24 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run            result  wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-------------  ------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+001_pi_p01_r1  PASS     16s      6        6/0       21405     1844      2703  79%       6%     1348  0.00174      1.65  K
+002_pi_p01_r2  PASS     10s      5        5/0       17279        1      2677  85%     100%     1281  0.00139      1.45
+003_pi_p01_r3  PASS     10s      6        5/0       21276        1      2653  88%     100%     1306  0.00146      1.75
+004_pi_p02_r1  PASS    140s     11       12/1      110214     2330      3948  94%       5%     8555  0.00763      0.87  K
+005_pi_p02_r2  PASS     49s      8       10/1       51664       26      6838  87%      99%     3455  0.00377      0.98
+006_pi_p02_r3  PASS    161s     12       12/0      164768     2270     17307  88%       8%    13224  0.01305      1.26  K
+007_pi_p03_r1  PASS     29s     13       16/0       77859     1869      8406  87%      12%     3486  0.00465      1.20  K
+008_pi_p03_r2  PASS     78s     29       28/1      324738       77     19765  94%      96%     8663  0.01275      1.07
+009_pi_p03_r3  PASS     33s     14       13/0       85689       77      8300  90%      96%     3443  0.00448      1.13
+010_pi_p04_r1  PASS     30s     10       12/0       83336     1597     11339  84%      19%     3008  0.00480      1.32  K
+011_pi_p04_r2  PASS     28s     10       12/0       78482       61     11285  86%      97%     2981  0.00450      1.41
+012_pi_p04_r3  PASS     52s     12       14/0      116834       61     15013  87%      97%     5732  0.00723      2.14
+013_pi_p05_r1  PASS    279s     13       13/1      156888     1685     22211  85%      19%    12524  0.01309      2.98  CK
+014_pi_p05_r2  PASS     72s      9        9/0       46612     1941     19583  54%       6%     3098  0.00546      1.15  CK
+015_pi_p05_r3  PASS     84s      9       10/0       48448     1685     11179  73%      19%     3443  0.00453      1.35  K
+016_pi_p06_r1  PASS    342s     23       24/0      249395     1029     60846  75%      50%    13160  0.01999      1.94  CK
+017_pi_p06_r2  PASS    239s     16       18/0      144924     1029     45207  68%      50%     9884  0.01435      1.89  CK
+018_pi_p06_r3  PASS     63s     16       19/0      131469     1400     11093  90%      31%     6571  0.00760      2.72  K
+019_pi_p07_r1  PASS    276s     16       17/0      218477     1043     61146  72%      50%    15460  0.02095         -  CK
+020_pi_p07_r2  PASS    212s     11       11/1      125427     1683     54240  55%      19%    12105  0.01669         -  CK
+021_pi_p07_r3  PASS    205s      9       10/0       98406       19     32979  66%      99%    11721  0.01296         -  C
+022_pi_p11_r1  PASS     65s     16       15/1      172744     1314     13990  91%      44%     7587  0.00921      1.37  K
+023_pi_p11_r2  PASS     48s     14       14/0      135458       34     12288  91%      99%     6207  0.00742      1.38
+024_pi_p11_r3  PASS     55s     15       18/0      151627       34     13225  91%      99%     7393  0.00850      1.26
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent  n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  -----  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p01   pi     3   3/3   10s      6       21276         1972          1844      2677  85%     1306  0.00146      1.65    1.00
+p02   pi     3   3/3  140s     11      110214         2458          2330      6838  88%     8555  0.00763      0.98    1.00
+p03   pi     3   3/3   33s     14       85689         2125          1869      8406  90%     3486  0.00465      1.13    1.00
+p04   pi     3   3/3   30s     10       83336         1981          1597     11339  86%     3008  0.00480      1.41    1.00
+p05   pi     3   3/3   84s      9       48448         2069          1941     19583  73%     3443  0.00546      1.35    1.00
+p06   pi     3   3/3  239s     16      144924         2053          1400     45207  75%     9884  0.01435      1.94       -
+p07   pi     3   3/3  212s     11      125427         2067          1683     54240  66%    12105  0.01669         -    1.00
+p11   pi     3   3/3   55s     15      151627         2338          1314     13225  91%     7393  0.00850      1.37    1.00
+
+== guard extensions: gate blocks (safety-gate, fidelity-gate) and budget-guard events (from stderr, non-interactive mode) ==
+arm  runs  runs with a block  gate blocks  of them fidelity  budget soft  budget hard
+---  ----  -----------------  -----------  ----------------  -----------  -----------
+pi     24                  0            0                 0            0            0
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent  runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  -----  ----  ----  -----------------  -----------------  --------------
+p01   pi        3     1               1844                  1            100%
+p02   pi        3     2               2300                 26              8%
+p03   pi        3     1               1869                 77             96%
+p04   pi        3     1               1597                 61             97%
+p05   pi        3     3               1685                  -             19%
+p06   pi        3     3               1029                  -             50%
+p07   pi        3     2               1363                 19             50%
+p11   pi        3     1               1314                 34             99%
+
+== noise: coefficient of variation across repetitions (14 cold-start run(s) left out) ==
+metric  groups  median CV  max CV  default tie band
+------  ------  ---------  ------  ----------------
+
+== provisional comparison ==
+(need both agents, or a variant next to its baseline)
+
+note: 8 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+
+== cache cliffs (call index, tokens that should have been cache hits but were not) ==
+013_pi_p05_r1: call 7 lost 13602
+014_pi_p05_r2: call 7 lost 5644, call 8 lost 3479
+016_pi_p06_r1: call 6 lost 6427, call 8 lost 7793, call 11 lost 6345, call 21 lost 16818
+017_pi_p06_r2: call 6 lost 3993, call 8 lost 6624, call 12 lost 5896
+019_pi_p07_r1: call 4 lost 3016, call 5 lost 5052, call 6 lost 12095, call 7 lost 11490
+020_pi_p07_r2: call 5 lost 9685, call 6 lost 10186, call 7 lost 11119, call 9 lost 10366
+021_pi_p07_r3: call 7 lost 13123
+
+WARNING: almost every repeat after the first started cold for: p05 pi, p06 pi. The prompt prefix is not stable between runs (something early in the system prompt or tool list changes), which is a cache regression.
+

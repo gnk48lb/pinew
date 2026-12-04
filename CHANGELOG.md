@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.5.2] - 2026-12-04
+
+The first v2.0 acceptance (2026-12-02, pi 1.5.0, MiniMax-M3.1-Flash, 72 runs on the real gateway) could not tell whether pinew is worse than plain pi: its batch fell into a slow, cache-hostile stretch of the gateway (`docs/FACTS.md` section N, `docs/ACCEPTANCE.md`). This release makes the next one answer.
+
+prefix: +0 tokens/request (tooling and docs only; golden request fingerprint unchanged on pi 1.5.0, 1.7.0 and 1.8.0).
+
+Added
+- `tools/acceptance-summary.py`: reads the arena's result rows (labels under `bench/arena/runs`, a pack `.txt`, or raw `.jsonl[.gz]` rows) and reports, per metric, the geometric-mean ratio pinew / plain pi with a 90 % bootstrap interval, judged against the arena's tie bands (OK / UNSURE / WORSE; rules written down before the run in `docs/ACCEPTANCE.md`), cache health (cliffs, cold starts), a drift check when two plain-pi batches exist, and a verdict line (通过 / 再看看 / 不通过).
+- `tools/acceptance.py` runs the arms side by side by default: for each dev task 3 runs plain pi then 3 runs pinew (order flips every second task), 16 batches `acc2-<task>-base|pinew`, 48 runs, about 1-1.5 h and $0.4. `--sequential` keeps the first design (72 runs); `--tag` names a new experiment. At the end it prints the verdict and packs only the new labels.
+- `docs/ACCEPTANCE.md` (procedure, decision rules, the first result), `docs/FACTS.md` section N, `docs/evidence/acceptance-20261202-seq/` (the 72 result rows and the arena's report, home path scrubbed).
+- `tools/check.py`: 6 more checks (149 in total): both acceptance plans, the summary tool on the real first-run data and on synthetic good / bad / empty inputs, and the update that must not stop at untracked files.
+
+Fixed
+- `tools/pinew.py`: in git mode `update` and `status` counted untracked files as "uncommitted changes", so the arena's own output (`bench/arena/arena-results-*.txt`, `bench/arena/day1/`, `bench/arena/suite/`) made the updater refuse. They now look at tracked files only (`git status --porcelain --untracked-files=no`); `.gitignore` also covers that output. A repo still on v1.5.1 has the strict check in its own updater, so its first hop to this version is `git pull --ff-only origin main`.
+- `tools/check.py`: the `acceptance.py --dry-run` check read the ambient `PI_CODING_AGENT_DIR` instead of its fake HOME, so it failed on any machine that exports it (the dev sandbox does) and passed only by accident elsewhere.
+
+Verified (sandbox, mock gateway, not the real gateway)
+- `tools/upgrade-drill.py 1.7.0 1.8.0`: 143/143 on both, golden request fingerprint unchanged. pi 1.8.0 is the latest on npm (2026-12-04); nothing was changed on the user's machine.
+
 ## [1.5.1] - 2026-11-27
 
 Tooling for the v2.0 acceptance run (the arena's dev tasks on the real gateway).

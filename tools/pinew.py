@@ -197,7 +197,7 @@ def describe_repo(root):
     if (Path(root) / ".git").exists():
         rc, sha = git(root, "rev-parse", "--short", "HEAD")
         info["commit"] = sha if rc == 0 else None
-        rc, out = git(root, "status", "--porcelain")
+        rc, out = git(root, "status", "--porcelain", "--untracked-files=no")      # tracked files only: the arena leaves untracked output in the repo
         info["dirty"] = bool(out.strip()) if rc == 0 else None
         info["markers"] = [m[1] for m in release_markers(root)]
     return info
@@ -1205,9 +1205,9 @@ def cmd_update(ctx, args):
     r = ctx.repo
     if not (r / ".git").exists():
         raise Stop("this folder has no .git, so there is nothing to pull. Use `update --from <file.tar.gz>` (attachment mode).")
-    rc, out = git(r, "status", "--porcelain")
+    rc, out = git(r, "status", "--porcelain", "--untracked-files=no")        # untracked files (arena output, notes) do not block a fast-forward
     if out.strip():
-        raise Stop("the repo has uncommitted changes; commit or stash them first:\n" + out)
+        raise Stop("the repo has uncommitted changes to tracked files; commit or stash them first:\n" + out)
     rc, _ = git(r, "fetch", "--tags", "--quiet", timeout=90)
     if rc != 0:
         say("note: git fetch failed (offline?); using what is already here")

@@ -88,6 +88,9 @@ v1 明显的短板（用户的原话：“底座稳，但东西精简、配置�
 20. **用户的交互协议**：他说过“你不说让我贴回输出，就代表你不需要”——**只有明确写出“把输出贴回来”才需要他贴**；要他回一个字时写明回什么。
 21. **用户的目录**：项目在 WSL 自己的盘（`~/pi`、`~/pinew`、`~/pi-practice`），归档放在 `/mnt/d/code/VisualStudioCode/AI/pi/pinew/`（不是 Downloads）；见 FACTS M6/M8。
 
+22. **A/B 评测必须交替跑，别把一臂整批排在另一臂后面**（FACTS N8–N9，`docs/ACCEPTANCE.md`）：同一个网关上，两批一模一样的普通 pi 成本差 3%、耗时差 11%，但网关有半小时级的慢段和缓存抖动（同一个普通 pi，p07 墙钟 65 秒 vs 197 秒），整批排在后面的那一臂会被算上抖动。第一次 v2.0 验收（三批首尾相接）因此只能判“再看看”。`tools/acceptance.py` 现在默认交替跑，判定规则在跑之前写死在 ACCEPTANCE.md §3。
+23. **仓库怎么到手（12-03 起）**：新 session 里 `add_repo(owner="gnk48lb", repo="pinew", access="push")` 能成功，`git push origin HEAD:main` 能推（12-03 把 main 从 efe87b9 追到 v1.5.1）；仓库是公开的，所以用户 WSL 里 `pinew.py update` 不带参数就走 git 拉最新的 `Release vX.Y.Z` 提交，不用再下载 tar.gz。附件模式（§8）只是退路。上一个 session 老是被截断，换到新 session 后接着做，没有重来（v1.5.1 在用户机器上验证到 v1.4.1，check.py 143 项）。
+
 ## 6. 十二条硬结论（摘要；证据、范围、n 在 `FACTS.md`）
 
 范围默认 = MiniMax-M3.1-Flash，pi 1.5.0，用户网关。

@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.5.3] - 2026-12-05
+
+The first interleaved acceptance (2026-12-04, pi 1.5.0, `minimax-code/MiniMax-M3.1-Flash`, 48 runs, real gateway) judged "keep looking": no metric is worse, only wall time is undecided (ratio 1.17, 90 % interval 0.90-1.48; two heavy-tailed runs, `docs/FACTS.md` N14 and N18). This release stores that evidence and prepares the second round.
+
+prefix: +0 tokens/request (tooling and docs only; `extensions/`, `config/`, `prompts/`, `skills/` are byte-identical to 1.5.2, `package.json` changes only the version; golden request fingerprint unchanged).
+
+Added
+- `tools/acceptance.py --flip`: the opposite order for every task, for a second interleaved round (`--tag acc3 --flip`); the labels stay unique per tag.
+- `tools/acceptance-summary.py`: several packs can be pooled (`--pack A B`, `--rows` still works and can be combined); it warns when pooled rows differ in pi version or model label; it prints pinew's local overhead (start-up per run, time outside start-up, model and tools) and a robustness block (each judged ratio with one task left out, and without timed-out runs) next to the verdict. Both blocks are for reading, not for judging.
+- `docs/evidence/acceptance-20261204-interleaved/` (the 48 result rows and the arena report, home path scrubbed), `docs/FACTS.md` N12-N18, `docs/ACCEPTANCE.md` section 3 supplement (how to close after the second round, written before its data exists), 4b (second result), 5 and 6.
+- `tools/check.py`: more checks (the total is in the line below): the flipped plan, the summary tool on the second real result, one round alone, pooled rounds and mixed models.
+
+Fixed
+- `tools/acceptance-summary.py`: the drift check (two plain-pi batches of one task) is skipped when only one plain-pi batch exists per task; one interleaved round has no second batch to compare, and it used to print a meaningless "below both".
+
 ## [1.5.2] - 2026-12-04
 
 The first v2.0 acceptance (2026-12-02, pi 1.5.0, MiniMax-M3.1-Flash, 72 runs on the real gateway) could not tell whether pinew is worse than plain pi: its batch fell into a slow, cache-hostile stretch of the gateway (`docs/FACTS.md` section N, `docs/ACCEPTANCE.md`). This release makes the next one answer.

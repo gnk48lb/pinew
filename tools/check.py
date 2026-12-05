@@ -888,6 +888,13 @@ def c_acceptance(w):
     r2 = subprocess.run([sys.executable, str(REPO / "tools" / "acceptance.py"), "--dry-run", "--sequential"], capture_output=True, text=True, env=env, timeout=60)
     ok("acceptance: --sequential keeps the first design (acc-base1, acc-pinew, acc-base2, --resume only when a batch dir exists)",
        r2.returncode == 0 and all(x in r2.stdout for x in ("acc-base1", "acc-pinew", "acc-base2", "72 pi runs")) and not (home / ".cache").exists(), r2.stdout[-300:])
+    r3 = subprocess.run([sys.executable, str(REPO / "tools" / "acceptance.py"), "--dry-run", "--tag", "acc3", "--flip"], capture_output=True, text=True, env=env, timeout=60)
+    r4 = subprocess.run([sys.executable, str(REPO / "tools" / "acceptance.py"), "--dry-run", "--sequential", "--flip"], capture_output=True, text=True, env=env, timeout=60)
+    ok("acceptance: --tag acc3 --flip is the second round (new labels, the opposite order on every task, 16 batches), and --flip refuses --sequential",
+       r3.returncode == 0 and "acc2-" not in r3.stdout and r3.stdout.count("arena.py suite --label acc3-") == 16 and "flipped order" in r3.stdout
+       and r3.stdout.index("acc3-p01-pinew --tasks p01") < r3.stdout.index("acc3-p01-base --tasks p01")          # round 1 went base first on p01
+       and r3.stdout.index("acc3-p02-base --tasks p02") < r3.stdout.index("acc3-p02-pinew --tasks p02")          # and pinew first on p02
+       and r4.returncode == 2 and not (home / ".cache").exists(), r3.stdout[-300:] + r4.stdout[-200:])
     cand = w.dir / "cand"
     subprocess.run([sys.executable, str(REPO / "tools" / "arena-candidate.py"), str(cand)], capture_output=True, text=True)
     st = json.loads((cand / "settings.json").read_text())
@@ -907,24 +914,44 @@ def c_acc_summary(w):
        r.returncode == 0 and "pinew 24/24 通过，普通 pi 47/48" in r.stdout and "综合：再看看" in r.stdout and re.search(r"cost \(USD\)\s+1\.1\d", r.stdout) is not None
        and "设计成本：每次请求的前缀大了约 321 个 token" in r.stdout, r.stdout[-400:] + r.stderr[-200:])
 
-    def fake(label, arm, task, rep, cost, wall):
+    def fake(label, arm, task, rep, cost, wall, model="fake/model"):
         series = [[2000 + 400 * i, 1600 + 400 * i if i else 0, 0, 400 if i else 2000, 100] for i in range(6)]
-        return {"label": label, "run_id": "%03d_pi_%s_r%d" % (rep, task, rep), "seq": rep, "attempt": 1, "task": task, "rep": rep, "agent_version": "9.9.9", "model": "fake/model",
+        return {"label": label, "run_id": "%03d_pi_%s_r%d" % (rep, task, rep), "seq": rep, "attempt": 1, "task": task, "rep": rep, "agent_version": "9.9.9", "model": model,
                 "thinking_level": "low", "started_at": "2026-12-04T00:%02d:00Z" % rep, "pass": True, "wall_s": wall, "llm_s": wall * 0.9, "cost_usd": cost,
+                "startup_s": 0.9 if arm == "pinew" else 0.5, "tool_s": 0.5,
                 "tokens": {"input": 2400, "cache_read": 8000, "output": 600, "prompt_total": 12000}, "cache_hit_rate": 0.8,
                 "first_req": {"prompt_total": 2000 + (320 if arm == "pinew" else 0), "cache_read": 0, "hit_rate": 0.0}, "series": series, "cliffs": [], "lost_tokens": 0,
                 "variant": {"pi_overlay_sha": "abc123" if arm == "pinew" else None}}
 
-    def runs_dir(name, factor):
-        d = w.dir / name
+    def gen_rows(tag, factor, model="fake/model"):
+        out = []
         for arm in ("base", "pinew"):
             for task, c0 in (("p01", 0.002), ("p02", 0.006), ("p03", 0.012)):
-                label = "acc2-%s-%s" % (task, arm)
-                (d / label).mkdir(parents=True)
-                with open(d / label / "results.jsonl", "w") as f:
-                    for rep, jit in ((1, 0.92), (2, 1.0), (3, 1.08)):
-                        f.write(json.dumps(fake(label, arm, task, rep, c0 * jit * (factor if arm == "pinew" else 1.0), 30 * jit * (factor if arm == "pinew" else 1.0))) + "\n")
+                label = "%s-%s-%s" % (tag, task, arm)
+                for rep, jit in ((1, 0.92), (2, 1.0), (3, 1.08)):
+                    out.append(fake(label, arm, task, rep, c0 * jit * (factor if arm == "pinew" else 1.0), 30 * jit * (factor if arm == "pinew" else 1.0), model))
+        return out
+
+    def runs_dir(name, factor):
+        d = w.dir / name
+        for row in gen_rows("acc2", factor):
+            (d / row["label"]).mkdir(parents=True, exist_ok=True)
+            with open(d / row["label"] / "results.jsonl", "a") as f:
+                f.write(json.dumps(row) + "\n")
         return d
+
+    def pack_file(name, rows):
+        """A file shaped like the .txt `arena.py pack` writes: a data section per label."""
+        p = w.dir / name
+        with open(p, "w") as f:
+            f.write("arena day1 results\n####\n# DATA (json lines)\n####\n")
+            for label in sorted({r["label"] for r in rows}):
+                f.write("=" * 20 + "\n== data: run label %s results.jsonl\n" % label + "=" * 20 + "\n")
+                for r in rows:
+                    if r["label"] == label:
+                        f.write(json.dumps(r) + "\n")
+                f.write("\n")
+        return str(p)
     good = subprocess.run([sys.executable, "-I", tool, "--runs-dir", str(runs_dir("acc-good", 1.0))], capture_output=True, text=True, timeout=60)
     ok("acceptance-summary: identical arms (interleaved acc2-* labels found by default) -> 综合：通过, exit 0", good.returncode == 0 and "综合：通过" in good.stdout, good.stdout[-300:] + good.stderr[-200:])
     bad = subprocess.run([sys.executable, "-I", tool, "--runs-dir", str(runs_dir("acc-bad", 2.0))], capture_output=True, text=True, timeout=60)
@@ -932,6 +959,28 @@ def c_acc_summary(w):
        bad.returncode == 1 and "综合：不通过（变差：cost" in bad.stdout and "wall" in bad.stdout.split("综合：不通过")[1], bad.stdout[-300:] + bad.stderr[-200:])
     none = subprocess.run([sys.executable, "-I", tool, "--runs-dir", str(w.dir / "no-such-dir")], capture_output=True, text=True, timeout=60)
     ok("acceptance-summary: with nothing to read it says so and exits 2", none.returncode == 2 and "no acc2-* labels" in none.stdout, none.stdout[-200:])
+    ev2 = REPO / "docs" / "evidence" / "acceptance-20261204-interleaved" / "results.jsonl.gz"
+    r2 = subprocess.run([sys.executable, "-I", tool, "--rows", str(ev2)], capture_output=True, text=True, timeout=120)
+    ok("acceptance-summary: the second real acceptance (FACTS N12: 48 interleaved runs, pi 1.5.0, minimax-code/MiniMax-M3.1-Flash) reads back as 22/24 vs 19/24, cost 1.02, only wall unsure",
+       r2.returncode == 0 and "pinew 22/24 通过，普通 pi 19/24" in r2.stdout and "综合：再看看（判不了：wall）" in r2.stdout and re.search(r"cost \(USD\)\s+1\.0\d", r2.stdout) is not None
+       and "(+0.43 s)" in r2.stdout and "drift check" not in r2.stdout and "timed-out runs: base p05 r3" in r2.stdout and "model minimax-code/MiniMax-M3.1-Flash" in r2.stdout,
+       r2.stdout[-700:] + r2.stderr[-200:])
+    # one interleaved round: a single plain-pi batch per task, so there is no range to lie inside of -> no drift check (it used to print
+    # "below both" for one number); the local overhead and the robustness table are printed for reading
+    ok("acceptance-summary: one interleaved round prints no drift check, but the local overhead (start-up +0.40 s) and the robustness table",
+       "drift check" not in good.stdout and "plain pi 0.50 s | pinew 0.90 s   (+0.40 s)" in good.stdout and "leaving one task out" in good.stdout and "== verdict ==" in good.stdout,
+       good.stdout[-900:])
+    # two rounds pooled (--pack A B): the tasks now have two plain-pi batches each, so the drift check is back; mixed models are flagged
+    pa = pack_file("round2.txt", gen_rows("acc2", 1.0))
+    pb = pack_file("round3.txt", gen_rows("acc3", 1.0))
+    pc = pack_file("round3-other.txt", gen_rows("acc3", 1.0, model="fake/other"))
+    both = subprocess.run([sys.executable, "-I", tool, "--pack", pa, pb], capture_output=True, text=True, timeout=60)
+    mixed = subprocess.run([sys.executable, "-I", tool, "--pack", pa, pc], capture_output=True, text=True, timeout=60)
+    ok("acceptance-summary: --pack A B pools two rounds (36 runs, 12 batches), brings the drift check back and still says 通过 for identical arms",
+       both.returncode == 0 and "36 runs (18 plain pi, 18 pinew), 3 tasks, 12 batches" in both.stdout and "drift check" in both.stdout and "综合：通过" in both.stdout
+       and "WARNING" not in both.stdout, both.stdout[:400] + both.stderr[-200:])
+    ok("acceptance-summary: rows of two different models are flagged (a different model id is a different route on the gateway)",
+       mixed.returncode == 0 and "WARNING: more than one model" in mixed.stdout, mixed.stdout[:500] + mixed.stderr[-200:])
 
 
 @check("installer: arena data survives an update")

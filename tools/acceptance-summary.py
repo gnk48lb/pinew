@@ -5,7 +5,8 @@ worse than plain pi.  Reads files only; no network, no model calls, nothing is w
     python3 tools/acceptance-summary.py                              # every acc2-* label under bench/arena/runs (the interleaved run)
     python3 tools/acceptance-summary.py --label acc-base1 --label acc-pinew --label acc-base2     # chosen labels
     python3 tools/acceptance-summary.py --pack FILE.txt              # the .txt that `arena.py pack` wrote (its data sections hold the rows)
-    python3 tools/acceptance-summary.py --rows A.jsonl.gz B.jsonl    # raw row files, e.g. docs/evidence/acceptance-20261202/
+    python3 tools/acceptance-summary.py --pack A.txt B.txt           # two rounds pooled (only when model, route and pi version are the same)
+    python3 tools/acceptance-summary.py --rows A.jsonl.gz B.jsonl    # raw row files, e.g. docs/evidence/acceptance-20261202-seq/
 
 Why this exists (FACTS N1): the arena's own W/T/L board compares medians of 3 against a tie band of 15-20 %, but two identical arms of
 the same real gateway differ by more than that (cost CV 43 %), and the first acceptance run put its three batches one after the other, so
@@ -14,7 +15,9 @@ a slow stretch of the gateway fell into one arm.  This tool instead reports, per
     interval, and judges it against the arena's tie band (cost 15 %, wall 20 %, uncached tokens 20 %);
   * cache health (cliffs: a request that missed most of the prefix the previous request had just written; cold starts of repetition 2
     and 3, which should hit the cache of the repetition before);
-  * with two or more baseline batches: whether pinew lies inside the range the baselines span (drift), per task.
+  * with two or more baseline batches of the same task: whether pinew lies inside the range the baselines span (drift), per task.
+Two blocks are printed for reading only and never change the verdict (FACTS N12-N14): the local overhead of pinew (start-up and the time
+outside the model and the tools) and a robustness table (how far each ratio moves when one task, or the timed-out runs, are left out).
 Verdict rules (docs/ACCEPTANCE.md): OK = the interval's upper end is within 1 + 2 x band; WORSE = its lower end is above 1 + band;
 otherwise UNSURE (too noisy to tell).  Overall: 通过 = pass rate fine, nothing WORSE and nothing UNSURE; 再看看 = nothing WORSE but
 something UNSURE; 不通过 = something WORSE.
@@ -123,26 +126,40 @@ def med(xs):
     return st.median(xs) if xs else None
 
 
+def _logs(rows, tasks, f):
+    """(pinew, base): the log of every run's value divided by its own task's baseline median."""
+    lp, lb = [], []
+    for t in tasks:
+        base = [f(r) for r in rows if r["task"] == t and r["arm"] == "base"]
+        base = [x for x in base if x is not None]
+        if not base:
+            continue
+        m = st.median(base)
+        if not m or m <= 0:
+            continue
+        for r in rows:
+            if r["task"] != t:
+                continue
+            v = f(r)
+            if v is None or v <= 0:
+                continue
+            (lp if r["arm"] == "pinew" else lb).append(math.log(v / m))
+    return lp, lb
+
+
+def point_ratio(rows, tasks, f):
+    """The geometric-mean ratio pinew/base without an interval (for the robustness table); None when an arm has fewer than 2 runs."""
+    lp, lb = _logs(rows, tasks, f)
+    if len(lp) < 2 or len(lb) < 2:
+        return None
+    return math.exp(st.mean(lp) - st.mean(lb))
+
+
 def ratio_table(rows, tasks, rng, boot=4000):
     """metric -> (point, lo, hi, n_pinew, n_base): geometric-mean ratio pinew/base, runs normalised by their task's baseline median."""
     res = {}
     for key, _label, f, _band, _judged in METRICS:
-        lp, lb = [], []
-        for t in tasks:
-            base = [f(r) for r in rows if r["task"] == t and r["arm"] == "base"]
-            base = [x for x in base if x is not None]
-            if not base:
-                continue
-            m = st.median(base)
-            if not m or m <= 0:
-                continue
-            for r in rows:
-                if r["task"] != t:
-                    continue
-                v = f(r)
-                if v is None or v <= 0:
-                    continue
-                (lp if r["arm"] == "pinew" else lb).append(math.log(v / m))
+        lp, lb = _logs(rows, tasks, f)
         if len(lp) < 2 or len(lb) < 2:
             continue
         est = math.exp(st.mean(lp) - st.mean(lb))
@@ -180,6 +197,45 @@ def fmt(x, spec="%.3g"):
     return "-" if x is None else spec % x
 
 
+def overhead_lines(arms):
+    """The local, systematic part of the wall time (FACTS N12): start-up and whatever is neither start-up, model nor tools."""
+    out = []
+    su = {a: med([r.get("startup_s") for r in arms[a]]) for a in arms}
+    if su["base"] is not None and su["pinew"] is not None:
+        out.append("start-up per run (median):    plain pi %.2f s | pinew %.2f s   (%+.2f s)" % (su["base"], su["pinew"], su["pinew"] - su["base"]))
+    oth = {a: med([r["wall_s"] - (r.get("startup_s") or 0) - (r.get("llm_s") or 0) - (r.get("tool_s") or 0) for r in arms[a]
+                   if r.get("wall_s") is not None and r.get("llm_s") is not None]) for a in arms}
+    if oth["base"] is not None and oth["pinew"] is not None:
+        out.append("time outside start-up, model and tools per run (median):   plain pi %.2f s | pinew %.2f s" % (oth["base"], oth["pinew"]))
+    return out
+
+
+def robustness_lines(rows, tasks):
+    """Look, do not judge: how far each judged ratio moves when one task, or the timed-out runs, are left out (FACTS N13)."""
+    timed = [r for r in rows if r.get("timed_out")]
+    out = ["%-6s %6s   %-44s %s" % ("metric", "all", "leaving one task out: lowest .. highest", "without timed-out runs" if timed else "")]
+    for key, _label, f, _band, judged in METRICS:
+        if not judged:
+            continue
+        allr = point_ratio(rows, tasks, f)
+        if allr is None:
+            continue
+        outs = []
+        for t in tasks:
+            v = point_ratio([r for r in rows if r["task"] != t], [x for x in tasks if x != t], f)
+            if v is not None:
+                outs.append((v, t))
+        if not outs:
+            continue
+        lo, hi = min(outs), max(outs)
+        wo = point_ratio([r for r in rows if not r.get("timed_out")], tasks, f) if timed else None
+        out.append("%-6s %6.2f   %.2f (without %-4s) .. %.2f (without %-4s)   %s" % (key, allr, lo[0], lo[1], hi[0], hi[1], "" if wo is None else "%.2f" % wo))
+    if timed:
+        out.append("timed-out runs: " + ", ".join("%s %s r%s (%.0f s)" % (r["arm"], r["task"], r.get("rep"), r.get("wall_s") or 0) for r in timed)
+                   + "   (real results; but one runaway run moves a ratio by about 10 %)")
+    return out
+
+
 # ------------------------------------------------------------------------------------------------------------- report
 def report(rows):
     L = []
@@ -194,6 +250,9 @@ def report(rows):
     models = sorted({str(r.get("model")) for r in rows})
     add("pinew acceptance summary: %d runs (%d plain pi, %d pinew), %d tasks, %d batches (labels)" % (len(rows), len(arms["base"]), len(arms["pinew"]), len(tasks), len(labels)))
     add("pi %s, model %s, thinking %s; real gateway; cost recomputed by the arena from tokens" % (", ".join(vers), ", ".join(models), ", ".join(sorted({str(r.get('thinking_level')) for r in rows}))))
+    if len(vers) > 1 or len(models) > 1:
+        add("WARNING: more than one model or pi version in these rows. A different model id is a different route on the gateway (cache, speed); "
+            "rows of different routes must not be pooled into one verdict.")
     if not arms["base"] or not arms["pinew"]:
         add("need runs of both arms to compare (found plain pi: %d, pinew: %d)" % (len(arms["base"]), len(arms["pinew"])))
         return "\n".join(L), None
@@ -242,23 +301,33 @@ def report(rows):
             c["cold"], c["late"], 100 * c["hit"], c["lat"] or 0))
     add("(a cliff = a request that missed most of the prefix the previous one had just written; 'cold rep>=2' = repetition 2 or 3 whose first request"
         " did not hit the cache the repetition before wrote)")
-    base_labels = [lb for lb in labels if [r for r in rows if r["label"] == lb][0]["arm"] == "base"]
-    if len(base_labels) >= 2:
+    # drift check: only for tasks that have two or more plain-pi batches (the sequential design, or two interleaved rounds pooled); in one
+    # interleaved round every task has a single plain-pi batch, so there is no range to lie inside of
+    base_of = {t: [lb for lb in labels if any(r["label"] == lb and r["task"] == t and r["arm"] == "base" for r in rows)] for t in tasks}
+    if any(len(v) >= 2 for v in base_of.values()):
         add("")
         add("== drift check: is pinew outside the range the plain-pi batches span? (median per task: plain-pi batches | pinew | where pinew lies) ==")
         add("%-4s %-40s %-36s %-40s" % ("task", "cost $", "wall s", "uncached after 1st"))
         for t in tasks:
             cells = []
             for f, spec in ((lambda r: r["cost_usd"], "%.4f"), (lambda r: r["wall_s"], "%.0f"), (_rest_unc, "%.0f")):
-                bm = [med([f(r) for r in rows if r["task"] == t and r["label"] == lb]) for lb in base_labels]
+                bm = [med([f(r) for r in rows if r["task"] == t and r["label"] == lb]) for lb in base_of[t]]
                 pm = med([f(r) for r in rows if r["task"] == t and r["arm"] == "pinew"])
                 bm = [x for x in bm if x is not None]
-                if not bm or pm is None:
+                if len(bm) < 2 or pm is None:
                     cells.append("-")
                     continue
                 tag = "above both" if pm > max(bm) else ("below both" if pm < min(bm) else "inside")
                 cells.append("%s | %s | %s" % (" / ".join(spec % x for x in bm), spec % pm, tag))
             add("%-4s %-40s %-36s %-40s" % (t, *cells))
+    add("")
+    add("== local overhead of pinew (for reading, not judged) ==")
+    for ln in overhead_lines(arms):
+        add(ln)
+    add("")
+    add("== robustness: how far each ratio moves when one task, or the timed-out runs, are left out (for reading, not judged) ==")
+    for ln in robustness_lines(rows, tasks):
+        add(ln)
     add("")
     # verdict
     bp = sum(1 for r in arms["base"] if r["pass"]) / len(arms["base"])
@@ -297,12 +366,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--label", action="append", help="a run label under bench/arena/runs (default: every acc2-* label)")
     ap.add_argument("--runs-dir", default=str(RUNS))
-    ap.add_argument("--pack", help="the .txt written by `arena.py pack`")
+    ap.add_argument("--pack", nargs="+", help="the .txt written by `arena.py pack` (several: the rounds are pooled)")
     ap.add_argument("--rows", nargs="+", help="raw result-row files (.jsonl or .jsonl.gz)")
     args = ap.parse_args()
     rows = []
-    if args.pack:
-        rows += rows_from_pack(args.pack)
+    for p in args.pack or []:
+        rows += rows_from_pack(p)
     for f in args.rows or []:
         rows += rows_from_jsonl(f)
     if not args.pack and not args.rows:

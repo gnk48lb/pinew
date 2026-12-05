@@ -4,6 +4,7 @@
     python3 tools/acceptance.py --dry-run     # print the plan, change nothing
     python3 tools/acceptance.py               # run it (about 1-1.5 hours, no input needed); after an interruption just start it again
     python3 tools/acceptance.py --sequential  # the first design (3 batches, 72 runs, 2-3 hours); see below why it is no longer the default
+    python3 tools/acceptance.py --tag acc3 --flip   # a second round: new labels, the opposite order on every task (docs/ACCEPTANCE.md section 5)
 
 The question it answers (ROADMAP v2.0): is pinew NOT WORSE than plain pi on real coding tasks, beyond the noise between two identical arms?
 The gateway's speed and cache behaviour change from minute to minute (FACTS N1), so the two arms must run side by side in time:
@@ -70,14 +71,14 @@ def dev_tasks():
     return arena_core.select_tasks(str(ARENA), "dev", say=lambda m: print(m))
 
 
-def batches(sequential, tasks=None):
-    """The ordered batches: dicts with label, pinew (bool), tasks (a --tasks value)."""
+def batches(sequential, tasks=None, flip=False):
+    """The ordered batches: dicts with label, pinew (bool), tasks (a --tasks value).  flip: the opposite order for every task (a second round)."""
     if sequential:
         return [{"label": lb, "pinew": lb == "acc-pinew", "tasks": "dev"} for lb in SEQ_LABELS]
     out = []
     for i, t in enumerate(tasks or dev_tasks()):
         pair = [{"label": "acc2-%s-base" % t, "pinew": False, "tasks": t}, {"label": "acc2-%s-pinew" % t, "pinew": True, "tasks": t}]
-        out += pair if i % 2 == 0 else pair[::-1]          # ABBA: neither arm always goes first
+        out += pair if (i % 2 == 0) != flip else pair[::-1]          # ABBA: neither arm always goes first
     return out
 
 
@@ -110,6 +111,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="print the plan and change nothing")
     ap.add_argument("--sequential", action="store_true", help="the first design: acc-base1, acc-pinew, acc-base2 one after the other (72 runs)")
     ap.add_argument("--tag", default="acc2", help="label prefix of the interleaved batches (default acc2); a NEW experiment needs a new tag, or --resume finds everything done")
+    ap.add_argument("--flip", action="store_true", help="the opposite order for every task (the ABBA pattern starts with pinew): for a second round (--tag acc3), so that over both rounds every task ran in both orders")
     ap.add_argument("--provider", help="pi provider (default: defaultProvider of your settings.json)")
     ap.add_argument("--model", help="pi model id (default: defaultModel of your settings.json)")
     args = ap.parse_args()
@@ -117,8 +119,11 @@ def main():
     if not provider or not model:
         print("could not read defaultProvider/defaultModel from %s: pass --provider and --model" % (agent_dir() / "settings.json"))
         return 2
+    if args.flip and args.sequential:
+        print("--flip belongs to the interleaved design; --sequential has a fixed order")
+        return 2
     tasks = None if args.sequential else dev_tasks()
-    bl = batches(args.sequential, tasks)
+    bl = batches(args.sequential, tasks, flip=args.flip)
     if args.tag != "acc2":
         for b in bl:
             b["label"] = b["label"].replace("acc2-", args.tag + "-", 1)
@@ -126,7 +131,8 @@ def main():
         print("v2.0 acceptance, sequential design: 3 batches x 8 dev tasks x 3 repetitions = 72 pi runs, thinking low")
         print("time: about 2-3 hours; cost: about $0.6 at MiniMax-M3.1-Flash prices (measured by the first run)")
     else:
-        print("v2.0 acceptance, interleaved design: %d dev tasks x (3 runs plain pi + 3 runs pinew) = %d pi runs, thinking low" % (len(tasks), 6 * len(tasks)))
+        print("v2.0 acceptance, interleaved design%s: %d dev tasks x (3 runs plain pi + 3 runs pinew) = %d pi runs, thinking low" % (
+            ", flipped order (second round: pinew goes first on the first task)" if args.flip else "", len(tasks), 6 * len(tasks)))
         print("time: about 1-1.5 hours (the first acceptance needed 25 / 43 / 35 minutes per 24 runs); cost: about $0.4 at MiniMax-M3.1-Flash prices")
     print("model: %s / %s   (from %s)" % (provider, model, agent_dir() / "settings.json"))
     for n, step in enumerate(plan(provider, model, bl), 1):

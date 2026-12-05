@@ -42,12 +42,15 @@ THINKING_CLI_WINS = True                       # v1.2: `--preset X --thinking Y`
 LEVEL_BUDGET = {"low": 2048, "medium": 8192, "high": 16384}   # budget_tokens pi sends for each level (mock run, pi 1.5.0)
 
 RESULTS = []
+FAILED = []   # (name, detail) of every red check, printed again at the very end so that `| tail` can never cut the only red line off
 CHECKS = []
 
 
 def ok(name, cond, detail=""):
     print(("PASS  " if cond else "FAIL  ") + name + ("" if cond or not detail else "\n        " + str(detail).replace("\n", "\n        ")), flush=True)
     RESULTS.append(bool(cond))
+    if not cond:
+        FAILED.append((name, detail))
     return bool(cond)
 
 
@@ -561,12 +564,19 @@ def c_undo(w):
         r.close()
 
     R = mkrepo(w, "u4")
-    r = Rpc(a, R, env={"PINEW_UNDO_TIMEOUT_MS": "1"})
+    # A `git` that never answers in time, so the limit below is exceeded on any machine however fast or loaded. (The first version of this check used a 1 ms
+    # limit and the real git: under CPU load git sometimes finished before the 1 ms timer fired, no notice came and the check went red, 3 runs in 11.)
+    slowbin = w.dir / "slowgit"
+    slowbin.mkdir()
+    (slowbin / "git").write_text("#!/bin/sh\nexec sleep 20\n")
+    (slowbin / "git").chmod(0o755)
+    r = Rpc(a, R, env={"PINEW_UNDO_TIMEOUT_MS": "150", "PATH": "%s:%s" % (slowbin, os.environ["PATH"])})
     try:
         w.set_script([step("echo T >> a.txt")])
         ev = r.prompt("slow repo")
         ok("undo: a snapshot that exceeds the time limit never blocks the agent (message completes, one warning)",
-           any(e.get("type") == "agent_end" for e in ev) and any("no checkpoint for this message" in n for n in notes(ev)) and (R / "a.txt").read_text() == "one\nT\n", notes(ev))
+           any(e.get("type") == "agent_end" for e in ev) and sum("no checkpoint for this message" in n for n in notes(ev)) == 1 and (R / "a.txt").read_text() == "one\nT\n",
+           "notes %r, events %s, a.txt %r" % (notes(ev), [e.get("type") for e in ev][-14:], (R / "a.txt").read_text()))
     finally:
         r.close()
 
@@ -1438,6 +1448,10 @@ def main():
         if not args.keep:
             shutil.rmtree(str(w.dir), ignore_errors=True)
     fails = RESULTS.count(False)
+    if FAILED:
+        print("\nfailed:")
+        for name, detail in FAILED:
+            print("  FAIL  " + name + ("" if not detail else "\n        " + str(detail).replace("\n", "\n        ")))
     print("\n%d checks, %d failed, %.0f s" % (len(RESULTS), fails, time.time() - t0))
     return fails
 

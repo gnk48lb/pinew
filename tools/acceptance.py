@@ -19,8 +19,11 @@ The gateway's speed and cache behaviour change from minute to minute (FACTS N1),
     replication (--pairs)   one task (p05), up to 16 PAIRS, each pair = one run of plain pi and one of pinew, side by side, the order flips on every
                             pair (ABBA), one repetition per batch (so every run keeps its event log).  It counts SPIRALS (a run with 40,000 or
                             more output tokens, or a timed-out one: the model keeps thinking and never converges) and stops early when pinew has
-                            4 more of them than plain pi.  The rule that reads the count was written down BEFORE the first run
-                            (docs/ACCEPTANCE.md section 3, second supplement); the tool only applies it.
+                            4 more of them than plain pi ("confirmed"), or, after any run, when even the best case (every pinew run still to come
+                            is a spiral, no plain pi run still to come is one) cannot reach "confirmed" any more ("not confirmed": the rest cannot
+                            change the answer, it would only cost time).  The rule that reads the count was written down BEFORE the first run
+                            (docs/ACCEPTANCE.md section 3, second supplement); the tool only applies it, and the second stop line only
+                            shortens the run, it never changes the answer (second supplement, continued; tools/check.py enumerates every continuation).
 
 pinew is loaded BY PATH like on your machine, plus its AGENTS.md rules (tools/arena-candidate.py builds the overlay).  Steps, each skipped
 when already done: `arena.py setup` (model read from your pi settings.json), `arena.py selftest` (free), the batches (one that stopped half
@@ -149,9 +152,45 @@ def pair_decision(pairs, n_max):
     return None, sb, sp
 
 
-def rule_odds(n_max, p_plain, p_pinew):
+def spiral_tally(bl):
+    """Over ALL batches of bl that have a usable run, whole pairs or not: (runs of plain pi, spirals of plain pi, runs of pinew, spirals of pinew)."""
+    n = {False: [0, 0], True: [0, 0]}
+    for b in bl:
+        rows = batch_rows(b["label"])
+        if rows:
+            n[b["pinew"]][0] += 1
+            n[b["pinew"]][1] += any(is_spiral(r) for r in rows)
+    return n[False][0], n[False][1], n[True][0], n[True][1]
+
+
+def can_still_confirm(spirals_plain, spirals_pinew, pinew_left):
+    """Can the rule still end with "confirmed"?  Its best case: every pinew run still to come is a spiral and no plain pi run still to come is one.
+    When even that does not reach the final condition, the answer is "not confirmed" whatever the rest does (the early stop needs a lead of 4 and
+    the final condition only 3, so it is out of reach too), and running the rest only costs time.  Exact: tools/check.py enumerates every continuation."""
+    sp = spirals_pinew + pinew_left
+    return sp - spirals_plain >= PAIR_FINAL and sp >= PAIR_MIN_PINEW
+
+
+def replication_verdict(pairs, spirals_plain, spirals_pinew, pinew_runs_done, pinew_runs_planned, n_max):
+    """The answer so far, from the whole pairs finished (as for pair_decision) and the tally of ALL finished runs, whole pairs or not:
+    "confirmed" or "not confirmed" by pair_decision, or "not confirmed" because can_still_confirm says the rest cannot change the answer; None = go on."""
+    verdict = pair_decision(pairs, n_max)[0]
+    if verdict is None and not can_still_confirm(spirals_plain, spirals_pinew, pinew_runs_planned - pinew_runs_done):
+        verdict = "not confirmed"
+    return verdict
+
+
+def replication_status(done, plan, n_max):
+    """Where the replication stands, from the batches `done` (a prefix of `plan`): (verdict, spirals of plain pi, spirals of pinew, runs of plain pi, runs of pinew)."""
+    rb, sb, rp, sp = spiral_tally(done)
+    return replication_verdict(finished_pairs(done), sb, sp, rp, sum(1 for b in plan if b["pinew"]), n_max), sb, sp, rb, rp
+
+
+def rule_odds(n_max, p_plain, p_pinew, futility=True):
     """What the rule does when plain pi spirals in a share p_plain of its runs and pinew in a share p_pinew, independently (exact, not simulated):
-    (the chance it ends with "confirmed", the expected number of pairs that get run).  docs/ACCEPTANCE.md quotes these numbers; a check recomputes them."""
+    (the chance it ends with "confirmed", the expected number of pairs that get started).  futility: also stop, "not confirmed", when the best case
+    can no longer reach "confirmed" (looked at after every whole pair here; the tool looks after every run, so it can be a little shorter still).
+    futility changes the second number only, never the first.  docs/ACCEPTANCE.md quotes these numbers; a check recomputes them."""
     state = {(0, 0): 1.0}
     confirmed = pairs_run = 0.0
     for k in range(1, n_max + 1):
@@ -163,6 +202,8 @@ def rule_odds(n_max, p_plain, p_pinew):
                     sb2, sp2, w = sb + xb, sp + xp, pr * wb * wp
                     if sp2 - sb2 >= PAIR_EARLY and k < n_max:
                         confirmed += w                                  # stopped early
+                    elif futility and not can_still_confirm(sb2, sp2, n_max - k):
+                        pass                                            # decided "not confirmed": the rest is not run
                     else:
                         nxt[(sb2, sp2)] = nxt.get((sb2, sp2), 0.0) + w
         state = nxt
@@ -239,7 +280,10 @@ def main():
             ",".join(wanted), args.pairs, 2 * args.pairs * len(wanted)))
         print("rule, fixed before the first run: a SPIRAL = a run with %d or more output tokens, or a timed-out one.  Stop at once, \"confirmed\", when pinew has %d more spirals than plain pi;" % (SPIRAL_OUTPUT, PAIR_EARLY))
         print("  after the last pair: \"confirmed\" when pinew has at least %d more and at least %d in all, else \"not confirmed\"" % (PAIR_FINAL, PAIR_MIN_PINEW))
-        print("time: about 45-90 minutes (it stops by itself; a spiral run is cut by the budget guard after about 9 minutes); cost: about $0.3-0.6 at MiniMax-M3.1-Flash prices")
+        print("  added later, same answer, less waiting (docs/ACCEPTANCE.md section 3, second supplement, continued): after any run, when even the best case (every pinew run still to come is a spiral,")
+        print("  no plain pi run still to come is one) can no longer reach \"confirmed\", the answer is \"not confirmed\" whatever the rest does, and the rest is not run")
+        print("time: it stops by itself, often within 20-90 minutes; at worst 32 runs x 15 minutes = 8 hours.  A spiral of pinew is cut by the budget guard after 6-14 minutes, but a spiral of plain pi runs to the")
+        print("  15-minute timeout: the real run of 2026-12-06 had 11 of those in 16 runs and needed 4 h 38 min for all 32.  cost: about $0.03 per run, $0.1-0.9 in all ($0.87 then), at MiniMax-M3.1-Flash prices")
     elif args.sequential:
         print("v2.0 acceptance, sequential design: 3 batches x 8 dev tasks x 3 repetitions = 72 pi runs, thinking low")
         print("time: about 2-3 hours; cost: about $0.6 at MiniMax-M3.1-Flash prices (measured by the first run)")
@@ -282,10 +326,11 @@ def main():
     r = subprocess.run([sys.executable, str(REPO / "tools" / "arena-candidate.py"), str(CAND)], capture_output=True, text=True)
     print(r.stdout.strip().splitlines()[0] if r.stdout else r.stderr)
     ran = []
+    n_max = args.pairs * len(wanted) if args.pairs else 0
     for i, b in enumerate(bl):
-        if args.pairs and i % 2 == 0:
-            verdict, sb, sp = pair_decision(finished_pairs(bl[:i]), args.pairs * len(wanted))
-            print("pairs finished: %d, spirals: plain pi %d, pinew %d%s" % (i // 2, sb, sp, "  -> the rule has decided (%s), the rest is not needed" % verdict if verdict else ""), flush=True)
+        if args.pairs:
+            verdict, sb, sp, rb, rp = replication_status(bl[:i], bl, n_max)
+            print("runs finished: plain pi %d (spirals %d), pinew %d (spirals %d)%s" % (rb, sb, rp, sp, "  -> the rule has decided (%s), the rest is not needed" % verdict if verdict else ""), flush=True)
             if verdict:
                 break
         for attempt in range(3):
@@ -308,11 +353,16 @@ def main():
     rc, out = arena("pack", *lab_args, capture=True)
     files = re.findall(r"(\S+arena-results[^\s]*\.(?:txt|tgz))", out)
     if args.pairs:
+        verdict, sb, sp, rb, rp = replication_status(ran, bl, n_max)
         prs = finished_pairs(ran)
-        verdict, sb, sp = pair_decision(prs, args.pairs * len(wanted))
-        verdict = verdict or "not decided (only %d of %d pairs have a usable run in both arms, a run hit a gateway problem: start the same command again)" % (len(prs), args.pairs * len(wanted))
-        print("\n结论：复测跑了 %d 对，用了 %.0f 分钟。想个不停（一次运行输出 ≥ %d 个 token 或超时）：pinew %d 次，普通 pi %d 次；按先写好的规则：%s。" % (
-            len(prs), (time.time() - t0) / 60, SPIRAL_OUTPUT, sp, sb, verdict))
+        if verdict is None:
+            verdict = "not decided (only %d of %d pairs have a usable run in both arms, a run hit a gateway problem: start the same command again)" % (len(prs), n_max)
+        elif verdict == "not confirmed" and len(prs) < n_max:
+            left = sum(1 for b in bl if b["pinew"]) - rp
+            verdict += ("（还有 %d 个 pinew 运行没跑：就算它们全想个不停、普通 pi 剩下的一个都不想，也到不了“确认”，所以剩下的不必跑，结论和跑满一样）" % left if left else
+                        "（pinew 的运行都跑完了，普通 pi 剩下的运行只会让差距更小，到不了“确认”，所以不必跑，结论和跑满一样）")
+        print("\n结论：复测跑了 %d 个运行（普通 pi %d 个、pinew %d 个），用了 %.0f 分钟。想个不停（一次运行输出 ≥ %d 个 token 或超时）：pinew %d 次，普通 pi %d 次；按先写好的规则：%s。" % (
+            rb + rp, rb, rp, (time.time() - t0) / 60, SPIRAL_OUTPUT, sp, sb, verdict))
     else:
         verdict = next((l for l in srun.stdout.splitlines() if l.startswith("综合：")), "")
         print("\n结论：评测跑完了，用了 %.0f 分钟。%s" % ((time.time() - t0) / 60, verdict))

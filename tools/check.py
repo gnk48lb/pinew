@@ -922,7 +922,8 @@ def c_acceptance(w):
     ok("acceptance: --tag rep1 --tasks p05 --pairs 16 plans 32 one-repetition batches, the order flips on every pair, prints the rule and writes nothing; the wrong combinations are refused",
        r5.returncode == 0 and r5.stdout.count("arena.py suite --label") == 32 and r5.stdout.count("--reps 1") == 32 and "targeted replication" in r5.stdout
        and at("rep1-p05-01-base") < at("rep1-p05-01-pinew") and at("rep1-p05-02-pinew") < at("rep1-p05-02-base") and at("rep1-p05-03-base") < at("rep1-p05-03-pinew")
-       and "4 more spirals" in r5.stdout and "40000 or more output tokens" in r5.stdout and not (home / ".cache").exists() and bad == [2, 2, 2, 2, 2],
+       and "4 more spirals" in r5.stdout and "40000 or more output tokens" in r5.stdout and "can no longer reach" in r5.stdout and "15-minute timeout" in r5.stdout
+       and not (home / ".cache").exists() and bad == [2, 2, 2, 2, 2],
        r5.stdout[:600] + r5.stderr[-200:] + str(bad))
     import importlib.util
     spec = importlib.util.spec_from_file_location("pinew_acceptance", str(REPO / "tools" / "acceptance.py"))
@@ -967,16 +968,59 @@ def c_acceptance(w):
     same = all(abs(brute(7, pp, pq) - acc.rule_odds(7, pp, pq)[0]) < 1e-9 for pp, pq in ((.1, .1), (.08, .33), (.2, .6), (.3, .3)))
     sz, pw = acc.rule_odds(16, .10, .10), acc.rule_odds(16, .08, .33)
     pw5 = acc.rule_odds(16, .08, .50)
-    ok("acceptance: rule_odds (exact) agrees with the rule itself, and gives the numbers quoted in ACCEPTANCE.md: 4.1 % false alarm at 10 % / 10 %, 73 % detection at 8 % / 33 %, 97 % at 8 % / 50 %",
-       same and round(sz[0], 3) == 0.041 and round(pw[0], 2) == 0.73 and round(pw5[0], 2) == 0.97 and round(pw[1], 1) == 12.7 and round(pw5[1], 1) == 9.3,
-       "%s %s %s" % (sz, pw, pw5))
+    pw_full = acc.rule_odds(16, .08, .33, futility=False)
+    same_conf = all(abs(acc.rule_odds(16, pp, pq)[0] - acc.rule_odds(16, pp, pq, futility=False)[0]) < 1e-12 for pp, pq in ((.05, .05), (.08, .33), (.08, .5), (.08, .7), (.2, .2), (.3, .6)))
+    ok("acceptance: rule_odds (exact) agrees with the rule itself, and gives the numbers quoted in ACCEPTANCE.md: 4.1 % false alarm at 10 % / 10 %, 73 % detection at 8 % / 33 %, 97 % at 8 % / 50 %; "
+       "the best-case stop never changes the chance of \"confirmed\" and shortens the run (12.5 pairs started at 8 % / 33 % instead of 12.7, 9.2 instead of 9.3 at 8 % / 50 %)",
+       same and same_conf and round(sz[0], 3) == 0.041 and round(pw[0], 2) == 0.73 and round(pw5[0], 2) == 0.97
+       and round(pw[1], 1) == 12.5 and round(pw5[1], 1) == 9.2 and round(pw_full[1], 1) == 12.7,
+       "%s %s %s %s" % (sz, pw, pw5, pw_full))
+
+    def prefix_cases(max_pairs):
+        """The best-case stop, tried on every case there is: for every number of pairs n <= max_pairs, every prefix of the run order the tool uses (pair 1: plain pi first, pair 2: pinew
+        first, ...) and every way the runs of that prefix can have gone, replication_verdict must be true for ALL continuations ("not confirmed": none of them ends "confirmed";
+        "confirmed": all do), and it may say "go on" only when some continuation still ends "confirmed".  Returns (cases, the first wrong ones)."""
+        total, wrong = 0, []
+        for n in range(1, max_pairs + 1):
+            order = [(k, arm) for k in range(n) for arm in ((0, 1) if k % 2 == 0 else (1, 0))]          # arm 0 = plain pi, 1 = pinew
+            runs, ends = 2 * n, {}
+            for full in itertools.product((0, 1), repeat=2 * n):
+                pairs = [[None, None] for _ in range(n)]
+                for (k, arm), x in zip(order, full):
+                    pairs[k][arm] = x
+                ends[full] = D([tuple(p) for p in pairs], n)[0] == "confirmed"
+            for m in range(runs + 1):
+                for pre in itertools.product((0, 1), repeat=m):
+                    outcomes = [ends[pre + rest] for rest in itertools.product((0, 1), repeat=runs - m)]
+                    known = {}
+                    for (k, arm), x in zip(order[:m], pre):
+                        known.setdefault(k, [None, None])[arm] = x
+                    whole = [tuple(known[k]) for k in sorted(known) if None not in known[k]]
+                    sb = sum(x for (k, arm), x in zip(order[:m], pre) if arm == 0)
+                    sp = sum(x for (k, arm), x in zip(order[:m], pre) if arm == 1)
+                    v = acc.replication_verdict(whole, sb, sp, sum(1 for (k, arm) in order[:m] if arm == 1), n, n)
+                    good = (not any(outcomes)) if v == "not confirmed" else all(outcomes) if v == "confirmed" else any(outcomes)
+                    total += 1
+                    if not good and len(wrong) < 3:
+                        wrong.append((n, pre, v, any(outcomes), all(outcomes)))
+        return total, wrong
+    n_cases, wrong_cases = prefix_cases(6)
+    real8 = [(1, 0), (1, 0), (1, 0), (1, 1), (1, 1), (1, 1), (0, 0), (1, 0)]            # 2026-12-06: pairs 1-8 (plain pi, pinew): plain pi spiraled in 7 of them, pinew in 3
+    ok("acceptance: the best-case stop never changes the answer: all %s cases (every prefix of every run order up to 6 pairs, every way the runs went) agree with the rule run to the end; "
+       "the real state of 2026-12-06 (plain pi 7 spirals in 9 runs, pinew 3 in 8, 8 pinew runs to come) can still confirm, and two more pinew runs without a spiral cannot" % "{:,}".format(n_cases),
+       not wrong_cases and n_cases > 10000 and acc.can_still_confirm(7, 3, 8) and acc.can_still_confirm(7, 3, 7) and not acc.can_still_confirm(7, 3, 6)
+       and acc.replication_verdict(real8, 7, 3, 8, 16, 16) is None
+       and acc.replication_verdict(real8 + [(0, 0)], 7, 3, 9, 16, 16) is None                    # pinew 09 without a spiral: the extreme path is still open (all 7 others would have to spiral)
+       and acc.replication_verdict(real8 + [(0, 0)], 7, 3, 10, 16, 16) == "not confirmed",       # pinew 10 without a spiral as well: closed
+       "%s %s" % (n_cases, wrong_cases))
 
     # the whole replication loop with a scripted arena (no pi, no gateway): it stops by the rule, hands the right labels on, and a restart does not run more
     import contextlib
     import io
 
-    def replicate(n_pairs, spirals, root):
-        """Run acceptance.main() for --pairs n_pairs; spirals(pair_no, arm) -> bool says which scripted run goes into a spiral.  Returns (exit code, arena calls, text)."""
+    def replicate(n_pairs, spirals, root, fail_at=None):
+        """Run acceptance.main() for --pairs n_pairs; spirals(pair_no, arm) -> bool says which scripted run goes into a spiral.  fail_at: a label whose suite call fails
+        (exit 1, no result), like an interruption.  A suite call for a label that already has a result leaves it alone, like --resume.  Returns (exit code, arena calls, text)."""
         (root / "configs").mkdir(parents=True, exist_ok=True)
         (root / "configs" / "setup.json").write_text(json.dumps({"pi": {"model": "minimax-code/MiniMax-M3.1-Flash"}}))
         (root / "configs" / ".acceptance-selftest-ok").write_text("ok\n")
@@ -987,9 +1031,13 @@ def c_acceptance(w):
             if a[0] == "suite":
                 label = a[a.index("--label") + 1]
                 (root / "runs" / label).mkdir(parents=True, exist_ok=True)
+                if label == fail_at:
+                    return 1, ""
                 no, arm = int(label.split("-")[2]), label.split("-")[3]
-                row = {"run_id": "001_pi_p05_r1", "attempt": 1, "tokens": {"output": 85000 if spirals(no, arm) else 3000}, "series": [[1, 0, 0, 1, 1]]}
-                (root / "runs" / label / "results.jsonl").write_text(json.dumps(row) + "\n")
+                res = root / "runs" / label / "results.jsonl"
+                if not res.exists():
+                    row = {"run_id": "001_pi_p05_r1", "attempt": 1, "tokens": {"output": 85000 if spirals(no, arm) else 3000}, "series": [[1, 0, 0, 1, 1]]}
+                    res.write_text(json.dumps(row) + "\n")
             return 0, ("wrote /tmp/arena-results-X.txt\n" if a[0] == "pack" else "")
         saved = (acc.ARENA, acc.arena, acc.dev_tasks, acc.pi_choice, acc.subprocess.run, acc.shutil.which, acc.sys.argv)
         acc.ARENA, acc.arena, acc.dev_tasks, acc.pi_choice = root, fake_arena, (lambda: ["p05"]), (lambda args: ("magpie", "minimax-code/MiniMax-M3.1-Flash"))
@@ -1003,23 +1051,66 @@ def c_acceptance(w):
         finally:
             acc.ARENA, acc.arena, acc.dev_tasks, acc.pi_choice, acc.subprocess.run, acc.shutil.which, acc.sys.argv = saved
         return rc, calls, out.getvalue()
+    suite_labels = lambda calls: [c[c.index("--label") + 1] for c in calls if c[0] == "suite"]
     root1 = w.dir / "fake-arena-run1"
     rc1, calls1, txt1 = replicate(16, lambda no, arm: arm == "pinew", root1)                 # pinew spirals every time: stops after the 4th pair
-    suites1 = [c[c.index("--label") + 1] for c in calls1 if c[0] == "suite"]
+    suites1 = suite_labels(calls1)
     reported = next(c for c in calls1 if c[0] == "report")
     rc1b, calls1b, txt1b = replicate(16, lambda no, arm: arm == "pinew", root1)              # the same command again: nothing beyond pair 4 is run
-    suites1b = [c[c.index("--label") + 1] for c in calls1b if c[0] == "suite"]
+    suites1b = suite_labels(calls1b)
     ok("acceptance: the replication stops after the 4th pair when pinew spirals every time (8 batches), reports exactly those labels, and a restart runs nothing new",
        rc1 == 0 and len(suites1) == 8 and suites1[-1] == "rep1-p05-04-base" and reported.count("--label") == 8
-       and "复测跑了 4 对" in txt1 and "pinew 4 次，普通 pi 0 次" in txt1 and "confirmed" in txt1 and rc1b == 0 and suites1b == suites1 and all("--resume" in c for c in calls1b if c[0] == "suite"),
+       and "复测跑了 8 个运行（普通 pi 4 个、pinew 4 个）" in txt1 and "pinew 4 次，普通 pi 0 次" in txt1 and "：confirmed" in txt1
+       and rc1b == 0 and suites1b == suites1 and all("--resume" in c for c in calls1b if c[0] == "suite"),
        "%s %s\n%s" % (rc1, suites1, txt1[-500:]))
-    rc2, calls2, txt2 = replicate(6, lambda no, arm: False, w.dir / "fake-arena-run2")         # nobody spirals: all 6 pairs, "not confirmed"
-    suites2 = [c[c.index("--label") + 1] for c in calls2 if c[0] == "suite"]
-    ok("acceptance: the replication runs all pairs when nothing spirals and says \"not confirmed\"",
-       rc2 == 0 and len(suites2) == 12 and "复测跑了 6 对" in txt2 and "pinew 0 次，普通 pi 0 次" in txt2 and "not confirmed" in txt2, "%s %s\n%s" % (rc2, len(suites2), txt2[-400:]))
+    rc2, calls2, txt2 = replicate(6, lambda no, arm: False, w.dir / "fake-arena-run2")         # nobody spirals: after the 3rd pair even 3 more pinew spirals could not make 4 in all
+    suites2 = suite_labels(calls2)
+    ok("acceptance: when nobody spirals the replication stops as soon as \"confirmed\" is out of reach (6 pairs planned: after the 3rd pair, 6 batches) and says why",
+       rc2 == 0 and len(suites2) == 6 and suites2[-1] == "rep1-p05-03-pinew" and "复测跑了 6 个运行（普通 pi 3 个、pinew 3 个）" in txt2 and "pinew 0 次，普通 pi 0 次" in txt2
+       and "：not confirmed（还有 3 个 pinew 运行没跑" in txt2 and "the rule has decided (not confirmed)" in txt2, "%s %s\n%s" % (rc2, suites2, txt2[-500:]))
     rc3, calls3, txt3 = replicate(6, lambda no, arm: (arm == "pinew" and no in (2, 3, 5, 6)) or (arm == "base" and no == 3), w.dir / "fake-arena-run3")
     ok("acceptance: the replication, at the end of the last pair, confirms with 3 more spirals and 4 in all (pinew 4, plain pi 1)",
-       rc3 == 0 and "复测跑了 6 对" in txt3 and "pinew 4 次，普通 pi 1 次" in txt3 and "：confirmed" in txt3, txt3[-300:])
+       rc3 == 0 and "复测跑了 12 个运行" in txt3 and "pinew 4 次，普通 pi 1 次" in txt3 and "：confirmed" in txt3, txt3[-300:])
+    rc3b, calls3b, txt3b = replicate(6, lambda no, arm: (arm == "pinew" and no in (2, 3, 5, 6)) or (arm == "base" and no in (3, 6)), w.dir / "fake-arena-run3b")
+    ok("acceptance: while \"confirmed\" is still possible every run is made: the very last run (plain pi, pair 6) spirals, 4 - 2 = 2 is not enough, \"not confirmed\" after all 12 batches",
+       rc3b == 0 and len(suite_labels(calls3b)) == 12 and "复测跑了 12 个运行" in txt3b and "pinew 4 次，普通 pi 2 次" in txt3b and "：not confirmed。" in txt3b, txt3b[-300:])
+    # the real thing of 2026-12-06: plain pi spiraled in 7 of its first 9 runs, pinew in 3 of its first 8; the command was interrupted at 09-pinew and is started again
+    real_plain = {1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 0, 8: 1, 9: 0}
+    real_pinew = {4: 1, 5: 1, 6: 1}                                                           # pinew 09 and 10 and all later ones: no spiral
+    again = lambda no, arm: bool((real_plain if arm == "base" else real_pinew).get(no, 0))
+    root4 = w.dir / "fake-arena-run4"
+    rc4a, calls4a, txt4a = replicate(16, again, root4, fail_at="rep1-p05-09-pinew")
+    rc4b, calls4b, txt4b = replicate(16, again, root4)
+    suites4a, suites4b = suite_labels(calls4a), suite_labels(calls4b)
+    sc4b = [c for c in calls4b if c[0] == "suite"]
+    ok("acceptance: the replication interrupted at the 17th run (pinew 09) and started again continues: re-enters the 17 finished batches with --resume, runs pinew 09 and pinew 10, and stops before plain pi 10 "
+       "(7 spirals of 9 vs 3 of 10: two pinew runs without a spiral close the extreme path to \"confirmed\")",
+       rc4a == 1 and suites4a.count("rep1-p05-09-pinew") == 3 and "NOT FINISHED: batch rep1-p05-09-pinew" in txt4a and not any(x[0] == "report" for x in calls4a)
+       and rc4b == 0 and len(suites4b) == 19 and suites4b[-1] == "rep1-p05-10-pinew" and all("--resume" in c for c in sc4b[:18]) and "--resume" not in sc4b[18]
+       and "复测跑了 19 个运行（普通 pi 9 个、pinew 10 个）" in txt4b and "pinew 3 次，普通 pi 7 次" in txt4b and "：not confirmed（还有 6 个 pinew 运行没跑" in txt4b
+       and not (root4 / "runs" / "rep1-p05-10-base").exists(), "%s %s\n%s" % (rc4a, rc4b, txt4b[-600:]))
+    # the real replication of 2026-12-06 (FACTS N27), read from the stored rows with the rule's own functions: all 16 pairs, plain pi 11 spirals, pinew 6, D = -5
+    import gzip
+    real_rows = [json.loads(x) for x in gzip.open(str(REPO / "docs" / "evidence" / "acceptance-20261206-replication" / "results.jsonl.gz"), "rt", encoding="utf-8")]
+    by_label = {}
+    for x in real_rows:
+        by_label.setdefault(x["label"], []).append(x)
+    real_bl = []
+    for i in range(1, 17):
+        two = [{"label": "rep1-p05-%02d-base" % i, "pinew": False}, {"label": "rep1-p05-%02d-pinew" % i, "pinew": True}]
+        real_bl += two if (i - 1) % 2 == 0 else two[::-1]                                     # the real order: even pairs (0-based) plain pi first
+    old_rows = acc.batch_rows
+    acc.batch_rows = lambda label: by_label.get(label, [])
+    try:
+        real_pairs = acc.finished_pairs(real_bl)
+        real_tally = acc.spiral_tally(real_bl)
+        real_status = acc.replication_status(real_bl, real_bl, 16)
+        real_decision = acc.pair_decision(real_pairs, 16)
+    finally:
+        acc.batch_rows = old_rows
+    ok("acceptance: the stored real replication (FACTS N27: 16 pairs, pi 1.5.0) reads back as plain pi 11 spirals, pinew 6, \"not confirmed\" (D = -5, the rule of ACCEPTANCE section 3, supplement 2)",
+       len(real_rows) == 32 and len(real_pairs) == 16 and real_tally == (16, 11, 16, 6) and real_decision == ("not confirmed", 11, 6)
+       and real_status == ("not confirmed", 11, 6, 16, 16), "%s %s %s %s" % (len(real_rows), len(real_pairs), real_tally, real_decision))
 
 
 @check("acceptance summary")
@@ -1125,6 +1216,28 @@ def c_acc_summary(w):
     ok("acceptance-summary: a cut-off last request (no usage numbers) is not counted as a cliff or as a request, a real cliff still is",
        re.search(r"pinew\s+9\s+53\s+1 \(\s*11%\)", rc.stdout) is not None and re.search(r"base\s+9\s+54\s+0 \(\s*0%\)", rc.stdout) is not None,
        rc.stdout[-700:] + rc.stderr[-200:])
+    # FACTS N30: the decode speed of each arm; a warning when the arms were not served at a similar speed
+    ev5 = REPO / "docs" / "evidence" / "acceptance-20261206-replication" / "results.jsonl.gz"
+    speeds = {}
+    for name, path in (("seq", ev), ("inter", ev2), ("flip", ev3), ("rep", ev5)):
+        speeds[name] = subprocess.run([sys.executable, "-I", tool, "--rows", str(path)], capture_output=True, text=True, timeout=120).stdout
+    ok("acceptance-summary: decode speed per arm on the four real rounds (131 vs 83, 140 vs 107, 133 vs 139, 45 vs 109 tokens/s); a warning only where the arms differ by 1.5x or more "
+       "(the sequential round: plain pi 1.6x faster; the replication: pinew 2.4x faster)",
+       "plain pi 131 (n=40, 53-213) | pinew 83 (n=21, 39-136)" in speeds["seq"] and "plain pi decoded 1.6x faster" in speeds["seq"]
+       and "plain pi 140 (n=20, 58-182) | pinew 107 (n=21, 69-175)" in speeds["inter"] and "served at different speeds" not in speeds["inter"]
+       and "plain pi 133 (n=21, 44-196) | pinew 139 (n=21, 60-201)" in speeds["flip"] and "served at different speeds" not in speeds["flip"]
+       and "plain pi 45 (n=16, 28-61) | pinew 109 (n=15, 58-130)" in speeds["rep"] and "pinew decoded 2.4x faster" in speeds["rep"],
+       {k: [ln for ln in v.splitlines() if "tokens per LLM second" in ln or "served at" in ln] for k, v in speeds.items()})
+    slow = gen_rows("acc2", 1.0)
+    for row in slow:                                                                          # 5,000 output tokens per run; plain pi takes three times as long per token
+        row["tokens"]["output"] = 5000
+        row["llm_s"] = 5000 / (40.0 if not row["variant"]["pi_overlay_sha"] else 120.0)
+    slowf = w.dir / "slow-rows.jsonl"
+    slowf.write_text("\n".join(json.dumps(x) for x in slow) + "\n")
+    rs = subprocess.run([sys.executable, "-I", tool, "--rows", str(slowf)], capture_output=True, text=True, timeout=60)
+    ok("acceptance-summary: arms served at 40 and 120 tokens/s print the decode-speed block with the warning (pinew 3.0x faster) and the verdict is still read from the ratios",
+       "plain pi 40 (n=9, 40-40) | pinew 120 (n=9, 120-120)" in rs.stdout and "pinew decoded 3.0x faster" in rs.stdout and "== verdict ==" in rs.stdout
+       and "decode speed per arm" not in good.stdout, rs.stdout[-900:] + rs.stderr[-200:])
 
 
 @check("installer: arena data survives an update")

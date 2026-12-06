@@ -16,8 +16,10 @@ a slow stretch of the gateway fell into one arm.  This tool instead reports, per
   * cache health (cliffs: a request that missed most of the prefix the previous request had just written; cold starts of repetition 2
     and 3, which should hit the cache of the repetition before);
   * with two or more baseline batches of the same task: whether pinew lies inside the range the baselines span (drift), per task.
-Two blocks are printed for reading only and never change the verdict (FACTS N12-N14): the local overhead of pinew (start-up and the time
-outside the model and the tools) and a robustness table (how far each ratio moves when one task, or the timed-out runs, are left out).
+Three blocks are printed for reading only and never change the verdict (FACTS N12-N14, N30): the local overhead of pinew (start-up and the
+time outside the model and the tools), the decode speed of each arm (output tokens per LLM second; a warning when the two arms were not
+served at a similar speed, because then the wall-clock ratios and the time-outs are partly about the gateway) and a robustness table (how
+far each ratio moves when one task, or the timed-out runs, are left out).
 Verdict rules (docs/ACCEPTANCE.md): OK = the interval's upper end is within 1 + 2 x band; WORSE = its lower end is above 1 + band;
 otherwise UNSURE (too noisy to tell).  Overall: 通过 = pass rate fine, nothing WORSE and nothing UNSURE; 再看看 = nothing WORSE but
 something UNSURE; 不通过 = something WORSE.
@@ -230,6 +232,31 @@ def overhead_lines(arms):
     return out
 
 
+SPEED_MIN_OUT = 2000      # output tokens; a shorter run is dominated by the wait for the first token, not by decoding
+SPEED_WARN = 1.5          # the arms' median decode speeds differ by this factor or more -> warn
+
+
+def speed_lines(arms):
+    """Decode speed = output tokens per LLM second over the runs with at least SPEED_MIN_OUT output tokens (for reading, not judged).  The two
+    arms should be served at about the same speed.  When they are not, the wall-clock ratio and the time-outs of the run say more about the
+    gateway than about pinew: in the p05 replication plain pi decoded at a median of 45 tokens/s and pinew at 109 (FACTS N30), and no
+    earlier round had a gap like that, so nothing in the summary showed it."""
+    sp = {}
+    for a in ("base", "pinew"):
+        sp[a] = [(r["tokens"]["output"]) / r["llm_s"] for r in arms[a]
+                 if ((r.get("tokens") or {}).get("output") or 0) >= SPEED_MIN_OUT and (r.get("llm_s") or 0) > 0]
+    if not sp["base"] or not sp["pinew"]:
+        return []
+    mb, mp = st.median(sp["base"]), st.median(sp["pinew"])
+    out = ["output tokens per LLM second (runs with >= %d output tokens; median, range):   plain pi %.0f (n=%d, %.0f-%.0f) | pinew %.0f (n=%d, %.0f-%.0f)" % (
+        SPEED_MIN_OUT, mb, len(sp["base"]), min(sp["base"]), max(sp["base"]), mp, len(sp["pinew"]), min(sp["pinew"]), max(sp["pinew"]))]
+    gap = max(mb, mp) / min(mb, mp)
+    if gap >= SPEED_WARN:
+        out.append("WARNING: the two arms were served at different speeds (%s decoded %.1fx faster). The wall-clock ratio and the time-outs of these rows "
+                   "are then partly about the gateway, not about pinew; read them with that in mind (FACTS N30)." % ("pinew" if mp > mb else "plain pi", gap))
+    return out
+
+
 def robustness_lines(rows, tasks):
     """Look, do not judge: how far each judged ratio moves when one task, or the timed-out runs, are left out (FACTS N13)."""
     timed = [r for r in rows if r.get("timed_out")]
@@ -344,6 +371,12 @@ def report(rows):
     add("== local overhead of pinew (for reading, not judged) ==")
     for ln in overhead_lines(arms):
         add(ln)
+    sl = speed_lines(arms)
+    if sl:
+        add("")
+        add("== decode speed per arm (for reading, not judged) ==")
+        for ln in sl:
+            add(ln)
     add("")
     add("== robustness: how far each ratio moves when one task, or the timed-out runs, are left out (for reading, not judged) ==")
     for ln in robustness_lines(rows, tasks):

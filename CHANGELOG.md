@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.5.4] - 2026-12-06
+
+The second interleaved round (2026-12-05, flipped order, pi 1.5.0, `minimax-code/MiniMax-M3.1-Flash`, 48 runs, real gateway) pooled with the first (96 runs) still reads "keep looking", and by the rule written before that round (`docs/ACCEPTANCE.md` section 3, first supplement) the result is a bias, not a tie: cost 1.29, wall 1.33, uncached input 1.21, total input 1.34, output 1.30 (calls 1.12 is OK; no metric is WORSE; pass 45/48 vs 42/48). All of it comes from one task, p05: pinew ran away three times in a row (80k+ output tokens, cut by the budget guard, still passing), plain pi once in the first round (timeout, failing). The cause is not established (`docs/FACTS.md` N19-N26). This release stores the evidence and adds the targeted replication that the second supplement prescribes; it does not release v2.0.0.
+
+prefix: +0 tokens/request (tooling and docs only; `extensions/`, `config/`, `prompts/`, `skills/` are byte-identical to 1.5.3 and to 1.5.1, `package.json` changes only the version; golden request fingerprint unchanged).
+
+Added
+- `tools/acceptance.py --tasks p05 --pairs 16` (with `--tag rep1`): the targeted replication. Up to 16 pairs, each one run of plain pi and one of pinew, alternating run by run (the order flips on every pair), one repetition per batch so every run keeps its event log. It counts spirals (a run with 40,000 or more output tokens, or a timed-out one) and stops by the rule written down before the first run (`docs/ACCEPTANCE.md` section 3, second supplement): at once when pinew has 4 more spirals than plain pi, after the last pair when it has at least 3 more and at least 4 in all. `rule_odds()` gives the exact false-alarm and detection chances quoted in the doc (4.1 % at 10 % / 10 %, 73 % at 8 % / 33 %). Resumable like the other designs; a restart after the rule has decided runs nothing new.
+- `docs/evidence/acceptance-20261205-flipped/` (the 48 result rows and the arena report, home path scrubbed), `docs/FACTS.md` N19-N26 (every number re-checked against the raw rows and the event log), `docs/ACCEPTANCE.md` second supplement and 4c, `docs/HANDOFF.md` pitfalls 26-27.
+- `tools/check.py`: 10 more checks (164 in total): the replication plan and its refusals, the rule on eight cases, spiral counting and pairing, `rule_odds` against exact enumeration, the whole replication loop against a scripted arena (stops after 4 pairs, runs all pairs when nothing spirals, confirms at the end with 3 more and 4 in all), the third real result alone and pooled, and the cut-off request.
+
+Fixed
+- `tools/acceptance-summary.py`: a request that the budget guard (or a timeout) cut off has no usage numbers (`usage_missing`, an all-zero last entry in `series`), and the arena's cliff finder read it as a full cache loss; the second round showed three runs with an 84,000-88,000 token "cliff" that nothing measured. The summary now counts neither that cliff nor that request (pooled cliff runs 4 -> 1). The arena's own `find_cliffs` is unchanged: it is part of the evidence.
+
 ## [1.5.3] - 2026-12-05
 
 The first interleaved acceptance (2026-12-04, pi 1.5.0, `minimax-code/MiniMax-M3.1-Flash`, 48 runs, real gateway) judged "keep looking": no metric is worse, only wall time is undecided (ratio 1.17, 90 % interval 0.90-1.48; two heavy-tailed runs, `docs/FACTS.md` N14 and N18). This release stores that evidence and prepares the second round.

@@ -1,0 +1,909 @@
+arena day1 results   (made 2026-12-05 18:58:30 CST +0800)
+
+====================================================================================================
+== system
+====================================================================================================
+time    : 2026-12-05 18:58:30 CST +0800 (local)  =  2026-12-05 10:58 UTC
+kernel  : Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39
+python  : 3.12.3
+node    : v24.15.0
+npm     : 11.12.1
+git     : git version 2.43.0
+cpus    : 4
+memory  : 8133876 kB
+pi      : /home/USER/.local/bin/pi  1.5.0
+cc      : /home/USER/.local/bin/claude  2.1.302
+setup   : home_mode=isolated  claude usage convention=None
+
+====================================================================================================
+== steps
+====================================================================================================
+step        status                      minutes
+setup       not run                           -
+selftest    not run                           -
+smoke       not run                           -
+cacheprobe  not run                           -
+calib       not run                           -
+pilot       not run                           -
+report      not run                           -
+
+====================================================================================================
+== configs/setup.json (versions and paths; no secrets)
+====================================================================================================
+{
+  "created": "2026-12-04T13:58:03Z",
+  "python": "3.12.3",
+  "tools": {
+    "git": "/usr/bin/git",
+    "bash": "/usr/bin/bash",
+    "python3": "/usr/bin/python3",
+    "node": "/home/USER/.nvm/versions/node/v24.15.0/bin/node",
+    "npm": "/home/USER/.nvm/versions/node/v24.15.0/bin/npm",
+    "make": "/usr/bin/make",
+    "tar": "/usr/bin/tar"
+  },
+  "home_mode": "isolated",
+  "cc": {
+    "bin": "/home/USER/.local/bin/claude",
+    "version": "2.1.302",
+    "model": "workbuddy-ai/deepseek-v4.1-flash[1m]",
+    "base_url": "http://127.0.0.1:3425",
+    "env_keys": [
+      "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_BASE_URL",
+      "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+      "ANTHROPIC_DEFAULT_OPUS_MODEL",
+      "ANTHROPIC_DEFAULT_SONNET_MODEL",
+      "ANTHROPIC_MODEL",
+      "ANTHROPIC_SMALL_FAST_MODEL"
+    ]
+  },
+  "pi": {
+    "provider": "magpie",
+    "model": "minimax-code/MiniMax-M3.1-Flash",
+    "api": "openai-completions",
+    "base_url": "http://127.0.0.1:3425/v1",
+    "reasoning_flag": true,
+    "context_window": 1048576,
+    "max_tokens": 524288,
+    "bin": "/home/USER/.local/bin/pi",
+    "version": "1.5.0"
+  }
+}
+
+====================================================================================================
+== run label acc3b-p01-base: report
+====================================================================================================
+ARENA REPORT  labels=acc3b-p01-base  runs=3  (re-run attempts superseded: 0)
+versions : pi 1.5.0
+models   : pi=minimax-code/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=none extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 3 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run            result  wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-------------  ------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+001_pi_p01_r1  PASS     16s      8        7/0       22713     1011      2886  83%      39%     1148  0.00156      1.15  K
+002_pi_p01_r2  PASS     13s      5        7/0       15188      115      2913  80%      93%     1262  0.00139      1.35
+003_pi_p01_r3  PASS      9s      5        4/0       13705      115      2070  84%      93%      722  0.00093      1.10
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent  n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  -----  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p01   pi     3   3/3   13s      5       15188         1651          1011      2886  83%     1148  0.00139      1.15    1.00
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent  runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  -----  ----  ----  -----------------  -----------------  --------------
+p01   pi        3     1               1011                115             93%
+
+== noise: coefficient of variation across repetitions (1 cold-start run(s) left out) ==
+metric  groups  median CV  max CV  default tie band
+------  ------  ---------  ------  ----------------
+
+== provisional comparison ==
+(need both agents, or a variant next to its baseline)
+
+note: 1 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+      With fewer than 8 tasks or fewer than 3 repetitions this is a rehearsal of the machinery, not a verdict (3+ repetitions also keep the median clear of the one cold start per task).
+
+====================================================================================================
+== run label acc3b-p01-pinew: report
+====================================================================================================
+ARENA REPORT  labels=acc3b-p01-pinew,acc3b-p01-base,acc3b-p02-base,acc3b-p02-pinew,acc3b-p03-pinew,acc3b-p03-base,acc3b-p04-base,acc3b-p04-pinew,acc3b-p05-pinew,acc3b-p05-base,acc3b-p06-base,acc3b-p06-pinew,acc3b-p07-pinew,acc3b-p07-base,acc3b-p11-base,acc3b-p11-pinew  runs=48  (re-run attempts superseded: 0)
+arms     : pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew, pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base
+versions : pi 1.5.0
+models   : pi=minimax-code/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=6e54413587d8 extra=none; pi overlay=none extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 48 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run                            result     wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-----------------------------  ---------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+acc3b-p01-pinew/001_pi_p01_r1  PASS        17s      6        6/0       22239     1588      3243  78%      19%     1642  0.00197      1.20  K
+acc3b-p01-pinew/002_pi_p01_r2  PASS        14s      6        5/0       19006       52      2570  86%      97%     1189  0.00135      1.90
+acc3b-p01-pinew/003_pi_p01_r3  PASS        15s      6        7/0       21295       52      2747  87%      97%     1342  0.00150      1.15
+acc3b-p01-base/001_pi_p01_r1   PASS        16s      8        7/0       22713     1011      2886  83%      39%     1148  0.00156      1.15  K
+acc3b-p01-base/002_pi_p01_r2   PASS        13s      5        7/0       15188      115      2913  80%      93%     1262  0.00139      1.35
+acc3b-p01-base/003_pi_p01_r3   PASS         9s      5        4/0       13705      115      2070  84%      93%      722  0.00093      1.10
+acc3b-p02-base/001_pi_p02_r1   PASS        76s     13       14/0      132577     1948     13515  88%       9%    10405  0.01032      1.14  K
+acc3b-p02-base/002_pi_p02_r2   PASS        31s      9        9/0       59827        1      7227  88%     100%     3451  0.00394      0.70
+acc3b-p02-base/003_pi_p02_r3   PASS        24s      7        9/0       43280        1      7035  84%     100%     3571  0.00374      0.79
+acc3b-p02-pinew/001_pi_p02_r1  PASS       124s     10       13/0      108558     2087      8551  90%      16%    11415  0.00991      1.16  K
+acc3b-p02-pinew/002_pi_p02_r2  PASS        91s     11       12/0       92533       39      3790  96%      98%     6862  0.00602      1.09
+acc3b-p02-pinew/003_pi_p02_r3  PASS       133s     13       13/0      164655     2087     10760  92%      16%    12586  0.01176      0.90  K
+acc3b-p03-pinew/001_pi_p03_r1  PASS        26s     12       11/0       75494     1101      7001  89%      48%     2936  0.00399      1.11  K
+acc3b-p03-pinew/002_pi_p03_r2  PASS        31s     13       12/0       88452       77      8695  90%      96%     3115  0.00438      1.18
+acc3b-p03-pinew/003_pi_p03_r3  PASS        29s     10       13/1       58760       77      6971  88%      96%     3812  0.00412      1.22
+acc3b-p03-base/001_pi_p03_r1   PASS        35s     16       26/0       94391     1692      8219  90%       7%     4593  0.00551      1.22  K
+acc3b-p03-base/002_pi_p03_r2   PASS        24s     13       12/0       70845       28      7073  90%      98%     2964  0.00380      1.16
+acc3b-p03-base/003_pi_p03_r3   PASS        23s     13       12/0       66489       28      6941  90%      98%     2801  0.00362      1.13
+acc3b-p04-base/001_pi_p04_r1   fail 1/39   49s     12       11/0       89688     1276      8412  89%      23%     3880  0.00498      2.50  K
+acc3b-p04-base/002_pi_p04_r2   PASS        45s      9        9/0       70373      124      8937  87%      93%     3305  0.00426      1.32
+acc3b-p04-base/003_pi_p04_r3   PASS        47s     11       10/0       79195      124      7903  90%      93%     3438  0.00433      2.00
+acc3b-p04-pinew/001_pi_p04_r1  fail 1/39   32s     12       11/0       98936     1725     12219  86%      13%     3036  0.00519      1.45  K
+acc3b-p04-pinew/002_pi_p04_r2  PASS        39s     12       11/0      106482      189     13109  88%      90%     4168  0.00589      1.64
+acc3b-p04-pinew/003_pi_p04_r3  PASS        62s     12       14/0      112924      189     12639  89%      90%     3559  0.00556      1.82
+acc3b-p05-pinew/001_pi_p05_r1  PASS       518s     38       37/4     1262956        -         -  93%       6%    85016  0.08210      4.15  ECKB
+acc3b-p05-pinew/002_pi_p05_r2  PASS       488s     24       24/2      747791        -         -  89%     100%    80696  0.07090      6.28  ECB
+acc3b-p05-pinew/003_pi_p05_r3  PASS       593s     39       39/1     2039706        -         -  96%     100%    80497  0.09084      4.10  ECB
+acc3b-p05-base/001_pi_p05_r1   PASS        54s      6        5/0       24565     1607      2350  84%       7%     2260  0.00226      1.68  K
+acc3b-p05-base/002_pi_p05_r2   PASS        39s      7        7/0       29810       71      2475  91%      96%     2885  0.00252      1.25
+acc3b-p05-base/003_pi_p05_r3   PASS        44s      9        8/1       46259       71      2924  94%      96%     3207  0.00302      1.15
+acc3b-p06-base/001_pi_p06_r1   PASS        94s     29       28/0      312238     1095     19815  93%      37%    11996  0.01470      3.56  K
+acc3b-p06-base/002_pi_p06_r2   PASS       166s     24       23/0      454217       71     32258  93%      96%    24023  0.02559      4.06
+acc3b-p06-base/003_pi_p06_r3   PASS        56s     19       18/0      166281       71     12994  92%      96%     7314  0.00865      3.00
+acc3b-p06-pinew/001_pi_p06_r1  PASS        52s     13       15/0      103912     1784     12784  86%      13%     7504  0.00803      1.94  K
+acc3b-p06-pinew/002_pi_p06_r2  PASS        78s     19       22/1      193462      248     18878  90%      88%    12048  0.01271      2.06
+acc3b-p06-pinew/003_pi_p06_r3  PASS        84s     23       22/0      255239      248     18959  92%      88%    11316  0.01321      3.44
+acc3b-p07-pinew/001_pi_p07_r1  PASS        84s     16       16/1      204572     1866     16683  91%       9%    14141  0.01406         -  K
+acc3b-p07-pinew/002_pi_p07_r2  PASS        87s     22       21/2      292054        1     17034  94%     100%    14033  0.01510         -
+acc3b-p07-pinew/003_pi_p07_r3  PASS        60s     17       17/0      197608        1     14560  93%     100%    11396  0.01177         -
+acc3b-p07-base/001_pi_p07_r1   PASS       166s     30       29/0      598856     1093     30339  95%      37%    24608  0.02799         -  K
+acc3b-p07-base/002_pi_p07_r2   PASS        48s      8        8/0       67212       69     11847  82%      96%     9081  0.00807         -
+acc3b-p07-base/003_pi_p07_r3   PASS       107s     14       14/0      201112       69     19859  90%      96%    16023  0.01532         -
+acc3b-p11-base/001_pi_p11_r1   PASS        45s     13       12/1      128203     1505     15594  87%      25%     8212  0.00916      1.51  K
+acc3b-p11-base/002_pi_p11_r2   PASS        50s     13       14/0      143104      225     17439  88%      89%     8957  0.00991      1.60
+acc3b-p11-base/003_pi_p11_r3   PASS        44s     13       14/0      132875      225     14122  89%      89%     7110  0.00820      1.35
+acc3b-p11-pinew/001_pi_p11_r1  PASS        45s     12       11/1      117737     2150     12808  87%       8%     6857  0.00790      1.43  K
+acc3b-p11-pinew/002_pi_p11_r2  PASS        60s     17       16/1      177533        1     13620  92%     100%     7944  0.00927      1.24
+acc3b-p11-pinew/003_pi_p11_r3  PASS        52s     17       16/0      185707        1     13655  93%     100%     7771  0.00929      1.15
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent                                                                                                                               n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  ----------------------------------------------------------------------------------------------------------------------------------  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p01   pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base          3   3/3   13s      5       15188         1651          1011      2886  83%     1148  0.00139      1.15    1.00
+p01   pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew  3   3/3   15s      6       21295         1972          1588      2747  86%     1342  0.00150      1.20    1.00
+p02   pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base          3   3/3   31s      9       59827         2137          1948      7227  88%     3571  0.00394      0.79    1.00
+p02   pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew  3   3/3  124s     11      108558         2471          2087      8551  92%    11415  0.00991      1.09    1.00
+p03   pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base          3   3/3   24s     13       70845         1820          1692      7073  90%     2964  0.00380      1.16    1.00
+p03   pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew  3   3/3   29s     12       75494         2125          1101      7001  89%     3115  0.00412      1.18    1.00
+p04   pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base          3   2/3   47s     11       79195         1660          1276      8412  89%     3438  0.00433      2.00    0.99
+p04   pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew  3   2/3   39s     12      106482         1981          1725     12639  88%     3559  0.00556      1.64    0.99
+p05   pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base          3   3/3   44s      7       29810         1735          1607      2475  91%     2885  0.00252      1.25    1.00
+p05   pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew  3   3/3  518s     38     1262956         2056             -         -  93%    80696  0.08210      4.15    1.00
+p06   pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base          3   3/3   94s     24      312238         1735          1095     19815  93%    11996  0.01470      3.56       -
+p06   pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew  3   3/3   78s     19      193462         2040          1784     18878  90%    11316  0.01271      2.06       -
+p07   pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base          3   3/3  107s     14      201112         1733          1093     19859  90%    16023  0.01532         -    1.00
+p07   pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew  3   3/3   84s     17      204572         2054          1866     16683  93%    14033  0.01406         -    1.00
+p11   pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base          3   3/3   45s     13      132875         2017          1505     15594  88%     8212  0.00916      1.51    1.00
+p11   pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew  3   3/3   52s     17      177533         2338          2150     13620  92%     7771  0.00927      1.24    1.00
+
+== failing runs: why (verifier notes) ==
+acc3b-p04-base/001_pi_p04_r1: hidden/visible tests failed
+acc3b-p04-pinew/001_pi_p04_r1: hidden/visible tests failed
+
+== guard extensions: gate blocks (safety-gate, fidelity-gate) and budget-guard events (from stderr, non-interactive mode) ==
+arm                                                                                                                                 runs  runs with a block  gate blocks  of them fidelity  budget soft  budget hard
+----------------------------------------------------------------------------------------------------------------------------------  ----  -----------------  -----------  ----------------  -----------  -----------
+pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew    24                  0            0                 0            3            3
+pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base            24                  0            0                 0            0            0
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent                                                                                                                               runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  ----------------------------------------------------------------------------------------------------------------------------------  ----  ----  -----------------  -----------------  --------------
+p01   pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base             3     1               1011                115             93%
+p01   pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew     3     1               1588                 52             97%
+p02   pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base             3     1               1948                  1            100%
+p02   pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew     3     2               2087                 39             16%
+p03   pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base             3     1               1692                 28             98%
+p03   pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew     3     1               1101                 77             96%
+p04   pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base             3     1               1276                124             93%
+p04   pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew     3     1               1725                189             90%
+p05   pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base             3     1               1607                 71             96%
+p05   pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew     3     1                  -                  -            100%
+p06   pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base             3     1               1095                 71             96%
+p06   pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew     3     1               1784                248             88%
+p07   pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base             3     1               1093                 69             96%
+p07   pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew     3     1               1866                  1            100%
+p11   pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base             3     1               1505                225             89%
+p11   pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew     3     1               2150                  1            100%
+
+== noise: coefficient of variation across repetitions (17 cold-start run(s) left out) ==
+metric  groups  median CV  max CV  default tie band
+------  ------  ---------  ------  ----------------
+
+== provisional variant pi@acc3b-p01-base+acc3b-p02-base+acc3b-p03-base+acc3b-p04-base+acc3b-p05-base+acc3b-p06-base+acc3b-p07-base+acc3b-p11-base vs baseline pi@acc3b-p01-pinew+acc3b-p02-pinew+acc3b-p03-pinew+acc3b-p04-pinew+acc3b-p05-pinew+acc3b-p06-pinew+acc3b-p07-pinew+acc3b-p11-pinew, per task (W/T/L from the first one's side; band = tie) ==
+task  pass         cost $             rest unc       cold 1st unc  1st prompt   all prompt       out tok        calls        wall s        tool err     diff/ref     timeout
+----  -----------  -----------------  -------------  ------------  -----------  ---------------  -------------  -----------  ------------  -----------  -----------  -------
+p01   T 100%/100%  T 0.00139/0.00150  T 2886/2747    W 1011/1588   W 1651/1972  W 15188/21295    T 1148/1342    W 5.0/6.0    T 13.3/15.0   T 0.0%/0.0%  T 1.15/1.20  T 0%/0%
+p02   T 100%/100%  W 0.00394/0.00991  T 7227/8551    T 1948/2087   W 2137/2471  W 59827/108558   W 3571/11415   W 9.0/11.0   W 30.7/123.7  T 0.0%/0.0%  W 0.79/1.09  T 0%/0%
+p03   T 100%/100%  T 0.00380/0.00412  T 7073/7001    L 1692/1101   W 1820/2125  T 70845/75494    T 2964/3115    T 13.0/12.0  T 24.4/29.2   T 0.0%/0.0%  T 1.16/1.18  T 0%/0%
+p04   T 67%/67%    W 0.00433/0.00556  W 8412/12639   W 1276/1725   W 1660/1981  W 79195/106482   T 3438/3559    T 11.0/12.0  T 47.5/39.2   T 0.0%/0.0%  T 2.00/1.64  T 0%/0%
+p05   T 100%/100%  W 0.00252/0.08210  n/a            n/a           W 1735/2056  W 29810/1262956  W 2885/80696   W 7.0/38.0   W 43.6/518.4  W 0.0%/8.3%  W 1.25/4.15  T 0%/0%
+p06   T 100%/100%  T 0.01470/0.01271  T 19815/18878  W 1095/1784   W 1735/2040  L 312238/193462  T 11996/11316  L 24.0/19.0  T 94.2/77.9   T 0.0%/0.0%  L 3.56/2.06  T 0%/0%
+p07   T 100%/100%  T 0.01532/0.01406  T 19859/16683  W 1093/1866   W 1733/2054  T 201112/204572  T 16023/14033  W 14.0/17.0  L 106.7/83.6  W 0.0%/6.2%  n/a          T 0%/0%
+p11   T 100%/100%  T 0.00916/0.00927  T 15594/13620  W 1505/2150   W 2017/2338  W 132875/177533  T 8212/7771    W 13.0/17.0  T 45.1/51.9   W 0.0%/6.2%  T 1.51/1.24  T 0%/0%
+
+metric                                       W  T  L
+-------------------------------------------  -  -  -  -------------------------------------------
+pass rate                                    0  8  0  higher is better
+cost (USD)                                   3  5  0  lower is better
+uncached input tokens after the 1st request  1  6  0  lower is better
+1st-request uncached tokens (worst run)      5  1  1  lower is better (worst run, not the median)
+first-request prompt tokens                  8  0  0  lower is better
+total prompt tokens                          5  2  1  lower is better
+output tokens                                2  6  0  lower is better
+LLM calls                                    5  2  1  lower is better
+wall seconds                                 2  5  1  lower is better
+tool error rate                              3  5  0  lower is better
+minimality (diff / reference diff)           2  4  1  lower is better
+timeout rate                                 0  8  0  lower is better
+
+note: 8 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+
+== cache cliffs (call index, tokens that should have been cache hits but were not) ==
+001_pi_p05_r1: call 38 lost 87921
+002_pi_p05_r2: call 24 lost 84367
+003_pi_p05_r3: call 39 lost 87882
+
+WARNING: some runs have LLM calls without usage numbers: first-request tokens and cache-cliff columns are unreliable for them (totals come from the agent's final summary)
+
+====================================================================================================
+== run label acc3b-p02-base: report
+====================================================================================================
+ARENA REPORT  labels=acc3b-p02-base  runs=3  (re-run attempts superseded: 0)
+versions : pi 1.5.0
+models   : pi=minimax-code/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=none extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 3 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run            result  wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-------------  ------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+001_pi_p02_r1  PASS     76s     13       14/0      132577     1948     13515  88%       9%    10405  0.01032      1.14  K
+002_pi_p02_r2  PASS     31s      9        9/0       59827        1      7227  88%     100%     3451  0.00394      0.70
+003_pi_p02_r3  PASS     24s      7        9/0       43280        1      7035  84%     100%     3571  0.00374      0.79
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent  n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  -----  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p02   pi     3   3/3   31s      9       59827         2137          1948      7227  88%     3571  0.00394      0.79    1.00
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent  runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  -----  ----  ----  -----------------  -----------------  --------------
+p02   pi        3     1               1948                  1            100%
+
+== noise: coefficient of variation across repetitions (1 cold-start run(s) left out) ==
+metric  groups  median CV  max CV  default tie band
+------  ------  ---------  ------  ----------------
+
+== provisional comparison ==
+(need both agents, or a variant next to its baseline)
+
+note: 1 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+      With fewer than 8 tasks or fewer than 3 repetitions this is a rehearsal of the machinery, not a verdict (3+ repetitions also keep the median clear of the one cold start per task).
+
+====================================================================================================
+== run label acc3b-p02-pinew: report
+====================================================================================================
+ARENA REPORT  labels=acc3b-p02-pinew  runs=3  (re-run attempts superseded: 0)
+versions : pi 1.5.0
+models   : pi=minimax-code/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=6e54413587d8 extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 3 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run            result  wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-------------  ------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+001_pi_p02_r1  PASS    124s     10       13/0      108558     2087      8551  90%      16%    11415  0.00991      1.16  K
+002_pi_p02_r2  PASS     91s     11       12/0       92533       39      3790  96%      98%     6862  0.00602      1.09
+003_pi_p02_r3  PASS    133s     13       13/0      164655     2087     10760  92%      16%    12586  0.01176      0.90  K
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent  n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  -----  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p02   pi     3   3/3  124s     11      108558         2471          2087      8551  92%    11415  0.00991      1.09    1.00
+
+== guard extensions: gate blocks (safety-gate, fidelity-gate) and budget-guard events (from stderr, non-interactive mode) ==
+arm  runs  runs with a block  gate blocks  of them fidelity  budget soft  budget hard
+---  ----  -----------------  -----------  ----------------  -----------  -----------
+pi      3                  0            0                 0            0            0
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent  runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  -----  ----  ----  -----------------  -----------------  --------------
+p02   pi        3     2               2087                 39             16%
+
+== noise: coefficient of variation across repetitions (2 cold-start run(s) left out) ==
+metric  groups  median CV  max CV  default tie band
+------  ------  ---------  ------  ----------------
+
+== provisional comparison ==
+(need both agents, or a variant next to its baseline)
+
+note: 1 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+      With fewer than 8 tasks or fewer than 3 repetitions this is a rehearsal of the machinery, not a verdict (3+ repetitions also keep the median clear of the one cold start per task).
+
+====================================================================================================
+== run label acc3b-p03-base: report
+====================================================================================================
+ARENA REPORT  labels=acc3b-p03-base  runs=3  (re-run attempts superseded: 0)
+versions : pi 1.5.0
+models   : pi=minimax-code/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=none extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 3 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run            result  wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-------------  ------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+001_pi_p03_r1  PASS     35s     16       26/0       94391     1692      8219  90%       7%     4593  0.00551      1.22  K
+002_pi_p03_r2  PASS     24s     13       12/0       70845       28      7073  90%      98%     2964  0.00380      1.16
+003_pi_p03_r3  PASS     23s     13       12/0       66489       28      6941  90%      98%     2801  0.00362      1.13
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent  n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  -----  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p03   pi     3   3/3   24s     13       70845         1820          1692      7073  90%     2964  0.00380      1.16    1.00
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent  runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  -----  ----  ----  -----------------  -----------------  --------------
+p03   pi        3     1               1692                 28             98%
+
+== noise: coefficient of variation across repetitions (1 cold-start run(s) left out) ==
+metric  groups  median CV  max CV  default tie band
+------  ------  ---------  ------  ----------------
+
+== provisional comparison ==
+(need both agents, or a variant next to its baseline)
+
+note: 1 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+      With fewer than 8 tasks or fewer than 3 repetitions this is a rehearsal of the machinery, not a verdict (3+ repetitions also keep the median clear of the one cold start per task).
+
+====================================================================================================
+== run label acc3b-p03-pinew: report
+====================================================================================================
+ARENA REPORT  labels=acc3b-p03-pinew  runs=3  (re-run attempts superseded: 0)
+versions : pi 1.5.0
+models   : pi=minimax-code/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=6e54413587d8 extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 3 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run            result  wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-------------  ------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+001_pi_p03_r1  PASS     26s     12       11/0       75494     1101      7001  89%      48%     2936  0.00399      1.11  K
+002_pi_p03_r2  PASS     31s     13       12/0       88452       77      8695  90%      96%     3115  0.00438      1.18
+003_pi_p03_r3  PASS     29s     10       13/1       58760       77      6971  88%      96%     3812  0.00412      1.22
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent  n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  -----  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p03   pi     3   3/3   29s     12       75494         2125          1101      7001  89%     3115  0.00412      1.18    1.00
+
+== guard extensions: gate blocks (safety-gate, fidelity-gate) and budget-guard events (from stderr, non-interactive mode) ==
+arm  runs  runs with a block  gate blocks  of them fidelity  budget soft  budget hard
+---  ----  -----------------  -----------  ----------------  -----------  -----------
+pi      3                  0            0                 0            0            0
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent  runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  -----  ----  ----  -----------------  -----------------  --------------
+p03   pi        3     1               1101                 77             96%
+
+== noise: coefficient of variation across repetitions (1 cold-start run(s) left out) ==
+metric  groups  median CV  max CV  default tie band
+------  ------  ---------  ------  ----------------
+
+== provisional comparison ==
+(need both agents, or a variant next to its baseline)
+
+note: 1 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+      With fewer than 8 tasks or fewer than 3 repetitions this is a rehearsal of the machinery, not a verdict (3+ repetitions also keep the median clear of the one cold start per task).
+
+====================================================================================================
+== run label acc3b-p04-base: report
+====================================================================================================
+ARENA REPORT  labels=acc3b-p04-base  runs=3  (re-run attempts superseded: 0)
+versions : pi 1.5.0
+models   : pi=minimax-code/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=none extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 3 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run            result     wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-------------  ---------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+001_pi_p04_r1  fail 1/39   49s     12       11/0       89688     1276      8412  89%      23%     3880  0.00498      2.50  K
+002_pi_p04_r2  PASS        45s      9        9/0       70373      124      8937  87%      93%     3305  0.00426      1.32
+003_pi_p04_r3  PASS        47s     11       10/0       79195      124      7903  90%      93%     3438  0.00433      2.00
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent  n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  -----  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p04   pi     3   2/3   47s     11       79195         1660          1276      8412  89%     3438  0.00433      2.00    0.99
+
+== failing runs: why (verifier notes) ==
+001_pi_p04_r1: hidden/visible tests failed
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent  runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  -----  ----  ----  -----------------  -----------------  --------------
+p04   pi        3     1               1276                124             93%
+
+== noise: coefficient of variation across repetitions (1 cold-start run(s) left out) ==
+metric  groups  median CV  max CV  default tie band
+------  ------  ---------  ------  ----------------
+
+== provisional comparison ==
+(need both agents, or a variant next to its baseline)
+
+note: 1 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+      With fewer than 8 tasks or fewer than 3 repetitions this is a rehearsal of the machinery, not a verdict (3+ repetitions also keep the median clear of the one cold start per task).
+
+====================================================================================================
+== run label acc3b-p04-pinew: report
+====================================================================================================
+ARENA REPORT  labels=acc3b-p04-pinew  runs=3  (re-run attempts superseded: 0)
+versions : pi 1.5.0
+models   : pi=minimax-code/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=6e54413587d8 extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 3 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run            result     wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-------------  ---------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+001_pi_p04_r1  fail 1/39   32s     12       11/0       98936     1725     12219  86%      13%     3036  0.00519      1.45  K
+002_pi_p04_r2  PASS        39s     12       11/0      106482      189     13109  88%      90%     4168  0.00589      1.64
+003_pi_p04_r3  PASS        62s     12       14/0      112924      189     12639  89%      90%     3559  0.00556      1.82
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent  n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  -----  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p04   pi     3   2/3   39s     12      106482         1981          1725     12639  88%     3559  0.00556      1.64    0.99
+
+== failing runs: why (verifier notes) ==
+001_pi_p04_r1: hidden/visible tests failed
+
+== guard extensions: gate blocks (safety-gate, fidelity-gate) and budget-guard events (from stderr, non-interactive mode) ==
+arm  runs  runs with a block  gate blocks  of them fidelity  budget soft  budget hard
+---  ----  -----------------  -----------  ----------------  -----------  -----------
+pi      3                  0            0                 0            0            0
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent  runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  -----  ----  ----  -----------------  -----------------  --------------
+p04   pi        3     1               1725                189             90%
+
+== noise: coefficient of variation across repetitions (1 cold-start run(s) left out) ==
+metric  groups  median CV  max CV  default tie band
+------  ------  ---------  ------  ----------------
+
+== provisional comparison ==
+(need both agents, or a variant next to its baseline)
+
+note: 1 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+      With fewer than 8 tasks or fewer than 3 repetitions this is a rehearsal of the machinery, not a verdict (3+ repetitions also keep the median clear of the one cold start per task).
+
+====================================================================================================
+== run label acc3b-p05-base: report
+====================================================================================================
+ARENA REPORT  labels=acc3b-p05-base  runs=3  (re-run attempts superseded: 0)
+versions : pi 1.5.0
+models   : pi=minimax-code/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=none extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 3 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run            result  wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-------------  ------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+001_pi_p05_r1  PASS     54s      6        5/0       24565     1607      2350  84%       7%     2260  0.00226      1.68  K
+002_pi_p05_r2  PASS     39s      7        7/0       29810       71      2475  91%      96%     2885  0.00252      1.25
+003_pi_p05_r3  PASS     44s      9        8/1       46259       71      2924  94%      96%     3207  0.00302      1.15
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent  n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  -----  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p05   pi     3   3/3   44s      7       29810         1735          1607      2475  91%     2885  0.00252      1.25    1.00
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent  runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  -----  ----  ----  -----------------  -----------------  --------------
+p05   pi        3     1               1607                 71             96%
+
+== noise: coefficient of variation across repetitions (1 cold-start run(s) left out) ==
+metric  groups  median CV  max CV  default tie band
+------  ------  ---------  ------  ----------------
+
+== provisional comparison ==
+(need both agents, or a variant next to its baseline)
+
+note: 1 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+      With fewer than 8 tasks or fewer than 3 repetitions this is a rehearsal of the machinery, not a verdict (3+ repetitions also keep the median clear of the one cold start per task).
+
+====================================================================================================
+== run label acc3b-p05-pinew: report
+====================================================================================================
+ARENA REPORT  labels=acc3b-p05-pinew  runs=3  (re-run attempts superseded: 0)
+versions : pi 1.5.0
+models   : pi=minimax-code/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=6e54413587d8 extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 3 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run            result  wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-------------  ------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+001_pi_p05_r1  PASS    518s     38       37/4     1262956        -         -  93%       6%    85016  0.08210      4.15  ECKB
+002_pi_p05_r2  PASS    488s     24       24/2      747791        -         -  89%     100%    80696  0.07090      6.28  ECB
+003_pi_p05_r3  PASS    593s     39       39/1     2039706        -         -  96%     100%    80497  0.09084      4.10  ECB
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent  n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  -----  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p05   pi     3   3/3  518s     38     1262956         2056             -         -  93%    80696  0.08210      4.15    1.00
+
+== guard extensions: gate blocks (safety-gate, fidelity-gate) and budget-guard events (from stderr, non-interactive mode) ==
+arm  runs  runs with a block  gate blocks  of them fidelity  budget soft  budget hard
+---  ----  -----------------  -----------  ----------------  -----------  -----------
+pi      3                  0            0                 0            3            3
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent  runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  -----  ----  ----  -----------------  -----------------  --------------
+p05   pi        3     1                  -                  -            100%
+
+== noise: coefficient of variation across repetitions (1 cold-start run(s) left out) ==
+metric  groups  median CV  max CV  default tie band
+------  ------  ---------  ------  ----------------
+
+== provisional comparison ==
+(need both agents, or a variant next to its baseline)
+
+note: 1 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+      With fewer than 8 tasks or fewer than 3 repetitions this is a rehearsal of the machinery, not a verdict (3+ repetitions also keep the median clear of the one cold start per task).
+
+== cache cliffs (call index, tokens that should have been cache hits but were not) ==
+001_pi_p05_r1: call 38 lost 87921
+002_pi_p05_r2: call 24 lost 84367
+003_pi_p05_r3: call 39 lost 87882
+
+WARNING: some runs have LLM calls without usage numbers: first-request tokens and cache-cliff columns are unreliable for them (totals come from the agent's final summary)
+
+====================================================================================================
+== run label acc3b-p06-base: report
+====================================================================================================
+ARENA REPORT  labels=acc3b-p06-base  runs=3  (re-run attempts superseded: 0)
+versions : pi 1.5.0
+models   : pi=minimax-code/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=none extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 3 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run            result  wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-------------  ------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+001_pi_p06_r1  PASS     94s     29       28/0      312238     1095     19815  93%      37%    11996  0.01470      3.56  K
+002_pi_p06_r2  PASS    166s     24       23/0      454217       71     32258  93%      96%    24023  0.02559      4.06
+003_pi_p06_r3  PASS     56s     19       18/0      166281       71     12994  92%      96%     7314  0.00865      3.00
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent  n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  -----  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p06   pi     3   3/3   94s     24      312238         1735          1095     19815  93%    11996  0.01470      3.56       -
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent  runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  -----  ----  ----  -----------------  -----------------  --------------
+p06   pi        3     1               1095                 71             96%
+
+== noise: coefficient of variation across repetitions (1 cold-start run(s) left out) ==
+metric  groups  median CV  max CV  default tie band
+------  ------  ---------  ------  ----------------
+
+== provisional comparison ==
+(need both agents, or a variant next to its baseline)
+
+note: 1 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+      With fewer than 8 tasks or fewer than 3 repetitions this is a rehearsal of the machinery, not a verdict (3+ repetitions also keep the median clear of the one cold start per task).
+
+====================================================================================================
+== run label acc3b-p06-pinew: report
+====================================================================================================
+ARENA REPORT  labels=acc3b-p06-pinew  runs=3  (re-run attempts superseded: 0)
+versions : pi 1.5.0
+models   : pi=minimax-code/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=6e54413587d8 extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 3 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run            result  wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-------------  ------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+001_pi_p06_r1  PASS     52s     13       15/0      103912     1784     12784  86%      13%     7504  0.00803      1.94  K
+002_pi_p06_r2  PASS     78s     19       22/1      193462      248     18878  90%      88%    12048  0.01271      2.06
+003_pi_p06_r3  PASS     84s     23       22/0      255239      248     18959  92%      88%    11316  0.01321      3.44
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent  n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  -----  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p06   pi     3   3/3   78s     19      193462         2040          1784     18878  90%    11316  0.01271      2.06       -
+
+== guard extensions: gate blocks (safety-gate, fidelity-gate) and budget-guard events (from stderr, non-interactive mode) ==
+arm  runs  runs with a block  gate blocks  of them fidelity  budget soft  budget hard
+---  ----  -----------------  -----------  ----------------  -----------  -----------
+pi      3                  0            0                 0            0            0
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent  runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  -----  ----  ----  -----------------  -----------------  --------------
+p06   pi        3     1               1784                248             88%
+
+== noise: coefficient of variation across repetitions (1 cold-start run(s) left out) ==
+metric  groups  median CV  max CV  default tie band
+------  ------  ---------  ------  ----------------
+
+== provisional comparison ==
+(need both agents, or a variant next to its baseline)
+
+note: 1 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+      With fewer than 8 tasks or fewer than 3 repetitions this is a rehearsal of the machinery, not a verdict (3+ repetitions also keep the median clear of the one cold start per task).
+
+====================================================================================================
+== run label acc3b-p07-base: report
+====================================================================================================
+ARENA REPORT  labels=acc3b-p07-base  runs=3  (re-run attempts superseded: 0)
+versions : pi 1.5.0
+models   : pi=minimax-code/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=none extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 3 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run            result  wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-------------  ------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+001_pi_p07_r1  PASS    166s     30       29/0      598856     1093     30339  95%      37%    24608  0.02799         -  K
+002_pi_p07_r2  PASS     48s      8        8/0       67212       69     11847  82%      96%     9081  0.00807         -
+003_pi_p07_r3  PASS    107s     14       14/0      201112       69     19859  90%      96%    16023  0.01532         -
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent  n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  -----  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p07   pi     3   3/3  107s     14      201112         1733          1093     19859  90%    16023  0.01532         -    1.00
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent  runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  -----  ----  ----  -----------------  -----------------  --------------
+p07   pi        3     1               1093                 69             96%
+
+== noise: coefficient of variation across repetitions (1 cold-start run(s) left out) ==
+metric  groups  median CV  max CV  default tie band
+------  ------  ---------  ------  ----------------
+
+== provisional comparison ==
+(need both agents, or a variant next to its baseline)
+
+note: 1 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+      With fewer than 8 tasks or fewer than 3 repetitions this is a rehearsal of the machinery, not a verdict (3+ repetitions also keep the median clear of the one cold start per task).
+
+====================================================================================================
+== run label acc3b-p07-pinew: report
+====================================================================================================
+ARENA REPORT  labels=acc3b-p07-pinew  runs=3  (re-run attempts superseded: 0)
+versions : pi 1.5.0
+models   : pi=minimax-code/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=6e54413587d8 extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 3 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run            result  wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-------------  ------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+001_pi_p07_r1  PASS     84s     16       16/1      204572     1866     16683  91%       9%    14141  0.01406         -  K
+002_pi_p07_r2  PASS     87s     22       21/2      292054        1     17034  94%     100%    14033  0.01510         -
+003_pi_p07_r3  PASS     60s     17       17/0      197608        1     14560  93%     100%    11396  0.01177         -
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent  n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  -----  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p07   pi     3   3/3   84s     17      204572         2054          1866     16683  93%    14033  0.01406         -    1.00
+
+== guard extensions: gate blocks (safety-gate, fidelity-gate) and budget-guard events (from stderr, non-interactive mode) ==
+arm  runs  runs with a block  gate blocks  of them fidelity  budget soft  budget hard
+---  ----  -----------------  -----------  ----------------  -----------  -----------
+pi      3                  0            0                 0            0            0
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent  runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  -----  ----  ----  -----------------  -----------------  --------------
+p07   pi        3     1               1866                  1            100%
+
+== noise: coefficient of variation across repetitions (1 cold-start run(s) left out) ==
+metric  groups  median CV  max CV  default tie band
+------  ------  ---------  ------  ----------------
+
+== provisional comparison ==
+(need both agents, or a variant next to its baseline)
+
+note: 1 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+      With fewer than 8 tasks or fewer than 3 repetitions this is a rehearsal of the machinery, not a verdict (3+ repetitions also keep the median clear of the one cold start per task).
+
+====================================================================================================
+== run label acc3b-p11-base: report
+====================================================================================================
+ARENA REPORT  labels=acc3b-p11-base  runs=3  (re-run attempts superseded: 0)
+versions : pi 1.5.0
+models   : pi=minimax-code/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=none extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 3 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run            result  wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-------------  ------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+001_pi_p11_r1  PASS     45s     13       12/1      128203     1505     15594  87%      25%     8212  0.00916      1.51  K
+002_pi_p11_r2  PASS     50s     13       14/0      143104      225     17439  88%      89%     8957  0.00991      1.60
+003_pi_p11_r3  PASS     44s     13       14/0      132875      225     14122  89%      89%     7110  0.00820      1.35
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent  n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  -----  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p11   pi     3   3/3   45s     13      132875         2017          1505     15594  88%     8212  0.00916      1.51    1.00
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent  runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  -----  ----  ----  -----------------  -----------------  --------------
+p11   pi        3     1               1505                225             89%
+
+== noise: coefficient of variation across repetitions (1 cold-start run(s) left out) ==
+metric  groups  median CV  max CV  default tie band
+------  ------  ---------  ------  ----------------
+
+== provisional comparison ==
+(need both agents, or a variant next to its baseline)
+
+note: 1 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+      With fewer than 8 tasks or fewer than 3 repetitions this is a rehearsal of the machinery, not a verdict (3+ repetitions also keep the median clear of the one cold start per task).
+
+====================================================================================================
+== run label acc3b-p11-pinew: report
+====================================================================================================
+ARENA REPORT  labels=acc3b-p11-pinew  runs=3  (re-run attempts superseded: 0)
+versions : pi 1.5.0
+models   : pi=minimax-code/MiniMax-M3.1-Flash
+effort   : pi:low
+toolsets : pi toolset=default tools_exposed=4
+variants : pi overlay=6e54413587d8 extra=none
+prices   : minimax-m3.1-flash  (cost recomputed from tokens with prices.json)
+sandbox  : landlock: 3 runs
+
+flags: T timeout, I infra error, X protected test file modified, P looked at the evaluation's files, E agent error, C cache cliff, K cold start (1st-request hit < 50%), G a gate (safety / fidelity) blocked a tool call, B budget-guard fired
+unc = input tokens NOT served from the cache: '1st unc' on the first request, 'rest unc' on all later ones
+
+== runs ==
+run            result  wall  calls  tools/err  prompt tok  1st unc  rest unc  hit  1st hit  out tok   cost $  diff/ref  flags
+-------------  ------  ----  -----  ---------  ----------  -------  --------  ---  -------  -------  -------  --------  -----
+001_pi_p11_r1  PASS     45s     12       11/1      117737     2150     12808  87%       8%     6857  0.00790      1.43  K
+002_pi_p11_r2  PASS     60s     17       16/1      177533        1     13620  92%     100%     7944  0.00927      1.24
+003_pi_p11_r3  PASS     52s     17       16/0      185707        1     13655  93%     100%     7771  0.00929      1.15
+
+== per task x agent (median over repetitions; 'cold 1st unc' is the worst run) ==
+task  agent  n  pass  wall  calls  prompt tok  1st req tok  cold 1st unc  rest unc  hit  out tok   cost $  diff/ref  checks
+----  -----  -  ----  ----  -----  ----------  -----------  ------------  --------  ---  -------  -------  --------  ------
+p11   pi     3   3/3   52s     17      177533         2338          2150     13620  92%     7771  0.00927      1.24    1.00
+
+== guard extensions: gate blocks (safety-gate, fidelity-gate) and budget-guard events (from stderr, non-interactive mode) ==
+arm  runs  runs with a block  gate blocks  of them fidelity  budget soft  budget hard
+---  ----  -----------------  -----------  ----------------  -----------  -----------
+pi      3                  0            0                 0            0            0
+
+== cache warmth: did the run start cold, and what did that cost? ==
+task  agent  runs  cold  cold: 1st unc tok  warm: 1st unc tok  median 1st hit
+----  -----  ----  ----  -----------------  -----------------  --------------
+p11   pi        3     1               2150                  1            100%
+
+== noise: coefficient of variation across repetitions (1 cold-start run(s) left out) ==
+metric  groups  median CV  max CV  default tie band
+------  ------  ---------  ------  ----------------
+
+== provisional comparison ==
+(need both agents, or a variant next to its baseline)
+
+note: 1 task(s), at least 3 run(s) per task and arm.  The board compares medians, and a gap inside the tie band is a tie.
+      With fewer than 8 tasks or fewer than 3 repetitions this is a rehearsal of the machinery, not a verdict (3+ repetitions also keep the median clear of the one cold start per task).
+

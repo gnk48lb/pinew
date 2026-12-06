@@ -176,18 +176,38 @@ def judge(point, lo, hi, band):
     return "UNSURE"
 
 
+def real_cliffs(r):
+    """The cache cliffs of a row without the artefact of a cut-off last request (FACTS N19): when the budget guard or a timeout aborts a
+    request before the gateway reports its usage, the series ends with an all-zero entry (prompt 0, cache_read 0) and the arena's cliff
+    finder reads that as a full loss of the cache.  Nothing was measured there, so it is no cliff."""
+    series = r.get("series") or []
+    keep = []
+    for c in r.get("cliffs") or []:
+        i = (c.get("call") or 0) - 1
+        if 0 <= i < len(series) and not series[i][0]:
+            continue
+        keep.append(c)
+    return keep
+
+
+def measured_requests(r):
+    """The requests of a row that came back with usage numbers (a cut-off last request has none)."""
+    return sum(1 for e in r["series"] if e[0])
+
+
 def cache_health(rows):
     out = {}
     for arm in ("base", "pinew"):
         rs = [r for r in rows if r["arm"] == arm]
         if not rs:
             continue
-        reqs = sum(len(r["series"]) for r in rs)
-        cliffs = sum(len(r.get("cliffs") or []) for r in rs)
+        reqs = sum(measured_requests(r) for r in rs)
+        cliffs = sum(len(real_cliffs(r)) for r in rs)
         late = [r for r in rs if r.get("rep", 1) >= 2]
         cold = [r for r in late if (r.get("first_req") or {}).get("hit_rate", 1) < 0.5]
-        out[arm] = dict(runs=len(rs), requests=reqs, cliff_requests=cliffs, cliff_runs=sum(1 for r in rs if r.get("cliffs")),
-                        lost=sum(r.get("lost_tokens") or 0 for r in rs), late=len(late), cold=len(cold),
+        artefact = lambda r: sum(c.get("lost") or 0 for c in (r.get("cliffs") or []) if c not in real_cliffs(r))
+        out[arm] = dict(runs=len(rs), requests=reqs, cliff_requests=cliffs, cliff_runs=sum(1 for r in rs if real_cliffs(r)),
+                        lost=sum(max(0, (r.get("lost_tokens") or 0) - artefact(r)) for r in rs), late=len(late), cold=len(cold),
                         hit=st.mean(r["cache_hit_rate"] for r in rs if r.get("cache_hit_rate") is not None),
                         lat=med([r["llm_s"] / max(1, len(r["series"])) for r in rs if r.get("llm_s") is not None]))
     return out
@@ -263,7 +283,7 @@ def report(rows):
         rs = [r for r in rows if r["label"] == lb]
         add("%-22s %-5s %4d %9s %2d/%-2d %8.4f %8.0f %7d %9.1f" % (
             lb, rs[0]["arm"], len(rs), (rs[0].get("started_at") or "")[11:16], sum(1 for r in rs if r["pass"]), len(rs), sum(r["cost_usd"] for r in rs),
-            sum(r["wall_s"] for r in rs), sum(len(r.get("cliffs") or []) for r in rs), med([r["llm_s"] / max(1, len(r["series"])) for r in rs if r.get("llm_s") is not None]) or 0))
+            sum(r["wall_s"] for r in rs), sum(len(real_cliffs(r)) for r in rs), med([r["llm_s"] / max(1, len(r["series"])) for r in rs if r.get("llm_s") is not None]) or 0))
     add("")
     add("== per task: median over the runs of each arm (base | pinew) ==")
     add("%-4s %7s %-19s %-19s %-17s %-15s" % ("task", "pass", "cost $", "wall s", "uncached after 1st", "LLM calls"))

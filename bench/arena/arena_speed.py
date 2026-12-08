@@ -30,8 +30,9 @@ def order(pair):
 
 
 def run(cfg_root, ws_root, out_dir, bins, pairs, overlay, payload_dirs, timeout, thinking, real_home=False, prompt=PROMPT,
-        allow_net=False, progress=None, runs_dir=None):
+        allow_net=False, progress=None, runs_dir=None, pi_version=None):
     """pairs x (plain pi, pinew) runs of `prompt`, in an empty workspace.  overlay: the pinew overlay folder (the arena's --pi-config).
+    pi_version: what `pi --version` says NOW (not what setup recorded), kept in every row.
     Returns the rows (also written to <out_dir>/speed.jsonl, one folder per run next to it)."""
     if os.path.exists(out_dir):
         core.safe_rmtree(out_dir, runs_dir or os.path.dirname(out_dir))
@@ -64,7 +65,7 @@ def run(cfg_root, ws_root, out_dir, bins, pairs, overlay, payload_dirs, timeout,
                    "stop": calls[-1].get("stop") if calls else None, "error": tr["agent_error"],
                    "system_sections": tr["meta"].get("system_sections_chars"), "first_user_chars": tr["meta"].get("first_user_chars"),
                    "payload_sha": core.payload_sha(parts), "payload_parts": parts,
-                   "model": tr["meta"].get("model"), "thinking": tr["meta"].get("thinking")}
+                   "model": tr["meta"].get("model"), "thinking": tr["meta"].get("thinking"), "pi_version": pi_version}
             rows.append(row)
             core.save_json(os.path.join(run_dir, "result.json"), row)
             core.retire_env_dir(envd, run_dir)

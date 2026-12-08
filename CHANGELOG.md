@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.0.2] - 2026-12-08
+
+Acceptance tooling patch, found on the day the first real pi upgrade (1.5.0 to 1.8.0) happened: the speed probe named the pi version that `arena.py setup` had recorded, not the one that runs, and the acceptance script never refreshed that record. Nothing that reaches the model changes.
+
+prefix: +0 tokens/request (tools, bench and docs only; `extensions/`, `config/`, `prompts/`, `skills/` untouched, payload fingerprint still 2482c01d0831; overlay digest unchanged).
+
+Fixed
+- `arena.py speedprobe` took the pi version for its header from `configs/setup.json` (what `setup` saw when it ran), so after an upgrade it would have labelled 1.8.0 numbers "pi 1.5.0". It now runs `pi --version` itself, prints `WARNING: pi is X now, setup recorded Y` when they differ, puts X in the header and keeps it in every row (`pi_version`). Rows of a normal `arena.py run` were not affected: they already asked the binary (`agent_version`).
+- `tools/acceptance.py` skipped `arena.py setup` whenever setup.json already named the model, so the recorded pi version went stale after an upgrade (every batch of a round would have printed the same warning). It now also compares the recorded version with `pi --version` of the recorded binary and runs `arena.py setup` again (free, a few seconds, asks no model) when they differ, when that binary does not run, or when no version was recorded; the plan of `--dry-run` says so.
+- Tests: the arena selftest has 407 checks (one new in "speed probe": stale note, header, rows, warning); `tools/check.py` goes from 193 to 195 (a setup redone after an upgrade, a pi that does not run, no version note, a different model; `pi_version_of` on real scripts).
+
 ## [2.0.1] - 2026-12-08
 
 Acceptance tooling patch. v2.0.0 left two questions open about what was actually running in a round (the overlay digest does not cover the payload folders, and the size of the first request moved without a known cause) and wrote a decode-speed premise check into the rules without a tool to run it. This release adds the missing records and the tool. Nothing that reaches the model changes.

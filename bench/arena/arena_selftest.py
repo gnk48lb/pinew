@@ -695,9 +695,9 @@ def speedprobe_checks(arena_dir, tmp, mock, base, bins, real_home, versions):
         return [(True, "pi not found: skipped")]
     cfgd = os.path.join(tmp, "speed-configs")
     write_configs(cfgd, base)
-    core.save_json(os.path.join(cfgd, "setup.json"), {
+    core.save_json(os.path.join(cfgd, "setup.json"), {          # setup's note of the pi version is OLD on purpose: the pi was upgraded since
         "home_mode": "real" if real_home else "isolated", "usage": {"cc": "additive"},
-        "pi": {"bin": bins["pi"], "version": versions.get("pi")}, "cc": {"bin": bins.get("cc") or "/nonexistent/claude", "version": versions.get("cc")}})
+        "pi": {"bin": bins["pi"], "version": "0.0.1"}, "cc": {"bin": bins.get("cc") or "/nonexistent/claude", "version": versions.get("cc")}})
     runs_d, ws_d = os.path.join(tmp, "speed-runs"), os.path.join(tmp, "ws-speed")
     ovl, ext = os.path.join(tmp, "speed-overlay"), os.path.join(tmp, "speed-payload", "extensions")
     os.makedirs(ovl)
@@ -744,6 +744,10 @@ def speedprobe_checks(arena_dir, tmp, mock, base, bins, real_home, versions):
         text = open(out_txt).read() if os.path.exists(out_txt) else ""
         c.append((("OK:" in text or "WARNING:" in text) and "payload fingerprint of the pinew runs: %s" % want in text and "pinew decoded faster in" in text
                   and os.path.exists(os.path.join(runs_d, "_speed", "sp", "speed.txt")), "the text says what it found and is saved twice"))
+        real = versions.get("pi")
+        c.append((all(r.get("pi_version") == real for r in rows) and ("pi %s, model" % real) in text and "pi 0.0.1" not in text
+                  and "WARNING: pi is %s now, setup recorded 0.0.1" % real in out,
+                  "the probe reports the pi that runs now (%s), not the version setup noted (0.0.1): in every row, in the header, and with a WARNING" % real))
         code, out = go("--label", "sp2", "--pi-config", os.path.join(tmp, "speed-no-overlay"))
         c.append((code == 2 and "is not a directory" in out, "a missing --pi-config is refused (exit %s)" % code))
     finally:

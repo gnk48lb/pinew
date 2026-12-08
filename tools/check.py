@@ -1460,10 +1460,13 @@ def c_speed(w):
     import contextlib
     import io
 
-    def run_main(argv, rc_probe=0):
+    def run_main(argv, rc_probe=0, recorded="1.8.0", now="1.8.0", have="minimax-code/MiniMax-M3.1-Flash"):
         root = w.dir / ("probe-arena-%d" % len(list(w.dir.glob("probe-arena-*"))))
         (root / "configs").mkdir(parents=True)
-        (root / "configs" / "setup.json").write_text(json.dumps({"pi": {"model": "minimax-code/MiniMax-M3.1-Flash"}}))
+        pi_note = {"model": have, "bin": "/usr/bin/pi"}
+        if recorded is not None:
+            pi_note["version"] = recorded
+        (root / "configs" / "setup.json").write_text(json.dumps({"pi": pi_note}))
         calls = []
 
         def fake_arena(*a, capture=False):
@@ -1471,7 +1474,11 @@ def c_speed(w):
             return (rc_probe if a[0] == "speedprobe" else 0), ""
         saved = (acc.ARENA, acc.arena, acc.pi_choice, acc.subprocess.run, acc.shutil.which, acc.sys.argv)
         acc.ARENA, acc.arena, acc.pi_choice = root, fake_arena, (lambda args: ("magpie", "minimax-code/MiniMax-M3.1-Flash"))
-        acc.subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a[0], 0, "candidate overlay written\n", "")
+        def fake_run(cmd, *a, **k):
+            if list(cmd)[-1:] == ["--version"]:                      # what `pi --version` says now
+                return subprocess.CompletedProcess(cmd, 0, "%s\n" % now, "") if now else subprocess.CompletedProcess(cmd, 127, "", "not found")
+            return subprocess.CompletedProcess(cmd, 0, "candidate overlay written\n", "")
+        acc.subprocess.run = fake_run
         acc.shutil.which = lambda n: "/usr/bin/" + n if n in ("claude", "pi") else None
         acc.sys.argv = ["acceptance.py"] + argv
         out = io.StringIO()
@@ -1492,6 +1499,27 @@ def c_speed(w):
     rc3, calls3, out3 = run_main(["--probe"], rc_probe=1)
     ok("acceptance --probe is its own thing: with a round's options it is refused (exit 2, nothing called), and a probe that fails says so and exits 1",
        all(rc == 2 and calls == [] for rc, calls in bad) and rc3 == 1 and "the probe did not finish (exit 1)" in out3, (bad, rc3, out3[-200:]))
+    setup_call = ["setup", "--pi-provider", "magpie", "--pi-model", "minimax-code/MiniMax-M3.1-Flash"]
+    rc4, calls4, out4 = run_main(["--probe"], recorded="1.5.0", now="1.8.0")
+    rc5, calls5, out5 = run_main(["--probe"], now=None)
+    rc6, calls6, out6 = run_main(["--probe"], have="other-provider/other-model")
+    rc7, calls7, out7 = run_main(["--probe"], recorded=None)
+    ok("acceptance: after a pi upgrade the arena setup is redone first (free): a recorded 1.5.0 against a running 1.8.0, a pi that does not run, a setup with no version note "
+       "and a different model each call 'setup' before the probe and say why (not for a different model); the same pi and model skip it",
+       rc4 == rc5 == rc6 == rc7 == 0 and calls4 == [setup_call, want] and "pi is 1.8.0 now, the arena setup recorded 1.5.0" in out4
+       and calls5 == [setup_call, want] and "pi is not runnable now, the arena setup recorded 1.8.0" in out5
+       and calls6 == [setup_call, want] and "pi is" not in out6 and calls7 == [setup_call, want] and "recorded no version" in out7 and calls == [want],
+       (calls4, out4[:200], calls5, out5[:200], calls6, calls7, out7[:200]))
+    fake_pi = w.dir / "fake-pi-version"
+    fake_pi.mkdir()
+    cases = {}
+    for name, body in (("plain", "echo 1.8.0"), ("words", "echo 'pi 1.8.0-beta.2 (managed)'"), ("fails", "echo 1.8.0; exit 3"), ("silent", "true")):
+        f = fake_pi / name
+        f.write_text("#!/bin/sh\n" + body + "\n")
+        f.chmod(0o755)
+        cases[name] = acc.pi_version_of(f)
+    ok("acceptance: pi_version_of reads the first version-like token of `pi --version` ('1.8.0', and '1.8.0-beta.2' from a longer line); a failing, silent or missing binary gives None",
+       cases == {"plain": "1.8.0", "words": "1.8.0-beta.2", "fails": None, "silent": None} and acc.pi_version_of(fake_pi / "missing") is None, cases)
 
 
 @check("installer: arena data survives an update")

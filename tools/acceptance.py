@@ -238,16 +238,38 @@ def rule_odds(n_max, p_plain, p_pinew, futility=True):
     return confirmed, pairs_run
 
 
+VERSION_RE = r"\d+\.\d+\.\d+(?:[-+.\w]*)?"      # the arena's own pattern (arena_core.tool_version)
+
+
+def pi_version_of(binary):
+    """What `binary --version` prints now (the first version-like token), or None when it does not run."""
+    try:
+        r = subprocess.run([str(binary), "--version"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(VERSION_RE, (r.stdout or "") + " " + (r.stderr or ""))
+    return m.group(0) if r.returncode == 0 and m else None
+
+
 def ensure_setup(provider, model):
-    """`arena.py setup`, unless configs/setup.json already has this model.  0 = ready, else the exit code main() returns."""
+    """`arena.py setup`, unless configs/setup.json already has this model AND the pi it recorded is the pi that runs now: after a pi upgrade
+    the recorded version is stale, and the arena would warn at every batch (a free, quick step; it asks no model).  0 = ready, else the exit
+    code main() returns."""
     setup_json = ARENA / "configs" / "setup.json"
-    have = None
+    pi = {}
     if setup_json.is_file():
         try:
-            have = (json.loads(setup_json.read_text(encoding="utf-8")).get("pi") or {}).get("model")
+            pi = json.loads(setup_json.read_text(encoding="utf-8")).get("pi") or {}
         except ValueError:
             pass
-    if have is None or not (have == model or have.endswith("/" + model) or model.endswith("/" + str(have))):
+    have = pi.get("model")
+    redo = have is None or not (have == model or have.endswith("/" + model) or model.endswith("/" + str(have)))
+    if not redo:
+        now = pi_version_of(pi["bin"]) if pi.get("bin") else None
+        if now is None or now != pi.get("version"):
+            print("pi is %s now, the arena setup recorded %s: running arena.py setup again (free, a few seconds)." % (now or "not runnable", pi.get("version") or "no version"))
+            redo = True
+    if redo:
         rc, _ = arena("setup", "--pi-provider", provider, "--pi-model", model)
         if rc != 0:
             print("\nsetup failed (exit %s). Send me the last 30 lines of the output above." % rc)
@@ -278,7 +300,7 @@ def probe(args, provider, model):
     print("decode-speed probe (docs/ACCEPTANCE.md, third supplement): %d pairs = %d pi runs of ONE request that needs about 3,000 output tokens, plain pi and pinew alternating, thinking low" % (n, 2 * n))
     print("time: about %d-%d minutes; cost: about $0.02 at MiniMax-M3.1-Flash prices.  It writes only the arena's own folders and %s." % (max(3, n), 2 * n + 2, CAND))
     print("model: %s / %s   (from %s)" % (provider, model, agent_dir() / "settings.json"))
-    steps = ["arena.py setup --pi-provider %s --pi-model %s        (skipped when configs/setup.json already has this model)" % (provider, model),
+    steps = ["arena.py setup --pi-provider %s --pi-model %s        (skipped when configs/setup.json already has this model and the pi that runs now)" % (provider, model),
              "build the pinew candidate overlay                     -> %s" % CAND,
              "arena.py " + " ".join(probe_args(n))]
     for k, step in enumerate(steps, 1):
@@ -321,7 +343,7 @@ def suite_args(i, b):
 
 
 def plan(provider, model, bl):
-    steps = ["arena.py setup --pi-provider %s --pi-model %s        (skipped when configs/setup.json already has this model)" % (provider, model),
+    steps = ["arena.py setup --pi-provider %s --pi-model %s        (skipped when configs/setup.json already has this model and the pi that runs now)" % (provider, model),
              "arena.py selftest                                     (free, about 3 minutes; skipped while it has passed on this arena code)",
              "build the pinew candidate overlay                     -> %s" % CAND]
     for i, b in enumerate(bl):

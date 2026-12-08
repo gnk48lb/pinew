@@ -392,6 +392,11 @@ def cmd_speedprobe(args):
             die("--payload-dir %s is not a directory" % d)
     core.arena_lock(args.ws_root, "speedprobe")
     bins = {"pi": setup["pi"]["bin"]}
+    real_home = setup.get("home_mode") == "real"
+    ver = core.tool_version(bins["pi"], core.base_env(tmp_run_dir("version-probe"), real_home=real_home))     # the pi that runs NOW, not setup's note
+    rec = (setup.get("pi") or {}).get("version")
+    if rec and ver != rec:
+        print("WARNING: pi is %s now, setup recorded %s; the numbers below are for %s\n" % (ver, rec, ver))
     label = args.label or time.strftime("speed-%Y%m%d-%H%M%S")
     out_dir = os.path.join(RUNS_DIR, "_speed", label)
     print("speedprobe %s: %d pairs = %d pi runs of one request that needs about 3,000 output tokens, plain pi and pinew alternating "
@@ -403,11 +408,10 @@ def cmd_speedprobe(args):
             i, n, r["arm"], r["pair"], r["output"], r["llm_s"] or 0, "-" if s is None else "%.0f tok/s" % s,
             "  [timeout]" if r["timed_out"] else ("  [error: %s]" % r["error"] if r["error"] else "")), flush=True)
     rows = arena_speed.run(CFG_ROOT, args.ws_root, out_dir, bins, args.pairs, os.path.abspath(os.path.expanduser(args.pi_config)),
-                           args.payload_dir, args.timeout, args.pi_thinking, real_home=setup.get("home_mode") == "real",
-                           progress=progress, runs_dir=RUNS_DIR)
-    ver = (setup.get("pi") or {}).get("version")
+                           args.payload_dir, args.timeout, args.pi_thinking, real_home=real_home,
+                           progress=progress, runs_dir=RUNS_DIR, pi_version=ver)
     text = arena_speed.report(rows, "speed probe %s: pi %s, model %s, thinking %s, %s" % (
-        label, ver or "?", (rows[0].get("model") if rows else None) or (setup.get("pi") or {}).get("model") or "?",
+        label, ver, (rows[0].get("model") if rows else None) or (setup.get("pi") or {}).get("model") or "?",
         args.pi_thinking, time.strftime("%Y-%m-%d %H:%M:%S")))
     print("\n" + text)
     path = os.path.join(os.path.dirname(os.path.abspath(args.out)) if args.out else tempfile.gettempdir(),

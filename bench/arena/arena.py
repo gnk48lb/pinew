@@ -8,6 +8,7 @@
   python3 arena.py smoke                 one tiny real request per agent through your real gateway
   python3 arena.py calib                 what do pi --thinking and claude --effort levels really do? (same short question)
   python3 arena.py cacheprobe            how reliable is the gateway's prompt cache? (no agent involved)
+  python3 arena.py speedprobe --pi-config D   is the gateway serving plain pi and the variant at the same decode speed right now? (minutes)
   python3 arena.py tasks [--check]       list tasks / verify "unsolved fails, reference solution passes"
   python3 arena.py suite [--label L]     the task suite in one resumable command: check tasks -> run -> report -> ONE file to send back
   python3 arena.py run --label L ...     run the tasks (see --help)
@@ -25,6 +26,7 @@ import shlex
 import shutil
 import signal
 import sys
+import tempfile
 import time
 import traceback
 
@@ -33,6 +35,7 @@ import arena_day1
 import arena_parse
 import arena_probe
 import arena_report
+import arena_speed
 
 ARENA_DIR = core.ARENA_DIR
 CFG_ROOT = os.path.join(ARENA_DIR, "configs")
@@ -377,6 +380,45 @@ def cmd_calib(args):
     print("\nsaved %s (+ calib.jsonl); send me that folder's two files" % os.path.dirname(out))
 
 
+# ------------------------------------------------------------------------------------------ speedprobe
+def cmd_speedprobe(args):
+    """Is the gateway serving plain pi and the pi variant at the same decode speed right now?  See arena_speed.py."""
+    setup = load_setup()
+    if not os.path.isdir(args.pi_config):
+        die("--pi-config %s is not a directory" % args.pi_config)
+    args.payload_dir = [os.path.abspath(os.path.expanduser(d)) for d in (args.payload_dir or [])]
+    for d in args.payload_dir:
+        if not os.path.isdir(d):
+            die("--payload-dir %s is not a directory" % d)
+    core.arena_lock(args.ws_root, "speedprobe")
+    bins = {"pi": setup["pi"]["bin"]}
+    label = args.label or time.strftime("speed-%Y%m%d-%H%M%S")
+    out_dir = os.path.join(RUNS_DIR, "_speed", label)
+    print("speedprobe %s: %d pairs = %d pi runs of one request that needs about 3,000 output tokens, plain pi and pinew alternating "
+          "(about %d minutes, a few cents)\n" % (label, args.pairs, 2 * args.pairs, max(3, 2 * args.pairs)), flush=True)
+
+    def progress(i, n, r):
+        s = arena_speed.speed(r)
+        print("[%2d/%d] %-5s pair %d  output %6d  llm %6.1fs  %s%s" % (
+            i, n, r["arm"], r["pair"], r["output"], r["llm_s"] or 0, "-" if s is None else "%.0f tok/s" % s,
+            "  [timeout]" if r["timed_out"] else ("  [error: %s]" % r["error"] if r["error"] else "")), flush=True)
+    rows = arena_speed.run(CFG_ROOT, args.ws_root, out_dir, bins, args.pairs, os.path.abspath(os.path.expanduser(args.pi_config)),
+                           args.payload_dir, args.timeout, args.pi_thinking, real_home=setup.get("home_mode") == "real",
+                           progress=progress, runs_dir=RUNS_DIR)
+    ver = (setup.get("pi") or {}).get("version")
+    text = arena_speed.report(rows, "speed probe %s: pi %s, model %s, thinking %s, %s" % (
+        label, ver or "?", (rows[0].get("model") if rows else None) or (setup.get("pi") or {}).get("model") or "?",
+        args.pi_thinking, time.strftime("%Y-%m-%d %H:%M:%S")))
+    print("\n" + text)
+    path = os.path.join(os.path.dirname(os.path.abspath(args.out)) if args.out else tempfile.gettempdir(),
+                        os.path.basename(args.out) if args.out else "arena-speed-%s.txt" % label)
+    for p in (path, os.path.join(out_dir, "speed.txt")):
+        with open(p, "w") as f:
+            f.write(text + "\n")
+    print("\nsaved %s (the rows are in %s/speed.jsonl)" % (path, out_dir))
+    sys.exit(0)
+
+
 # ------------------------------------------------------------------------------------------ cacheprobe
 def cmd_cacheprobe(args):
     """How reliable is the gateway's prompt cache (no agent involved)?  See arena_probe.py."""
@@ -416,6 +458,17 @@ def cmd_run(args):
             "order": "task-major"}
     if args.pi_config and not os.path.isdir(args.pi_config):
         die("--pi-config %s is not a directory" % args.pi_config)
+    # What the pi variant loads BY PATH (extensions, prompts, skills, ...) is not in the overlay digest: its own fingerprint
+    # goes into every row (variant.payload_sha / payload_parts), computed again at the start of each run.
+    args.payload_dir = [os.path.abspath(os.path.expanduser(d)) for d in (args.payload_dir or [])]
+    for d in args.payload_dir:
+        if not os.path.isdir(d):
+            die("--payload-dir %s is not a directory" % d)
+    try:
+        payload_now = core.payload_parts(args.payload_dir)
+    except ValueError as e:
+        die(str(e))
+    sha_now = core.payload_sha(payload_now)
     label_dir = os.path.join(RUNS_DIR, args.label)
     plan_path = os.path.join(label_dir, "plan.json")
     if os.path.exists(label_dir):
@@ -424,6 +477,17 @@ def cmd_run(args):
         old = core.load_json(plan_path)
         if old and old != plan and not args.force:
             die("--resume with a different plan than the one stored in %s (use --force to override)" % plan_path)
+        if sha_now and not args.force:                       # one label, one payload
+            for dn in sorted(os.listdir(label_dir)):
+                try:
+                    was = ((core.load_json(os.path.join(label_dir, dn, "result.json"), {}) or {}).get("variant") or {}).get("payload_sha")
+                except (ValueError, OSError, AttributeError):
+                    was = None
+                if was and was != sha_now:
+                    die("--resume: run %s of label %r ran payload %s, the files now give %s. One label holds one payload: pick a "
+                        "new label, or use --force to mix them (the summary will warn)." % (dn, args.label, was, sha_now))
+    if sha_now:
+        print("payload fingerprint %s (%s)" % (sha_now, ", ".join("%s %s" % kv for kv in payload_now.items())), flush=True)
     os.makedirs(label_dir, exist_ok=True)
     core.save_json(plan_path, plan)
 
@@ -501,7 +565,7 @@ def cmd_run(args):
             opts = {"pi_thinking": args.pi_thinking, "cc_effort": args.cc_effort, "toolset": args.toolset,
                     "extra_args": shlex.split(args.pi_extra if ag == "pi" else args.cc_extra),
                     "pi_template": args.pi_config, "pi_overlay_sha": plan["pi_config_sha"], "real_home": real_home,
-                    "cc_inclusive": cc_inclusive}
+                    "payload_dirs": args.payload_dir or None, "cc_inclusive": cc_inclusive}
             row = None
             while True:
                 t0 = time.time()
@@ -596,6 +660,8 @@ def suite_steps(args):
             run += [flag, getattr(args, opt)]
     if args.pi_config:                                  # the steps run in arena/, so a relative path must be made absolute now
         run += ["--pi-config", os.path.abspath(os.path.expanduser(args.pi_config))]
+    for d in getattr(args, "payload_dir", None) or []:
+        run += ["--payload-dir", os.path.abspath(os.path.expanduser(d))]
     for opt, flag in (("force", "--force"), ("keep_dirs", "--keep-dirs"), ("allow_net", "--allow-net"), ("redo_infra", "--redo-infra")):
         if getattr(args, opt):
             run.append(flag)
@@ -695,6 +761,10 @@ def add_run_options(p, suite=False):
     p.add_argument("--ws-root", default=DEFAULT_WS_ROOT, help="where task workspaces are created (default /tmp/arena-ws)")
     p.add_argument("--pi-config", help="a pi VARIANT: a directory layered on top of the blank baseline configs/pi "
                                        "(settings.json merged key by key; AGENTS.md, extensions/, ... added)")
+    p.add_argument("--payload-dir", action="append", default=[], metavar="DIR",
+                   help="a directory the pi variant loads BY PATH (repeatable, e.g. a package's extensions/ and prompts/): its content "
+                        "is hashed at the start of every run and stored in the row (variant.payload_sha, payload_parts), because "
+                        "--pi-config's digest only covers the overlay folder")
     p.add_argument("--pi-extra", default="", help="extra pi arguments, e.g. '-e /path/ext.ts'")
     p.add_argument("--cc-extra", default="", help="extra claude arguments")
     p.add_argument("--price-model", help="force this key of prices.json for every row")
@@ -763,6 +833,17 @@ def build_parser():
     p.add_argument("--ws-root", default=DEFAULT_WS_ROOT)
     p.add_argument("--price-model")
     p.set_defaults(fn=cmd_calib)
+
+    p = sub.add_parser("speedprobe", help="is the gateway serving plain pi and a pi variant at the same decode speed right now? (a few minutes)")
+    p.add_argument("--label")
+    p.add_argument("--pairs", type=int, default=4, help="pairs of runs, plain pi and the variant alternating (default 4)")
+    p.add_argument("--pi-config", required=True, help="the variant's overlay folder (tools/arena-candidate.py), as for run")
+    p.add_argument("--payload-dir", action="append", default=[], metavar="DIR", help="as for run: directories the variant loads by path, fingerprinted")
+    p.add_argument("--pi-thinking", default="low")
+    p.add_argument("--timeout", type=int, default=300, help="per run, seconds (default 300)")
+    p.add_argument("--ws-root", default=DEFAULT_WS_ROOT)
+    p.add_argument("--out", help="where to write the text (default: arena-speed-<label>.txt in the temp folder)")
+    p.set_defaults(fn=cmd_speedprobe)
 
     p = sub.add_parser("cacheprobe", help="how reliable is the gateway's prompt cache? (no agent involved)")
     p.add_argument("--label", default="probe1")

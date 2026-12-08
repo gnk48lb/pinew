@@ -1023,7 +1023,7 @@ def c_acceptance(w):
         (exit 1, no result), like an interruption.  A suite call for a label that already has a result leaves it alone, like --resume.  Returns (exit code, arena calls, text)."""
         (root / "configs").mkdir(parents=True, exist_ok=True)
         (root / "configs" / "setup.json").write_text(json.dumps({"pi": {"model": "minimax-code/MiniMax-M3.1-Flash"}}))
-        (root / "configs" / ".acceptance-selftest-ok").write_text("ok\n")
+        (root / "configs" / ".acceptance-selftest-ok").write_text("ok " + acc.arena_code_sha() + "\n")       # the selftest has passed on this (empty) arena
         calls = []
 
         def fake_arena(*a, capture=False):
@@ -1238,6 +1238,260 @@ def c_acc_summary(w):
     ok("acceptance-summary: arms served at 40 and 120 tokens/s print the decode-speed block with the warning (pinew 3.0x faster) and the verdict is still read from the ratios",
        "plain pi 40 (n=9, 40-40) | pinew 120 (n=9, 120-120)" in rs.stdout and "pinew decoded 3.0x faster" in rs.stdout and "== verdict ==" in rs.stdout
        and "decode speed per arm" not in good.stdout, rs.stdout[-900:] + rs.stderr[-200:])
+    # FACTS N31: what ran -- the payload fingerprint, the system prompt layout and the size of the first request, and a warning when pooled rows disagree
+    def with_info(rows, mutate=None):
+        out = []
+        for row in rows:
+            row = json.loads(json.dumps(row))
+            pin = bool(row["variant"]["pi_overlay_sha"])
+            if pin:
+                row["variant"]["payload_sha"] = "aaaaaaaaaaaa"
+                row["variant"]["payload_parts"] = {"extensions": "e1e1e1e1e1e1", "config": "c1c1c1c1c1c1", "prompts": "p1p1p1p1p1p1", "skills": "s1s1s1s1s1s1"}
+            row["system_sections"] = {"preamble": 126, "tools": 274, "rules": 589, "docs": 1212, "cwd": 26}
+            if pin:
+                row["system_sections"]["project_context"] = 1482
+            row["first_user_chars"] = 207
+            if mutate:
+                mutate(row, pin)
+            out.append(row)
+        return out
+
+    def summary_of(name, rows):
+        f = w.dir / name
+        f.write_text("\n".join(json.dumps(x) for x in rows) + "\n")
+        return subprocess.run([sys.executable, "-I", tool, "--rows", str(f)], capture_output=True, text=True, timeout=60).stdout
+    base_rows = gen_rows("acc2", 1.0)
+    clean = summary_of("what-ran-clean.jsonl", with_info(base_rows))
+    ok("acceptance-summary: rows that carry the payload fingerprint and the system prompt layout print them, and nothing warns when everything agrees",
+       "== what ran: payload, system prompt, first request" in clean
+       and "payload fingerprint of the pinew rows: aaaaaaaaaaaa (config c1c1c1c1c1c1, extensions e1e1e1e1e1e1, prompts p1p1p1p1p1p1, skills s1s1s1s1s1s1) in 9 of 9 rows" in clean
+       and "system prompt, plain pi (characters per section, 9 rows): cwd 26 / docs 1,212 / preamble 126 / rules 589 / tools 274" in clean
+       and "system prompt, pinew (characters per section, 9 rows): cwd 26 / docs 1,212 / preamble 126 / project_context 1,482 / rules 589 / tools 274" in clean
+       and "pinew minus plain pi, characters: project_context +1482" in clean and "WARNING" not in clean, clean[-1200:])
+
+    def second_payload(row, pin):
+        if pin and row["task"] == "p03":
+            row["variant"]["payload_sha"] = "bbbbbbbbbbbb"
+            row["variant"]["payload_parts"]["extensions"] = "e2e2e2e2e2e2"
+    two = summary_of("what-ran-two.jsonl", with_info(base_rows, second_payload))
+    ok("acceptance-summary: pinew rows with two different payload fingerprints are flagged, with the batches and the folder that differs (the pooled ratios would mix two payloads)",
+       "WARNING: the pinew rows carry 2 different payload fingerprints" in two and "aaaaaaaaaaaa: 6 rows" in two and "bbbbbbbbbbbb: 3 rows, batches acc2-p03-pinew" in two
+       and "folders that differ: extensions" in two, two[-1400:])
+
+    def other_layout(row, pin):
+        if pin and row["task"] == "p02":
+            row["system_sections"]["rules"] = 600
+    lay = summary_of("what-ran-layout.jsonl", with_info(base_rows, other_layout))
+    ok("acceptance-summary: one arm showing two system prompt layouts is flagged with both", "WARNING: the pinew rows show 2 different system prompt layouts" in lay
+       and "rules 600" in lay and "rules 589" in lay, lay[-1400:])
+
+    def moved_first(row, pin):
+        if pin and row["task"] == "p02" and row["rep"] == 3:
+            row["first_req"]["prompt_total"] += 67
+    mv = summary_of("what-ran-first.jsonl", with_info(base_rows, moved_first))
+    ok("acceptance-summary: a first request that is 67 tokens larger in some runs is flagged (2,320 x2 / 2,387 x1), and says the section sizes agree, so it is not the system prompt text",
+       "WARNING: the first request of pinew on p02 is not the same size every time: 2,320 x2 / 2,387 x1 tokens" in mv and "section sizes agree, so it is not the system prompt text" in mv
+       and "of plain pi on p02" not in mv, mv[-1400:])
+
+    def asked_differently(row, pin):
+        if pin:
+            row["first_user_chars"] = 300
+    ask = summary_of("what-ran-asked.jsonl", with_info(base_rows, asked_differently))
+    ok("acceptance-summary: arms that were asked things of different lengths are flagged", "WARNING: the first user message has different lengths in the two arms (plain pi 207, pinew 300 characters)" in ask, ask[-800:])
+    old = summary_of("what-ran-old.jsonl", base_rows)
+    ok("acceptance-summary: rows from before v2.0.1 (no fingerprint, no layout) say so instead of guessing", "payload fingerprint: not recorded in these rows" in old and "system prompt, plain pi (characters" not in old and "system prompt, pinew (characters" not in old, old[-800:])
+    pooled = subprocess.run([sys.executable, "-I", tool, "--rows", str(ev2), str(ev3), str(ev5)], capture_output=True, text=True, timeout=180).stdout
+    ok("acceptance-summary: the real pi 1.5.0 rounds pooled show what the first request did in them: pinew on p05 was 2,056 tokens in two rounds and 2,123 in the replication (FACTS N31), "
+       "and no fingerprint was stored then",
+       "payload fingerprint: not recorded in these rows" in pooled and "WARNING: the first request of pinew on p05 is not the same size every time: 2,056 x6 / 2,123 x16 tokens" in pooled,
+       [ln for ln in pooled.splitlines() if "first request of" in ln])
+
+
+def _load_module(name, path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@check("payload fingerprint")
+def c_payload(w):
+    sys.path.insert(0, str(REPO / "bench" / "arena"))
+    try:
+        import arena_core as core
+        import arena_parse
+    finally:
+        sys.path.pop(0)
+    acc = _load_module("pinew_acceptance_fp", REPO / "tools" / "acceptance.py")
+    cand = _load_module("pinew_arena_candidate", REPO / "tools" / "arena-candidate.py")
+    ok("payload fingerprint: acceptance.py and arena-candidate.py name the same folders (extensions, config, prompts, skills: what git diff calls the payload)",
+       acc.PAYLOAD_DIRS == cand.PAYLOAD_DIRS == ("extensions", "config", "prompts", "skills"), (acc.PAYLOAD_DIRS, cand.PAYLOAD_DIRS))
+    dirs = [REPO / d for d in acc.PAYLOAD_DIRS]
+    a = core.payload_parts([str(d) for d in dirs])
+    where = w.dir / "payload-copy" / "elsewhere"
+    for d in dirs:
+        shutil.copytree(str(d), str(where / d.name))
+    (where / "extensions" / "__pycache__").mkdir()
+    (where / "extensions" / "__pycache__" / "x.pyc").write_bytes(b"zz")
+    (where / "skills" / "node_modules").mkdir()
+    (where / "skills" / "node_modules" / "m.js").write_text("x")
+    (where / "prompts" / ".DS_Store").write_text("junk")
+    b = core.payload_parts([str(where / d.name) for d in reversed(dirs)])
+    ok("payload fingerprint: the same content gives the same fingerprint wherever it lives and in whatever order the folders are named; caches, bytecode and .DS_Store are no part of it",
+       a == b and core.payload_sha(a) == core.payload_sha(b) and sorted(a) == sorted(acc.PAYLOAD_DIRS) and all(re.fullmatch(r"[0-9a-f]{12}", v) for v in a.values())
+       and re.fullmatch(r"[0-9a-f]{12}", core.payload_sha(a)) is not None, (a, b))
+    skill = sorted((where / "skills").rglob("SKILL.md"))[0]
+    text = skill.read_bytes()
+    skill.write_bytes(text + b" ")
+    c1 = core.payload_parts([str(where / d.name) for d in dirs])
+    skill.write_bytes(text)
+    skill.rename(skill.with_name("OTHER.md"))
+    c2 = core.payload_parts([str(where / d.name) for d in dirs])
+    skill.with_name("OTHER.md").rename(skill)
+    (where / "prompts" / "added.md").write_text("new\n")
+    c3 = core.payload_parts([str(where / d.name) for d in dirs])
+    (where / "prompts" / "added.md").unlink()
+    c4 = core.payload_parts([str(where / d.name) for d in dirs])
+    ok("payload fingerprint: one appended byte, a renamed file and an added file each change the fingerprint, and only the part of the folder they are in; putting everything back restores it",
+       [k for k in a if a[k] != c1[k]] == ["skills"] and [k for k in a if a[k] != c2[k]] == ["skills"] and [k for k in a if a[k] != c3[k]] == ["prompts"] and c4 == a
+       and len({core.payload_sha(x) for x in (a, c1, c2, c3)}) == 4, (a, c1, c2, c3, c4))
+    try:
+        core.payload_parts(["/x/extensions", "/y/extensions"])
+        dup = False
+    except ValueError:
+        dup = True
+    ok("payload fingerprint: two payload folders with the same name are refused, no folders give no fingerprint", dup and core.payload_sha({}) is None and core.payload_parts([]) == {})
+    r = subprocess.run([sys.executable, str(REPO / "tools" / "arena-candidate.py"), "--fingerprint"], capture_output=True, text=True, timeout=60, cwd=str(w.dir))
+    ok("arena-candidate: --fingerprint prints the fingerprint of this checkout (the value the arena stores in every pinew row), writes nothing, and the library function agrees",
+       r.returncode == 0 and r.stdout.startswith("payload fingerprint %s (" % core.payload_sha(a)) and cand.fingerprint()[0] == core.payload_sha(a)
+       and not any(w.dir.glob("--*")), r.stdout + r.stderr)
+    stray = w.dir / "not-ours"
+    stray.mkdir()
+    (stray / "precious.txt").write_text("keep")
+    r1 = subprocess.run([sys.executable, str(REPO / "tools" / "arena-candidate.py"), str(stray)], capture_output=True, text=True, timeout=60)
+    r2 = subprocess.run([sys.executable, str(REPO / "tools" / "arena-candidate.py"), "--bogus"], capture_output=True, text=True, timeout=60, cwd=str(w.dir))
+    mine = w.dir / "mine"
+    r3 = subprocess.run([sys.executable, str(REPO / "tools" / "arena-candidate.py"), str(mine)], capture_output=True, text=True, timeout=60)
+    r4 = subprocess.run([sys.executable, str(REPO / "tools" / "arena-candidate.py"), str(mine)], capture_output=True, text=True, timeout=60)
+    ok("arena-candidate: a folder it did not write is left alone, an unknown option is refused and creates nothing, its own folder is rebuilt on every call",
+       r1.returncode != 0 and (stray / "precious.txt").read_text() == "keep" and "not a folder this script wrote" in r1.stderr
+       and r2.returncode == 2 and not (w.dir / "--bogus").exists() and r3.returncode == 0 and r4.returncode == 0 and sorted(p.name for p in mine.iterdir()) == ["AGENTS.md", "settings.json"],
+       (r1.stderr, r2.stdout, r3.stderr, r4.stderr))
+    ev = [{"type": "message_start", "message": {"role": "system", "sections": {"preamble": "x" * 10, "rules": "y" * 25}, "toolsAdded": [{"name": "read"}]}},
+          {"type": "message_start", "message": {"role": "user", "content": [{"type": "text", "text": "hello there"}]}},
+          {"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "hi"}], "stopReason": "stop", "model": "m",
+                                              "usage": {"input": 10, "output": 3, "cacheRead": 0, "cacheWrite": 0}}}]
+    tr = arena_parse.parse("pi", "\n".join(json.dumps(e) for e in ev) + "\n", None)
+    ok("arena_parse: the system prompt's characters per section and the length of the first user message are read from the event stream (they go into the row)",
+       tr["meta"].get("system_sections_chars") == {"preamble": 10, "rules": 25} and tr["meta"].get("first_user_chars") == 11 and tr["meta"].get("tools_exposed") == ["read"], tr["meta"])
+    pinew_args = acc.suite_args(0, {"label": "acc2-p01-pinew", "pinew": True, "tasks": "p01"})
+    base_args = acc.suite_args(0, {"label": "acc2-p01-base", "pinew": False, "tasks": "p01"})
+    given = [pinew_args[i + 1] for i, x in enumerate(pinew_args) if x == "--payload-dir"]
+    ok("acceptance: the pinew batches hand the arena every payload folder of this repo as --payload-dir, the plain pi batches none",
+       given == [str(REPO / d) for d in acc.PAYLOAD_DIRS] and "--payload-dir" not in base_args and "--pi-config" not in base_args, (pinew_args, base_args))
+    fa = w.dir / "fake-arena-code"
+    fa.mkdir()
+    (fa / "arena.py").write_text("print(1)\n")
+    saved = acc.ARENA
+    acc.ARENA = fa
+    try:
+        marker = fa / ".marker"
+        none_yet = acc.selftest_current(marker)
+        marker.write_text("2026-12-08 07:00:00 " + acc.arena_code_sha() + "\n")
+        fresh = acc.selftest_current(marker)
+        (fa / "notes.txt").write_text("not code")
+        still = acc.selftest_current(marker)
+        (fa / "arena.py").write_text("print(2)\n")
+        changed = acc.selftest_current(marker)
+        marker.write_text("2026-12-06 08:00:00\n")
+        dateonly = acc.selftest_current(marker)
+        marker.write_text("")
+        empty = acc.selftest_current(marker)
+    finally:
+        acc.ARENA = saved
+    ok("acceptance: the free arena selftest is skipped only while it has passed on THIS arena code (no marker, a marker without a digest, an empty one, or changed code: it runs again; "
+       "other files do not matter)", not none_yet and fresh and still and not changed and not dateonly and not empty, (none_yet, fresh, still, changed, dateonly, empty))
+
+
+@check("speed probe")
+def c_speed(w):
+    sys.path.insert(0, str(REPO / "bench" / "arena"))
+    try:
+        import arena_speed as sp
+    finally:
+        sys.path.pop(0)
+
+    def run(arm, pair, out, llm, **kw):
+        return dict({"arm": arm, "pair": pair, "output": out, "llm_s": llm, "error": None, "timed_out": False, "tool_calls": 0, "n": 0, "first_in_pair": arm == sp.order(pair)[0],
+                     "first_prompt": 1736 if arm == "plain" else 2123, "first_cache_read": 189, "system_sections": None, "payload_sha": None, "payload_parts": None}, **kw)
+
+    def rows(plain_s, pinew_s, n=4, out=3000):
+        return [run(a, p, out, out / (plain_s if a == "plain" else pinew_s)) for p in range(1, n + 1) for a in sp.order(p)]
+    ok("speed probe: the order flips every pair (plain pi first in odd pairs, pinew first in even ones), so neither arm always goes first",
+       sp.order(1) == ("plain", "pinew") and sp.order(2) == ("pinew", "plain") and sp.order(3) == ("plain", "pinew") and sp.order(4) == ("pinew", "plain"))
+    equal, split, flipped = rows(100, 100), rows(45, 109), rows(109, 45)
+    edge_lo, edge_hi = rows(100, 149), rows(100, 150)
+    v = {k: sp.verdict(x) for k, x in (("equal", equal), ("split", split), ("flipped", flipped), ("lo", edge_lo), ("hi", edge_hi))}
+    ok("speed probe: equal speeds read OK; plain pi at 45 and pinew at 109 tokens/s (the replication of 2026-12-06) read WARNING 'pinew decodes 2.4x faster', and the other way round names plain pi; "
+       "1.49x is OK and 1.50x is a WARNING (supplement 3's line)",
+       v["equal"][0] == "ok" and v["split"][0] == "warning" and "pinew decodes 2.4x faster" in v["split"][1] and "void, not \"not confirmed\"" in v["split"][1]
+       and v["flipped"][0] == "warning" and "plain pi decodes 2.4x faster" in v["flipped"][1] and v["lo"][0] == "ok" and v["hi"][0] == "warning", {k: x for k, x in v.items()})
+    short = rows(100, 100, out=1999)
+    broken = [dict(r, error="llm error: HTTP 500") if r["arm"] == "pinew" else r for r in equal]
+    timed = [dict(r, timed_out=True) if r["arm"] == "plain" else r for r in equal]
+    vs = [sp.verdict(x) for x in (short, broken, timed)]
+    ok("speed probe: a run shorter than 2,000 output tokens, one that errored and one that timed out give no speed (no verdict, and it says which arm is missing)",
+       all(c == "few" for c, _ in vs) and "plain pi and pinew" in vs[0][1] and vs[1][1].startswith("NO VERDICT: pinew has no run") and vs[2][1].startswith("NO VERDICT: plain pi has no run")
+       and sp.speed(run("plain", 1, 2000, 40.0)) == 50.0 and sp.speed(run("plain", 1, 1999, 40.0)) is None, vs)
+    mixed = rows(100, 100)
+    mixed[3] = dict(mixed[3], timed_out=True)
+    mixed[5] = dict(mixed[5], tool_calls=1)
+    text = sp.report(split + [], "speed probe T: pi 1.5.0")
+    text2 = sp.report(mixed, "")
+    ok("speed probe: the text has the table of pairs (who went first, output, llm seconds, tokens/s, who was faster), the two medians, 'pinew decoded faster in 4 of 4 pairs', the first request of each arm "
+       "and the verdict; a timed-out run is marked and a run that used a tool is mentioned",
+       text.startswith("speed probe T: pi 1.5.0") and "plain pi: output   llm s   tok/s" in text and "pinew 2.42x" in text and "plain pi 45 (n=4, 45-45) | pinew 109 (n=4, 109-109)" in text
+       and "pinew decoded faster in 4 of 4 pairs" in text and "first request, plain pi: 1,736 prompt tokens (189 read from cache)" in text
+       and "first request, pinew: 2,123 prompt tokens (189 read from cache)" in text and text.rstrip().endswith("tell me what this printed.")
+       and "[timeout]" in text2 and "used a tool although the request said not to" in text2, text + "\n" + text2)
+
+    acc = _load_module("pinew_acceptance_probe", REPO / "tools" / "acceptance.py")
+    import contextlib
+    import io
+
+    def run_main(argv, rc_probe=0):
+        root = w.dir / ("probe-arena-%d" % len(list(w.dir.glob("probe-arena-*"))))
+        (root / "configs").mkdir(parents=True)
+        (root / "configs" / "setup.json").write_text(json.dumps({"pi": {"model": "minimax-code/MiniMax-M3.1-Flash"}}))
+        calls = []
+
+        def fake_arena(*a, capture=False):
+            calls.append(list(a))
+            return (rc_probe if a[0] == "speedprobe" else 0), ""
+        saved = (acc.ARENA, acc.arena, acc.pi_choice, acc.subprocess.run, acc.shutil.which, acc.sys.argv)
+        acc.ARENA, acc.arena, acc.pi_choice = root, fake_arena, (lambda args: ("magpie", "minimax-code/MiniMax-M3.1-Flash"))
+        acc.subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a[0], 0, "candidate overlay written\n", "")
+        acc.shutil.which = lambda n: "/usr/bin/" + n if n in ("claude", "pi") else None
+        acc.sys.argv = ["acceptance.py"] + argv
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                rc = acc.main()
+        finally:
+            acc.ARENA, acc.arena, acc.pi_choice, acc.subprocess.run, acc.shutil.which, acc.sys.argv = saved
+        return rc, calls, out.getvalue()
+    rc, calls, out = run_main(["--probe"])
+    want = ["speedprobe", "--pi-config", str(acc.CAND), "--pairs", "4", "--pi-thinking", "low"] + sum([["--payload-dir", str(REPO / d)] for d in acc.PAYLOAD_DIRS], [])
+    ok("acceptance --probe: no round, no selftest, no report: one arena call 'speedprobe' with the pinew overlay, the payload folders and 4 pairs, then it tells you what to send",
+       rc == 0 and calls == [want] and "ONE request that needs about 3,000 output tokens" in out and "Send me the output above" in out, (rc, calls, out[-400:]))
+    rc2, calls2, out2 = run_main(["--probe", "--probe-pairs", "2", "--dry-run"])
+    ok("acceptance --probe --dry-run prints the plan (time, cost, the exact arena call) and calls nothing",
+       rc2 == 0 and calls2 == [] and "2 pairs = 4 pi runs" in out2 and "about $0.02" in out2 and "arena.py speedprobe --pi-config" in out2 and "nothing was run or written" in out2, (rc2, calls2, out2[-300:]))
+    bad = [run_main(["--probe"] + x)[0:2] for x in (["--tag", "rep1"], ["--sequential"], ["--flip"], ["--tasks", "p05", "--pairs", "2"], ["--probe-pairs", "0"])]
+    rc3, calls3, out3 = run_main(["--probe"], rc_probe=1)
+    ok("acceptance --probe is its own thing: with a round's options it is refused (exit 2, nothing called), and a probe that fails says so and exits 1",
+       all(rc == 2 and calls == [] for rc, calls in bad) and rc3 == 1 and "the probe did not finish (exit 1)" in out3, (bad, rc3, out3[-200:]))
 
 
 @check("installer: arena data survives an update")

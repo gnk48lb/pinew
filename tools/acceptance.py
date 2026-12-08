@@ -6,6 +6,7 @@
     python3 tools/acceptance.py --sequential  # the first design (3 batches, 72 runs, 2-3 hours); see below why it is no longer the default
     python3 tools/acceptance.py --tag acc3 --flip   # a second round: new labels, the opposite order on every task (docs/ACCEPTANCE.md section 5)
     python3 tools/acceptance.py --tag rep1 --tasks p05 --pairs 16   # the targeted replication (docs/ACCEPTANCE.md section 3, second supplement): see below
+    python3 tools/acceptance.py --probe       # 5-10 minutes, about $0.02: is the gateway serving plain pi and pinew at the same speed right now? (run it BEFORE a long round)
 
 The question it answers (ROADMAP v2.0): is pinew NOT WORSE than plain pi on real coding tasks, beyond the noise between two identical arms?
 The gateway's speed and cache behaviour change from minute to minute (FACTS N1), so the two arms must run side by side in time:
@@ -25,6 +26,10 @@ The gateway's speed and cache behaviour change from minute to minute (FACTS N1),
                             (docs/ACCEPTANCE.md section 3, second supplement); the tool only applies it, and the second stop line only
                             shortens the run, it never changes the answer (second supplement, continued; tools/check.py enumerates every continuation).
 
+    probe (--probe)         not a round: the SAME 3,000-token request through plain pi and through pinew, alternating, 4 pairs, and the decode speed of each arm
+                            (docs/ACCEPTANCE.md, third supplement).  The replication of 2026-12-06 ran while one arm was served at less than half the speed of
+                            the other and nobody knew until it had spent 4 h 38 min; this asks first.  It also records what each arm sent (FACTS N31).
+
 pinew is loaded BY PATH like on your machine, plus its AGENTS.md rules (tools/arena-candidate.py builds the overlay).  Steps, each skipped
 when already done: `arena.py setup` (model read from your pi settings.json), `arena.py selftest` (free), the batches (one that stopped half
 way continues with --resume), `arena.py report`, tools/acceptance-summary.py (the verdict), `arena.py pack`.  The arena keeps its state in
@@ -33,6 +38,7 @@ Needs: Claude Code on PATH (the arena's setup insists on it, pinew's runs never 
 Windows awake.  Cost: about $0.4 for 48 runs on MiniMax-M3.1-Flash (the first acceptance's 72 runs cost $0.60 at the arena's recomputed prices).
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -45,6 +51,27 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 ARENA = REPO / "bench" / "arena"
 CAND = Path.home() / ".cache" / "pinew" / "arena-candidate"
+# what "the same pinew" means: the folders pi loads BY PATH from the repo (the overlay digest only covers settings.json and AGENTS.md).
+# Their content fingerprint is stored in every pinew row (variant.payload_sha); tools/arena-candidate.py has the same list (tools/check.py compares them).
+PAYLOAD_DIRS = ("extensions", "config", "prompts", "skills")
+
+
+def arena_code_sha():
+    """Short digest of the arena's own code.  The free selftest (about 3 minutes) must have passed on THIS code: a marker written for an older
+    copy of the arena says nothing about the copy that is about to spend money, and a pull that changes bench/arena/*.py must not be taken on trust."""
+    h = hashlib.sha256()
+    for f in sorted(ARENA.glob("*.py")):
+        h.update(f.name.encode() + b"\0" + f.read_bytes() + b"\0")
+    return h.hexdigest()[:12]
+
+
+def selftest_current(marker):
+    """True when the marker file says the selftest passed on the arena code that is here now (the marker is 'DATE TIME DIGEST'; an old
+    marker without a digest counts as stale, so the selftest runs once more)."""
+    try:
+        return marker.read_text().split()[-1] == arena_code_sha()
+    except (OSError, IndexError):
+        return False
 SEQ_LABELS = ["acc-base1", "acc-pinew", "acc-base2"]
 # the replication rule (docs/ACCEPTANCE.md section 3, second supplement); the numbers are part of that text, change both or neither
 SPIRAL_OUTPUT = 40000     # output tokens of one run from which it counts as a spiral (= the soft limit of extensions/budget-guard.ts; the largest normal p05 run had 14,000)
@@ -211,6 +238,73 @@ def rule_odds(n_max, p_plain, p_pinew, futility=True):
     return confirmed, pairs_run
 
 
+def ensure_setup(provider, model):
+    """`arena.py setup`, unless configs/setup.json already has this model.  0 = ready, else the exit code main() returns."""
+    setup_json = ARENA / "configs" / "setup.json"
+    have = None
+    if setup_json.is_file():
+        try:
+            have = (json.loads(setup_json.read_text(encoding="utf-8")).get("pi") or {}).get("model")
+        except ValueError:
+            pass
+    if have is None or not (have == model or have.endswith("/" + model) or model.endswith("/" + str(have))):
+        rc, _ = arena("setup", "--pi-provider", provider, "--pi-model", model)
+        if rc != 0:
+            print("\nsetup failed (exit %s). Send me the last 30 lines of the output above." % rc)
+            return 1
+    return 0
+
+
+def build_candidate():
+    """Rebuild the pinew overlay folder; False (and a message) when that did not work."""
+    r = subprocess.run([sys.executable, str(REPO / "tools" / "arena-candidate.py"), str(CAND)], capture_output=True, text=True)
+    if r.returncode != 0:
+        print("could not build the pinew overlay in %s: %s" % (CAND, (r.stderr or r.stdout or "").strip()[-400:]))
+        return False
+    print(r.stdout.strip().splitlines()[0] if r.stdout else "")
+    return True
+
+
+def probe_args(pairs):
+    a = ["speedprobe", "--pi-config", str(CAND), "--pairs", str(pairs), "--pi-thinking", "low"]
+    for d in PAYLOAD_DIRS:
+        a += ["--payload-dir", str(REPO / d)]
+    return a
+
+
+def probe(args, provider, model):
+    """--probe: the decode-speed probe (bench/arena/arena_speed.py) through the same overlay and setup a round uses."""
+    n = args.probe_pairs
+    print("decode-speed probe (docs/ACCEPTANCE.md, third supplement): %d pairs = %d pi runs of ONE request that needs about 3,000 output tokens, plain pi and pinew alternating, thinking low" % (n, 2 * n))
+    print("time: about %d-%d minutes; cost: about $0.02 at MiniMax-M3.1-Flash prices.  It writes only the arena's own folders and %s." % (max(3, n), 2 * n + 2, CAND))
+    print("model: %s / %s   (from %s)" % (provider, model, agent_dir() / "settings.json"))
+    steps = ["arena.py setup --pi-provider %s --pi-model %s        (skipped when configs/setup.json already has this model)" % (provider, model),
+             "build the pinew candidate overlay                     -> %s" % CAND,
+             "arena.py " + " ".join(probe_args(n))]
+    for k, step in enumerate(steps, 1):
+        print("  %d. %s" % (k, step))
+    if args.dry_run:
+        print("\n(--dry-run: nothing was run or written)")
+        return 0
+    if not shutil.which("claude"):
+        print("\nClaude Code (`claude`) is not on PATH. The arena's setup needs it even though these runs never call it. Fix PATH (nvm?) and start again.")
+        return 2
+    if not shutil.which("pi"):
+        print("\npi is not on PATH")
+        return 2
+    rc = ensure_setup(provider, model)
+    if rc:
+        return rc
+    if not build_candidate():
+        return 1
+    rc, _ = arena(*probe_args(n))
+    if rc != 0:
+        print("\nthe probe did not finish (exit %s). Send me the last 30 lines of the output above." % rc)
+        return 1
+    print("\nSend me the output above (or the file on its 'saved' line).  If it says WARNING, do not start a long round now.")
+    return 0
+
+
 def suite_args(i, b):
     a = ["suite", "--label", b["label"], "--tasks", b["tasks"], "--agents", "pi", "--pi-thinking", "low", "--no-pack"]
     if b.get("reps"):
@@ -219,6 +313,8 @@ def suite_args(i, b):
         a += ["--skip", "tasks"]                      # the task check only needs to run once
     if b["pinew"]:
         a += ["--pi-config", str(CAND)]
+        for d in PAYLOAD_DIRS:
+            a += ["--payload-dir", str(REPO / d)]
     if (ARENA / "runs" / b["label"]).exists():
         a.append("--resume")
     return a
@@ -226,7 +322,7 @@ def suite_args(i, b):
 
 def plan(provider, model, bl):
     steps = ["arena.py setup --pi-provider %s --pi-model %s        (skipped when configs/setup.json already has this model)" % (provider, model),
-             "arena.py selftest                                     (free, about 3 minutes; skipped once it has passed)",
+             "arena.py selftest                                     (free, about 3 minutes; skipped while it has passed on this arena code)",
              "build the pinew candidate overlay                     -> %s" % CAND]
     for i, b in enumerate(bl):
         steps.append("arena.py " + " ".join(suite_args(i, b)).replace("--resume", "[--resume]"))
@@ -245,6 +341,8 @@ def main():
     ap.add_argument("--flip", action="store_true", help="the opposite order for every task (the ABBA pattern starts with pinew): for a second round (--tag acc3), so that over both rounds every task ran in both orders")
     ap.add_argument("--tasks", help="with --pairs: the dev task(s) to replicate, a comma list (the replication is p05: --tasks p05)")
     ap.add_argument("--pairs", type=int, metavar="N", help="the targeted replication: up to N pairs (one run of plain pi + one of pinew each, alternating run by run) of --tasks; stops early by the pre-registered rule")
+    ap.add_argument("--probe", action="store_true", help="not a round: a few-minute check of the decode speed of both arms (docs/ACCEPTANCE.md, third supplement)")
+    ap.add_argument("--probe-pairs", type=int, default=4, metavar="N", help="with --probe: pairs of runs (default 4)")
     ap.add_argument("--provider", help="pi provider (default: defaultProvider of your settings.json)")
     ap.add_argument("--model", help="pi model id (default: defaultModel of your settings.json)")
     args = ap.parse_args()
@@ -252,6 +350,11 @@ def main():
     if not provider or not model:
         print("could not read defaultProvider/defaultModel from %s: pass --provider and --model" % (agent_dir() / "settings.json"))
         return 2
+    if args.probe:
+        if args.sequential or args.flip or args.tasks or args.pairs or args.tag != "acc2" or args.probe_pairs < 1:
+            print("--probe is not a round: use it alone (or with --probe-pairs N, --dry-run)")
+            return 2
+        return probe(args, provider, model)
     if args.flip and args.sequential:
         print("--flip belongs to the interleaved design; --sequential has a fixed order")
         return 2
@@ -304,27 +407,18 @@ def main():
         print("\npi is not on PATH")
         return 2
     t0 = time.time()
-    setup_json = ARENA / "configs" / "setup.json"
-    have = None
-    if setup_json.is_file():
-        try:
-            have = (json.loads(setup_json.read_text(encoding="utf-8")).get("pi") or {}).get("model")
-        except ValueError:
-            pass
-    if have is None or not (have == model or have.endswith("/" + model) or model.endswith("/" + str(have))):
-        rc, _ = arena("setup", "--pi-provider", provider, "--pi-model", model)
-        if rc != 0:
-            print("\nsetup failed (exit %s). Send me the last 30 lines of the output above." % rc)
-            return 1
+    rc = ensure_setup(provider, model)
+    if rc:
+        return rc
     marker = ARENA / "configs" / ".acceptance-selftest-ok"
-    if not marker.exists():
+    if not selftest_current(marker):
         rc, _ = arena("selftest")
         if rc != 0:
             print("\nselftest failed (exit %s): the arena or a tool is not healthy. Send me the last 40 lines of the output above." % rc)
             return 1
-        marker.write_text(time.strftime("%Y-%m-%d %H:%M:%S") + "\n")
-    r = subprocess.run([sys.executable, str(REPO / "tools" / "arena-candidate.py"), str(CAND)], capture_output=True, text=True)
-    print(r.stdout.strip().splitlines()[0] if r.stdout else r.stderr)
+        marker.write_text(time.strftime("%Y-%m-%d %H:%M:%S") + " " + arena_code_sha() + "\n")
+    if not build_candidate():
+        return 1
     ran = []
     n_max = args.pairs * len(wanted) if args.pairs else 0
     for i, b in enumerate(bl):

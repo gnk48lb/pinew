@@ -1,6 +1,6 @@
 {
   "name": "pinew",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "A measured, cache-friendly customization pack for pi (pi.dev): extensions, skills, prompt templates and config.",
   "keywords": ["pi-package"],
   "license": "MIT",

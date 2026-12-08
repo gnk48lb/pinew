@@ -30,11 +30,12 @@
 ## 目录
 
 ```
-arena.py            命令行入口（day1 / suite / pack / setup / selftest / smoke / calib / cacheprobe / tasks / run / report / prices / sandbox / seal / unseal）
+arena.py            命令行入口（day1 / suite / pack / setup / selftest / smoke / calib / cacheprobe / speedprobe / tasks / run / report / prices / sandbox / seal / unseal）
 arena_day1.py       day1 和 suite 共用的“多步骤、可断点续跑、最后打包成一个文件”的流程；pack：只打包
 arena_core.py       隔离环境、运行 agent、判卷、结果行
 arena_parse.py      把 pi 的 JSON 事件流 / Claude Code 的 stream-json 解析成统一格式
 arena_probe.py      cacheprobe：不经过 agent，直接量网关的提示缓存
+arena_speed.py      speedprobe：同一个请求交替经过普通 pi 和一个 pi 变体（`--pi-config`），量两臂此刻的解码速度（`tools/acceptance.py --probe` 调它）
 arena_report.py     报告：逐次明细、每题汇总、噪声(CV)、暂定 胜/平/负
 arena_selftest.py   自测（对模拟网关，不花 token）
 arena_selftest_v03.py  自测的 v0.3 部分：封存、受保护文件、偷看检测、清理、沙箱
@@ -69,6 +70,7 @@ python3 arena.py day1           # 约 2.5 小时，全程不需要输入；加 -
 | `smoke` | 每个 agent 通过你的真实网关连问 3 次相同的 “Reply with exactly: PONG”：看首个请求多大、缓存命中多少，并自动判定 magpie 怎样汇报 Claude Code 的 token 用量（`input_tokens` 含不含缓存部分） | 2 分钟 |
 | `cacheprobe` | 不经过 agent，直接量网关缓存：相同请求隔 1 秒到 160 秒后还命中吗？追加式对话（像 agent 循环那样）的命中率？有没有整段未命中？两种协议各测一遍 | 25 分钟（`--quick` 5 分钟） |
 | `calib` | 同一道短题在两边所有“强度档位”下各跑 3 次（共 30 次短请求），看档位在线上到底差多少 | 20 分钟（`--quick` 7 分钟） |
+| `speedprobe` | 同一个“要写约 3,000 token、不用工具”的请求，普通 pi 和变体（`--pi-config`）交替各 4 次，量输出 token ÷ LLM 秒；两臂中位数差 ≥ 1.5 倍打 WARNING（ACCEPTANCE §3 补充三）；同时记下首请求大小、系统提示分段、`--payload-dir` 的指纹 | 5–10 分钟，约 $0.02 |
 | `pilot` | 2 题 × 2 个 agent × 5 次 = 20 次运行，隐藏测试判卷。量单次成本和各指标的噪声 | 约 90 分钟（`--quick` 3 次，约 55 分钟） |
 | `report` | 生成 pilot 的报告：逐次明细、每题汇总、噪声表、暂定胜平负 | 1 分钟 |
 

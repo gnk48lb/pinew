@@ -16,10 +16,12 @@ a slow stretch of the gateway fell into one arm.  This tool instead reports, per
   * cache health (cliffs: a request that missed most of the prefix the previous request had just written; cold starts of repetition 2
     and 3, which should hit the cache of the repetition before);
   * with two or more baseline batches of the same task: whether pinew lies inside the range the baselines span (drift), per task.
-Three blocks are printed for reading only and never change the verdict (FACTS N12-N14, N30): the local overhead of pinew (start-up and the
+Four blocks are printed for reading only and never change the verdict (FACTS N12-N14, N30, N31): the local overhead of pinew (start-up and the
 time outside the model and the tools), the decode speed of each arm (output tokens per LLM second; a warning when the two arms were not
-served at a similar speed, because then the wall-clock ratios and the time-outs are partly about the gateway) and a robustness table (how
-far each ratio moves when one task, or the timed-out runs, are left out).
+served at a similar speed, because then the wall-clock ratios and the time-outs are partly about the gateway), what ran (the payload
+fingerprint of the pinew rows, the layout of the system prompt and the size of the first request; a warning when pooled rows disagree,
+because then the pooled ratios mix different things) and a robustness table (how far each ratio moves when one task, or the timed-out
+runs, are left out).
 Verdict rules (docs/ACCEPTANCE.md): OK = the interval's upper end is within 1 + 2 x band; WORSE = its lower end is above 1 + band;
 otherwise UNSURE (too noisy to tell).  Overall: 通过 = pass rate fine, nothing WORSE and nothing UNSURE; 再看看 = nothing WORSE but
 something UNSURE; 不通过 = something WORSE.
@@ -257,6 +259,94 @@ def speed_lines(arms):
     return out
 
 
+FIRST_REQ_SPREAD = 8       # tokens; the first request of one arm and task should be the same number every time (plain pi moved by 1 in the p05 rounds)
+
+
+def _k(n):
+    return "{:,}".format(int(n))
+
+
+def _sections(d):
+    return " / ".join("%s %s" % (k, _k(v)) for k, v in sorted(d.items()))
+
+
+def what_ran_lines(rows, arms):
+    """What the rows say about WHAT ran, for reading (FACTS N31): which pinew payload (content fingerprint of the folders pi loads by path; the
+    overlay digest only covers settings.json and AGENTS.md), how the system prompt is laid out (characters per section) and how big the first
+    request is.  Pooled rows that disagree on any of it were not the same thing, whatever the ratios say.  Rows from before v2.0.1 carry
+    no fingerprint and no section sizes; that is said, not guessed."""
+    out = []
+    pin = arms["pinew"]
+    shas = {}
+    for r in pin:
+        v = r.get("variant") or {}
+        if v.get("payload_sha"):
+            shas.setdefault(v["payload_sha"], []).append(r)
+    if not shas:
+        out.append("payload fingerprint: not recorded in these rows (rounds before v2.0.1 did not store it, and the overlay digest does not cover "
+                   "the extensions, prompts and skills pi loads by path: 'same digest' is not 'same payload', FACTS N31)")
+    else:
+        n_have = sum(len(v) for v in shas.values())
+        if len(shas) == 1:
+            sha, rs = next(iter(shas.items()))
+            parts = (rs[0].get("variant") or {}).get("payload_parts") or {}
+            out.append("payload fingerprint of the pinew rows: %s (%s) in %d of %d rows%s" % (
+                sha, ", ".join("%s %s" % kv for kv in sorted(parts.items())), n_have, len(pin),
+                "" if n_have == len(pin) else "; the other %d carry none (older rounds)" % (len(pin) - n_have)))
+        else:
+            out.append("WARNING: the pinew rows carry %d different payload fingerprints, so they did not all run the same pinew; pooled ratios mix payloads (FACTS N31):" % len(shas))
+            allparts = [((rs[0].get("variant") or {}).get("payload_parts") or {}) for rs in shas.values()]
+            for sha, rs in sorted(shas.items(), key=lambda kv: -len(kv[1])):
+                labels = sorted({r["label"] for r in rs})
+                out.append("    %s: %d rows, batches %s%s" % (sha, len(rs), ", ".join(labels[:3]), " ..." if len(labels) > 3 else ""))
+            names = sorted({k for p in allparts for k in p})
+            differ = [k for k in names if len({p.get(k) for p in allparts}) > 1]
+            if differ:
+                out.append("    folders that differ: %s" % ", ".join(differ))
+    layouts = {}
+    for a in ("base", "pinew"):
+        sig = {}
+        for r in arms[a]:
+            if r.get("system_sections"):
+                sig.setdefault(tuple(sorted(r["system_sections"].items())), []).append(r)
+        layouts[a] = sig
+    name = {"base": "plain pi", "pinew": "pinew"}
+    for a in ("base", "pinew"):
+        sig = layouts[a]
+        if not sig:
+            continue
+        if len(sig) == 1:
+            (k, rs), = sig.items()
+            out.append("system prompt, %s (characters per section, %d rows): %s" % (name[a], len(rs), _sections(dict(k))))
+        else:
+            out.append("WARNING: the %s rows show %d different system prompt layouts (FACTS N31):" % (name[a], len(sig)))
+            for k, rs in sorted(sig.items(), key=lambda kv: -len(kv[1])):
+                out.append("    %d rows, batches %s: %s" % (len(rs), ", ".join(sorted({r["label"] for r in rs})[:3]), _sections(dict(k))))
+    if len(layouts["base"]) == 1 and len(layouts["pinew"]) == 1:
+        b, p = dict(next(iter(layouts["base"]))), dict(next(iter(layouts["pinew"])))
+        diff = ["%s %+d" % (k, p.get(k, 0) - b.get(k, 0)) for k in sorted(set(b) | set(p)) if p.get(k, 0) != b.get(k, 0)]
+        out.append("pinew minus plain pi, characters: %s" % (", ".join(diff) if diff else "no difference"))
+    ub = {r.get("first_user_chars") for r in arms["base"] if r.get("first_user_chars") is not None}
+    up = {r.get("first_user_chars") for r in arms["pinew"] if r.get("first_user_chars") is not None}
+    if ub and up and ub != up:
+        out.append("WARNING: the first user message has different lengths in the two arms (plain pi %s, pinew %s characters): they were not asked the same thing."
+                   % (", ".join(_k(x) for x in sorted(ub)), ", ".join(_k(x) for x in sorted(up))))
+    for a in ("base", "pinew"):
+        for t in sorted({r["task"] for r in arms[a]}):
+            vals = {}
+            for r in arms[a]:
+                n = (r.get("first_req") or {}).get("prompt_total")
+                if r["task"] == t and n:
+                    vals.setdefault(n, []).append(r["label"])
+            if vals and max(vals) - min(vals) > FIRST_REQ_SPREAD:
+                out.append("WARNING: the first request of %s on %s is not the same size every time: %s tokens (%s); something in what is sent changed "
+                           "between batches, or the gateway counts differently (FACTS N31)." % (
+                               name[a], t, " / ".join("%s x%d" % (_k(n), len(v)) for n, v in sorted(vals.items())),
+                               "section sizes agree, so it is not the system prompt text" if len(layouts[a]) == 1 else
+                               "no section sizes in these rows" if not layouts[a] else "the section sizes differ too"))
+    return out
+
+
 def robustness_lines(rows, tasks):
     """Look, do not judge: how far each judged ratio moves when one task, or the timed-out runs, are left out (FACTS N13)."""
     timed = [r for r in rows if r.get("timed_out")]
@@ -376,6 +466,12 @@ def report(rows):
         add("")
         add("== decode speed per arm (for reading, not judged) ==")
         for ln in sl:
+            add(ln)
+    wl = what_ran_lines(rows, arms)
+    if wl:
+        add("")
+        add("== what ran: payload, system prompt, first request (for reading, not judged) ==")
+        for ln in wl:
             add(ln)
     add("")
     add("== robustness: how far each ratio moves when one task, or the timed-out runs, are left out (for reading, not judged) ==")

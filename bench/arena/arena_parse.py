@@ -110,6 +110,8 @@ def parse_pi(raw, ts=None):
                 meta["tools_exposed"] = [x.get("name") for x in (m.get("toolsAdded") or []) if isinstance(x, dict)]
                 secs = m.get("sections") or {}
                 meta["system_sections_chars"] = {k: len(v) for k, v in secs.items() if isinstance(v, str)}
+            if role == "user" and "first_user_chars" not in meta:
+                meta["first_user_chars"] = len(_text_of(m.get("content")))
             if typ == "message_end" and role == "assistant":
                 u = m.get("usage") or {}
                 inp = int(u.get("input") or 0)

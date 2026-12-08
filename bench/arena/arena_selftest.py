@@ -604,6 +604,153 @@ def infra_guard_checks(arena_dir, tmp, mock, base, bins, real_home, versions):
     return c
 
 
+def payload_checks(arena_dir, tmp, mock, base, bins, real_home, versions):
+    """`run --payload-dir`: what the variant loads by path is fingerprinted into every row, the system prompt layout and the first user
+    message are stored, and one label keeps one payload across --resume.  Real pi, the real `cmd_run`, a mock gateway."""
+    import contextlib
+    import io
+    import arena
+    c = []
+    if not bins.get("pi"):
+        return [(True, "pi not found: skipped")]
+    cfgd = os.path.join(tmp, "payload-configs")
+    write_configs(cfgd, base)
+    core.save_json(os.path.join(cfgd, "setup.json"), {
+        "home_mode": "real" if real_home else "isolated", "usage": {"cc": "additive"},
+        "pi": {"bin": bins["pi"], "version": versions.get("pi")}, "cc": {"bin": bins.get("cc") or "/nonexistent/claude", "version": versions.get("cc")}})
+    runs_d, ws_d = os.path.join(tmp, "payload-runs"), os.path.join(tmp, "ws-payload")
+    pl = os.path.join(tmp, "payload-dirs")
+    ext, prm = os.path.join(pl, "extensions"), os.path.join(pl, "prompts")
+    for d, name, text in ((ext, "a.ts", "export default 1;\n"), (prm, "b.md", "# b\n")):
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, name), "w") as f:
+            f.write(text)
+    saved = (arena.CFG_ROOT, arena.RUNS_DIR)
+    arena.CFG_ROOT, arena.RUNS_DIR = cfgd, runs_d
+    task = core.load_task(arena_dir, "p01")
+
+    def go(label, *argv):
+        args = arena.build_parser().parse_args(["run", "--label", label, "--agents", "pi", "--tasks", "p01", "--reps", "1",
+                                                "--timeout", "120", "--ws-root", ws_d, "--sandbox", "off"] + list(argv))
+        buf = io.StringIO()
+        code = None
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            try:
+                arena.cmd_run(args)
+            except SystemExit as e:
+                code = e.code
+        del core._LOCKS[:]
+        return code, buf.getvalue()
+
+    def row(label):
+        ld = os.path.join(runs_d, label)
+        dirs = sorted(d for d in os.listdir(ld) if d[:1].isdigit() and os.path.isdir(os.path.join(ld, d))) if os.path.isdir(ld) else []
+        return (core.load_json(os.path.join(ld, dirs[0], "result.json"), {}) or {}) if dirs else {}, dirs
+
+    try:
+        mock.reset(steps_for("solve", task, arena_dir))
+        code, out = go("pl1", "--payload-dir", ext, "--payload-dir", prm)
+        r, dirs = row("pl1")
+        v = r.get("variant") or {}
+        want = core.payload_parts([ext, prm])
+        c.append((code is None and len(dirs) == 1, "a run with --payload-dir finishes (exit %s, %d run dirs)" % (code, len(dirs))))
+        c.append((v.get("payload_parts") == want and v.get("payload_sha") == core.payload_sha(want) and sorted(want) == ["extensions", "prompts"],
+                  "the row carries the fingerprint of the directories (%s %s)" % (v.get("payload_sha"), v.get("payload_parts"))))
+        c.append(("payload fingerprint %s" % core.payload_sha(want) in out, "and the run prints it at the start"))
+        sec = r.get("system_sections")
+        c.append((isinstance(sec, dict) and len(sec) >= 3 and all(isinstance(x, int) and x > 0 for x in sec.values()) and "cwd" in sec,
+                  "the row carries the system prompt layout (characters per section: %s)" % sec))
+        c.append(((r.get("first_user_chars") or 0) > 50, "and the length of the first user message (%s)" % r.get("first_user_chars")))
+        code, out = go("pl0")
+        r0, _ = row("pl0")
+        c.append((code is None and (r0.get("variant") or {}).get("payload_sha") is None and (r0.get("variant") or {}).get("payload_parts") is None
+                  and bool(r0.get("system_sections")), "a run without --payload-dir has no fingerprint, but still has its system prompt layout"))
+        code, out = go("pl1", "--payload-dir", ext, "--payload-dir", prm, "--resume")
+        c.append((code is None and "1/1 runs finished" in out and "payload fingerprint %s" % core.payload_sha(want) in out,
+                  "--resume with the same files goes on (exit %s)" % code))
+        with open(os.path.join(ext, "a.ts"), "a") as f:
+            f.write("// changed\n")
+        code, out = go("pl1", "--payload-dir", ext, "--payload-dir", prm, "--resume")
+        c.append((code == 2 and "One label holds one payload" in out and v.get("payload_sha") in out,
+                  "--resume after a payload file changed is refused, and says which fingerprint the label ran (exit %s)" % code))
+        code, out = go("pl1", "--payload-dir", ext, "--payload-dir", prm, "--resume", "--force")
+        c.append((code is None, "--force overrides it (the summary will warn about the mixture; exit %s)" % code))
+        code, out = go("pl2", "--payload-dir", ext, "--payload-dir", os.path.join(tmp, "payload-missing"))
+        c.append((code == 2 and "is not a directory" in out and not os.path.isdir(os.path.join(runs_d, "pl2")),
+                  "a --payload-dir that does not exist is refused before anything is created (exit %s)" % code))
+    finally:
+        arena.CFG_ROOT, arena.RUNS_DIR = saved
+    return c
+
+
+def speedprobe_checks(arena_dir, tmp, mock, base, bins, real_home, versions):
+    """`arena.py speedprobe` against the mock: plain pi and the variant alternate pair by pair in an empty workspace, the rows carry what each arm
+    sent (first request, system prompt layout, payload fingerprint) and the text says what it found.  Real pi, the real `cmd_speedprobe`."""
+    import contextlib
+    import io
+    import arena
+    import arena_speed
+    c = []
+    if not bins.get("pi"):
+        return [(True, "pi not found: skipped")]
+    cfgd = os.path.join(tmp, "speed-configs")
+    write_configs(cfgd, base)
+    core.save_json(os.path.join(cfgd, "setup.json"), {
+        "home_mode": "real" if real_home else "isolated", "usage": {"cc": "additive"},
+        "pi": {"bin": bins["pi"], "version": versions.get("pi")}, "cc": {"bin": bins.get("cc") or "/nonexistent/claude", "version": versions.get("cc")}})
+    runs_d, ws_d = os.path.join(tmp, "speed-runs"), os.path.join(tmp, "ws-speed")
+    ovl, ext = os.path.join(tmp, "speed-overlay"), os.path.join(tmp, "speed-payload", "extensions")
+    os.makedirs(ovl)
+    os.makedirs(ext)
+    with open(os.path.join(ovl, "AGENTS.md"), "w") as f:
+        f.write("# Rules\nBe brief. Stop when the work is done and checked.\n")
+    with open(os.path.join(ext, "a.ts"), "w") as f:
+        f.write("export default 1;\n")
+    out_txt = os.path.join(tmp, "speed-out.txt")
+    saved = (arena.CFG_ROOT, arena.RUNS_DIR)
+    arena.CFG_ROOT, arena.RUNS_DIR = cfgd, runs_d
+
+    def go(*argv):
+        args = arena.build_parser().parse_args(["speedprobe", "--timeout", "120", "--ws-root", ws_d] + list(argv))
+        buf = io.StringIO()
+        code = None
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            try:
+                arena.cmd_speedprobe(args)
+            except SystemExit as e:
+                code = e.code
+        del core._LOCKS[:]
+        return code, buf.getvalue()
+
+    try:
+        mock.reset({"steps": [], "final": " ".join(str(i) for i in range(1, 2301))})          # about 2,500 output tokens, no tool call
+        code, out = go("--label", "sp", "--pairs", "2", "--pi-config", ovl, "--payload-dir", ext, "--out", out_txt)
+        path = os.path.join(runs_d, "_speed", "sp", "speed.jsonl")
+        rows = [json.loads(ln) for ln in open(path)] if os.path.exists(path) else []
+        c.append((code == 0 and len(rows) == 4, "2 pairs = 4 runs, exit %s" % code))
+        c.append(([r["arm"] for r in rows] == ["plain", "pinew", "pinew", "plain"] and [r["first_in_pair"] for r in rows] == [True, False, True, False],
+                  "the arms alternate and the order flips every pair (%s)" % [r["arm"] for r in rows]))
+        pw, pl = [r for r in rows if r["arm"] == "pinew"], [r for r in rows if r["arm"] == "plain"]
+        want = core.payload_sha(core.payload_parts([ext]))
+        c.append((all(r["payload_sha"] == want for r in pw) and all(r["payload_sha"] is None for r in pl),
+                  "only the variant's runs carry the payload fingerprint (%s)" % sorted({r["payload_sha"] or "-" for r in rows})))
+        c.append((all(r["output"] >= arena_speed.SPEED_MIN_OUT and r["llm_s"] and not r["error"] and r["tool_calls"] == 0 for r in rows),
+                  "every run is a long answer without a tool (output %s)" % [r["output"] for r in rows]))
+        c.append((all("project_context" in (r["system_sections"] or {}) for r in pw) and all("project_context" not in (r["system_sections"] or {}) for r in pl),
+                  "the variant's system prompt has the overlay's AGENTS.md as a section, plain pi's has none"))
+        c.append((min(r["first_prompt"] or 0 for r in pw) > max(r["first_prompt"] or 0 for r in pl),
+                  "and its first request is larger (%s / %s tokens)" % (pw[0]["first_prompt"] if pw else None, pl[0]["first_prompt"] if pl else None)))
+        c.append((all(r["first_user_chars"] == len(arena_speed.PROMPT) for r in rows), "both arms were asked the same thing (%s characters)" % {r["first_user_chars"] for r in rows}))
+        text = open(out_txt).read() if os.path.exists(out_txt) else ""
+        c.append((("OK:" in text or "WARNING:" in text) and "payload fingerprint of the pinew runs: %s" % want in text and "pinew decoded faster in" in text
+                  and os.path.exists(os.path.join(runs_d, "_speed", "sp", "speed.txt")), "the text says what it found and is saved twice"))
+        code, out = go("--label", "sp2", "--pi-config", os.path.join(tmp, "speed-no-overlay"))
+        c.append((code == 2 and "is not a directory" in out, "a missing --pi-config is refused (exit %s)" % code))
+    finally:
+        arena.CFG_ROOT, arena.RUNS_DIR = saved
+    return c
+
+
 def guard_parse_checks():
     """parse_guard on stderr text as the v1 extensions write it (see arena_core.parse_guard)."""
     c = []
@@ -924,6 +1071,13 @@ def run(arena_dir, keep=False):
         # ---- a gateway outage in the middle of a batch: stop early, redo the affected runs afterwards -------------------------
         mock.reset({"steps": [], "final": "ok"})
         results.append(("gateway outage guard", infra_guard_checks(arena_dir, tmp, mock, base, bins, real_home, versions)))
+
+        # ---- the payload fingerprint and the system prompt layout in the rows, one payload per label -----------------------------
+        mock.reset({"steps": [], "final": "ok"})
+        results.append(("payload fingerprint", payload_checks(arena_dir, tmp, mock, base, bins, real_home, versions)))
+
+        # ---- the decode-speed probe: arms alternate, rows say what each arm sent -----------------------------------------------
+        results.append(("speed probe", speedprobe_checks(arena_dir, tmp, mock, base, bins, real_home, versions)))
 
         # ---- day1: step order, failures, interruption, resuming, and the results bundle (fake runner) ------------------
         results.append(("day1 plumbing", day1_checks(tmp)))

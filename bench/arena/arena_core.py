@@ -439,6 +439,42 @@ def tree_digest(path):
     return h.hexdigest()[:12]
 
 
+PAYLOAD_SKIP = ("__pycache__", "node_modules", ".git", ".cache", ".DS_Store")   # names that are never part of a payload
+
+
+def payload_parts(dirs):
+    """{directory name: short sha256 of every file below it} for the directories a variant loads by path.
+
+    Unlike `tree_digest` this does not depend on where the directories live: only each file's path relative to its
+    directory and its bytes go in, and caches / bytecode (PAYLOAD_SKIP, *.pyc) are left out.  Sorted by name, so the order
+    the directories are given in does not matter.  Two directories with the same name are refused."""
+    parts = {}
+    for d in dirs or []:
+        name = os.path.basename(os.path.normpath(d))
+        if name in parts:
+            raise ValueError("two payload directories are both called %r" % name)
+        h = hashlib.sha256()
+        for dp, dns, fns in os.walk(d):
+            dns[:] = sorted(x for x in dns if x not in PAYLOAD_SKIP)
+            for fn in sorted(fns):
+                if fn in PAYLOAD_SKIP or fn.endswith(".pyc"):
+                    continue
+                p = os.path.join(dp, fn)
+                h.update(os.path.relpath(p, d).replace(os.sep, "/").encode() + b"\0")
+                with open(p, "rb") as f:
+                    h.update(f.read())
+                h.update(b"\0")
+        parts[name] = h.hexdigest()[:12]
+    return dict(sorted(parts.items()))
+
+
+def payload_sha(parts):
+    """One short digest over `payload_parts` (names and part digests); None when there are no parts."""
+    if not parts:
+        return None
+    return hashlib.sha256("\n".join("%s=%s" % kv for kv in sorted(parts.items())).encode()).hexdigest()[:12]
+
+
 def merge_overlay(base_dir, overlay_dir):
     """Layer a variant on top of the blank baseline: settings.json is merged key by key (the overlay wins),
     every other file is added or replaced.  The provider/model entry in models.json therefore stays identical
@@ -987,6 +1023,8 @@ def build_row(meta, trace, outcome, ver, task, prices, price_override=None, peek
         "guard": meta.get("guard") or parse_guard(""),
         "tools_exposed": trace["meta"].get("tools_exposed"),
         "n_tools_exposed": len(trace["meta"].get("tools_exposed") or []),
+        "system_sections": trace["meta"].get("system_sections_chars"),      # pi: {section: characters} of the system prompt
+        "first_user_chars": trace["meta"].get("first_user_chars"),          # pi: characters of the first user message
         "thinking_level": trace["meta"].get("thinking"),
         "usage_semantics": trace["meta"].get("usage_semantics"),
         "usage_missing": bool(main) and any(c["prompt_total"] == 0 for c in main),
@@ -1015,11 +1053,15 @@ def execute_run(arena_dir, cfg_root, ws_root, runs_dir, label, seq, agent, task,
     protected = protected_hashes(arena_dir, task)
     argv = agent_argv(agent, bins, task["prompt"], opts)
     effort = ("pi:" + (opts.get("pi_thinking") or "default")) if agent == "pi" else ("cc:" + (opts.get("cc_effort") or "default"))
+    # What the variant loads BY PATH (the overlay digest only covers the overlay folder): hashed again at the start of every
+    # run, so a payload that changes between two runs of one label shows in the rows.
+    parts = payload_parts(opts.get("payload_dirs")) if agent == "pi" and opts.get("payload_dirs") else None
     meta = {"label": label, "seq": seq, "run_id": run_id, "attempt": attempt, "agent": agent, "rep": rep,
             "agent_version": (versions or {}).get(agent), "effort": effort, "toolset": opts.get("toolset", "default"),
             "started_at": now_iso(), "ws": ws, "base_commit": base, "timeout_s": timeout,
             "variant": {"pi_overlay": opts.get("pi_template") if agent == "pi" else None,
                         "pi_overlay_sha": opts.get("pi_overlay_sha") if agent == "pi" else None,
+                        "payload_sha": payload_sha(parts), "payload_parts": parts,
                         "extra_args": list(opts.get("extra_args") or [])},
             "argv": [a if a != task["prompt"] else "<task prompt>" for a in argv], "env_keys": sorted(env.keys()),
             "env_dir": envd,

@@ -3,7 +3,7 @@
 **每个工作段结束前更新这一页**（它是下一个 session 接上的唯一入口）。只写现状和下一步，历史看 `git log` 和 `CHANGELOG.md`。
 
 - 最后更新：2026-12-08 · 更新者：主力工程师 session（云端会话；v2.0.1 验收工具补丁）
-- 当前版本：**v2.0.1**（发版提交 `Release v2.0.1`；`package.json` 2.0.1；CHANGELOG 有条目；相对 v1.5.4 只动了 `tools/`、`bench/`、`docs/`、`package.json`，进模型请求的东西一字没动，前缀 +0；`extensions/`、`config/`、`prompts/`、`skills/` 自 v1.5.1 起逐字没变，负载指纹 `2482c01d0831`，FACTS N34；v2.0.0 = 验收结案，v2.0.1 = 验收工具补丁）。真机：`~/pinew` 在 v1.5.4（他跑 p05 复测前拉的）；下次他在 WSL 里 `git -C ~/pinew pull --ff-only origin main`（或 `pinew.py update`）就到 v2.0.1，**不需要重装**（装进 `~/.pi/agent` 的东西最后一次变动在 v1.4.1）；pi 登记的包路径指向 `~/pinew`。`pinew.py status` 写的“已装 v1.4.1”是指装进 `~/.pi/agent` 的东西（AGENTS.md、设置、启动脚本）。基线 v1.0.0 = `8e9114f`，哈希在 `docs/baseline/v1-SHA256SUMS.txt`（有意改动登记在 `docs/baseline/intentional-changes.txt`）。
+- 当前版本：**v2.0.1**（发版提交 `Release v2.0.1`；`package.json` 2.0.1；CHANGELOG 有条目；相对 v1.5.4 只动了 `tools/`、`bench/`、`docs/`、`package.json`，进模型请求的东西一字没动，前缀 +0；`extensions/`、`config/`、`prompts/`、`skills/` 自 v1.5.1 起逐字没变，负载指纹 `2482c01d0831`，FACTS N34；v2.0.0 = 验收结案，v2.0.1 = 验收工具补丁）。真机：`~/pinew` 已在 12-08 18:34 拉到 `eb0e8b4`（v2.0.1 + 一个只改文档的提交；他贴的输出核对过：快进 2c147a6 → eb0e8b4、20 个文件、无冲突），**不需要重装**（装进 `~/.pi/agent` 的东西最后一次变动在 v1.4.1）；pi 登记的包路径指向 `~/pinew`。`pinew.py status` 写的“已装 v1.4.1”是指装进 `~/.pi/agent` 的东西（AGENTS.md、设置、启动脚本）。基线 v1.0.0 = `8e9114f`，哈希在 `docs/baseline/v1-SHA256SUMS.txt`（有意改动登记在 `docs/baseline/intentional-changes.txt`）。
 - **会话环境（12-03 起）**：云端会话，`add_repo(…, access="push")` 成功，`git push origin HEAD:main` 能推（HANDOFF §5.23）；GitHub 的 `main` 已追到发版提交，仓库是公开的，所以用户那边 `pinew.py update`（git 模式）能直接拉，不用 tar.gz。（v1.5.1 的更新器会拒绝“有未跟踪文件”的仓库，所以 v1.5.1→v1.5.2 那一跳用的是 `git -C ~/pinew pull --ff-only origin main`；v1.5.2 起 `.gitignore` 和更新器都已修好，之后的拉取不再有这个问题。）沙箱：pi 1.5.0 在 `~/rt`，`. dev/env.sh` 后 `python3 tools/check.py`；npm 上 pi 最新 1.8.0（12-04），用户还是 1.5.0，他说我让升再升。
 - 用户 WSL 上 pinew 的状态：**已装好**（11-26，FACTS M7），12-02 跑完 v2.0 第一次验收（FACTS N）；`collect-state` 12-03：pi 1.5.0、包登记 1 次、旧复制品 0、AGENTS.md/设置 in sync、`pq/pe/pd/prv` 在。他的项目在 WSL 盘：`~/pi`、`~/pinew`、`~/pi-practice`；归档放在 `/mnt/d/code/VisualStudioCode/AI/pi/pinew/`（FACTS M6）。
 
@@ -46,14 +46,14 @@
 
 ## 下一步（按顺序）
 
-1. **要用户做的事，一次一条（升级前的沙箱演练已做完：pi 1.8.0 + mock，整套闸 193/193、评测台自检 406/406，FACTS N35），每条我先说花费和对机器的影响**：(a) `git -C ~/pinew pull --ff-only origin main`（只更新他仓库里的文件，约 10 秒，进模型请求的东西不变）；(b) 我说“可以升级了”之后升 pi（1.5.0 → 1.8.0，会改他机器上的 pi 版本）；(c) `python3 ~/pinew/tools/acceptance.py --probe`（**在升级后的 pi 上**，约 5–10 分钟、约 $0.02；打 WARNING 就别开长轮，隔一阵再探）；(d) `python3 ~/pinew/tools/acceptance.py --tag acc4`（约 1–1.5 小时、约 $0.4，到点自己停；第一次会先跑一遍免费自检，约 3–4 分钟，因为自检标记现在绑评测台代码）。读之前先看汇总的“what ran”和“decode speed”两块；pi 版本变了，和前四轮不能直接合并；p05 再看一次。
+1. **要用户做的事，一次一条（升级前的沙箱演练已做完：pi 1.8.0 + mock，整套闸 193/193、评测台自检 406/406，FACTS N35），每条我先说花费和对机器的影响**：(a) ✔ 拉 v2.0.1（12-08 18:34 已做）；(b) 升 pi：`pi update && pi --version`（托管安装，默认只更新 pi 本身；约 1–2 分钟、免费；会改他机器上的 pi 版本 1.5.0 → 1.8.0；旧版目录留在 `~/.pi/agent/releases/`，退回 = 把 `~/.pi/agent/current-version` 改回 `1.5.0`，HANDOFF §2；他贴输出，核对 `--version` 是 1.8.0，不是 1.8.0 就先停下重跑演练）；(c) `python3 ~/pinew/tools/acceptance.py --probe`（**在升级后的 pi 上**，约 5–10 分钟、约 $0.02；打 WARNING 就别开长轮，隔一阵再探）；(d) `python3 ~/pinew/tools/acceptance.py --tag acc4`（约 1–1.5 小时、约 $0.4，到点自己停；第一次会先跑一遍免费自检，约 3–4 分钟，因为自检标记现在绑评测台代码）。读之前先看汇总的“what ran”和“decode speed”两块；pi 版本变了，和前四轮不能直接合并；p05 再看一次。
 2. **v2.1 p05 型想个不停的缓解**（候选，先量再做，ROADMAP）：budget-guard 软提醒更早更硬 / AGENTS.md 加“做完且测试过就收工”；改了负载就是新版本，另起 `--tag`；先在 p05 上逐次交替复测（先过补充三，即探针没打 WARNING），再整轮。mock 里能先测的部分先做。
 3. 不依赖用户的 v3+ 候选（ROADMAP，按表的顺序）：压缩/交接前先量真实会话长度（要他跑一条只读命令时再说）、MCP 的暴露方式表、edit-fidelity 在 1.5.0/1.8.0 上复核、安全带拦截日志。FRICTION 有报就插队。
 4. v1.4.3 待办工具（低优先级，可能直接砍）。
 
 ## 等用户的
 
-- 现在没有（演练已做完）。下一条要他做的事是上面第 1 条的 (a)：拉 v2.0.1，我在给他的消息里说。
+- 他在跑上面第 1 条的 (b)：`pi update && pi --version`（12-08 18:3x 发出）；回来的输出里要看到 1.8.0。
 
 ## 开放问题（只有用户能答；一次一个，二选一；他没回就先做不依赖答案的部分）
 
@@ -86,4 +86,4 @@
 | 2026-12-06 | 主力工程师 session（云端会话） | 读完第二轮（12-05，先后调换，`.txt` + `.tgz`）：单读“不通过（prompt）”，与 12-04 合并（补充一）**偏差 → 二分**；偏差全在 p05（pinew 三次想个不停被 budget-guard 切断，仍通过；12-04 普通 pi 一次超时失败），因果没证明；证据入库（`docs/evidence/acceptance-20261205-flipped/`）、FACTS N19–N26（全部数字对原始数据重核过，改掉了记错的几处）、ACCEPTANCE §4c + **补充二**（二分缩成 p05 定向复测，规则和误报漏报先写死）；**v1.5.4**：`acceptance.py --tasks/--pairs`（逐次交替、数“想个不停”、按规则提前停，脚本化演练 + `rule_odds` 复算）、`acceptance-summary.py` 不再把被切断的最后一个请求读成缓存悬崖（合并悬崖运行 4 → 1）；HANDOFF 坑 26–27 | v1.5.4 发版；等用户跑 p05 复测并上传 `.txt` |
 | 2026-12-06 | 主力工程师 session（云端会话） | 用户那边复测跑到 17 个运行时报“出了些意外没有跑完”，我写了“不可能确认就停”（看过 17 个运行后写的，真跑时没用上）并在沙箱里对 10,914 种状态逐个对照；之后用户一口气跑满了 32 个运行并上传 `.txt`（普通 pi 11/16、pinew 6/16）| 读完数据，还没发版 |
 | 2026-12-07 | 主力工程师 session（云端会话） | 读完复测：规则判“没确认”（D = −5），在存档行上用 `acceptance.py` 自己的函数重算过；查出**对照臂不正常**（16 对全是 pinew 解码更快，普通 pi 11/16 超时，N29–N30）和**pinew 首请求 +66 token 而覆盖层哈希管不到**（N31）；证据入库、FACTS N27–N32、ACCEPTANCE §4d + 补充二（续）+ 补充三（前提检查，只对以后生效）+ §5 结案段、HANDOFF 坑 28–30、ROADMAP/README 同步；`acceptance-summary.py` 加“decode speed per arm”块；`acceptance.py` 的 `--dry-run` 改成实测时间花费；`check.py` 164 → 170 项；**v2.0.0**（通过，带说明；负载一字没动）| v2.0.0 发版；下一步 v2.0.x 工具补丁（负载指纹），然后叫用户升 pi 跑 `acc4` |
-| 2026-12-08 | 主力工程师 session（云端会话） | **v2.0.1 验收工具补丁**（`tools/`、`bench/`、`docs/`；进模型请求的东西一字没动）：每个 pinew 运行存**负载指纹**（四个文件夹的内容哈希，与路径无关，`--payload-dir`；一个标签只装一种负载，续跑时指纹变了就拒绝）、每个运行存系统提示分段字符数和第一条用户消息长度、汇总工具新增“what ran”块（指纹/分段/首请求不一致时 WARNING）、**探针** `acceptance.py --probe`（补充三的前提检查：两臂交替发同一个长输出请求，量解码速度，约 $0.02）、免费自检标记绑定评测台代码、`arena-candidate.py --fingerprint`；评测台自检 406 项、`check.py` 170 → 193 项；FACTS N33（首请求大小在别的任务上也自己跳 13–16 token，数字对存档行重算过，改掉了我记错的任务名）、N34（指纹的定义与当前值）| v2.0.1 发版；pi 1.8.0 上的升级前演练全绿（N35）；下一步：叫用户拉 v2.0.1、升 pi、跑探针和 `acc4` |
+| 2026-12-08 | 主力工程师 session（云端会话） | **v2.0.1 验收工具补丁**（`tools/`、`bench/`、`docs/`；进模型请求的东西一字没动）：每个 pinew 运行存**负载指纹**（四个文件夹的内容哈希，与路径无关，`--payload-dir`；一个标签只装一种负载，续跑时指纹变了就拒绝）、每个运行存系统提示分段字符数和第一条用户消息长度、汇总工具新增“what ran”块（指纹/分段/首请求不一致时 WARNING）、**探针** `acceptance.py --probe`（补充三的前提检查：两臂交替发同一个长输出请求，量解码速度，约 $0.02）、免费自检标记绑定评测台代码、`arena-candidate.py --fingerprint`；评测台自检 406 项、`check.py` 170 → 193 项；FACTS N33（首请求大小在别的任务上也自己跳 13–16 token，数字对存档行重算过，改掉了我记错的任务名）、N34（指纹的定义与当前值）| v2.0.1 发版；pi 1.8.0 上的升级前演练全绿（N35）；用户已拉到 v2.0.1；等他升 pi（`pi update && pi --version`），然后探针和 `acc4` |

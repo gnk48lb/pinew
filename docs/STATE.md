@@ -46,14 +46,14 @@
 
 ## 下一步（按顺序）
 
-1. **要用户做的事，一次一条（升级前的沙箱演练已做完：pi 1.8.0 + mock，整套闸 193/193、评测台自检 406/406，FACTS N35），每条我先说花费和对机器的影响**：(a) ✔ 拉 v2.0.1（12-08 18:34 已做）；(b) ✔ 升 pi 到 1.8.0（18:38 已做；旧版目录留在 `~/.pi/agent/releases/`，退回 = 把 `~/.pi/agent/current-version` 改回 `1.5.0`，HANDOFF §2）；(b2) 拉 v2.0.2（`git -C ~/pinew pull --ff-only origin main`，约 10 秒，免费，只更新仓库文件）；(c) `python3 ~/pinew/tools/acceptance.py --probe`（**在升级后的 pi 上**，约 5–10 分钟、约 $0.02；打 WARNING 就别开长轮，隔一阵再探）；(d) `python3 ~/pinew/tools/acceptance.py --tag acc4`（约 1–1.5 小时、约 $0.4，到点自己停；第一次会先跑一遍免费自检，约 3–4 分钟，因为自检标记现在绑评测台代码）。读之前先看汇总的“what ran”和“decode speed”两块；pi 版本变了，和前四轮不能直接合并；p05 再看一次。
+1. **要用户做的事，一次一条（升级前的沙箱演练已做完：pi 1.8.0 + mock，整套闸 193/193、评测台自检 406/406，FACTS N35），每条我先说花费和对机器的影响**：(a) ✔ 拉 v2.0.1（12-08 18:34 已做）；(b) ✔ 升 pi 到 1.8.0（18:38 已做；旧版目录留在 `~/.pi/agent/releases/`，退回 = 把 `~/.pi/agent/current-version` 改回 `1.5.0`，HANDOFF §2）；(b2)+(c) 连写成一条（拉取失败就不往下跑）：`git -C ~/pinew pull --ff-only origin main && python3 ~/pinew/tools/acceptance.py --probe`（拉取约 10 秒、免费，只更新仓库文件；探针部分见下）；(c) `python3 ~/pinew/tools/acceptance.py --probe`（**在升级后的 pi 上**，约 5–10 分钟、约 $0.02；打 WARNING 就别开长轮，隔一阵再探）；(d) `python3 ~/pinew/tools/acceptance.py --tag acc4`（约 1–1.5 小时、约 $0.4，到点自己停；第一次会先跑一遍免费自检，约 3–4 分钟，因为自检标记现在绑评测台代码）。读之前先看汇总的“what ran”和“decode speed”两块；pi 版本变了，和前四轮不能直接合并；p05 再看一次。
 2. **v2.1 p05 型想个不停的缓解**（候选，先量再做，ROADMAP）：budget-guard 软提醒更早更硬 / AGENTS.md 加“做完且测试过就收工”；改了负载就是新版本，另起 `--tag`；先在 p05 上逐次交替复测（先过补充三，即探针没打 WARNING），再整轮。mock 里能先测的部分先做。
 3. 不依赖用户的 v3+ 候选（ROADMAP，按表的顺序）：压缩/交接前先量真实会话长度（要他跑一条只读命令时再说）、MCP 的暴露方式表、edit-fidelity 在 1.5.0/1.8.0 上复核、安全带拦截日志。FRICTION 有报就插队。
 4. v1.4.3 待办工具（低优先级，可能直接砍）。
 
 ## 等用户的
 
-- 他拉 v2.0.2（上面 (b2)）；我在给他的消息里说。
+- 他在跑上面第 1 条的 (b2)+(c) 连写命令（12-09 07:4x 发出，要他别同时用 pi）；回来的输出末尾是 OK 还是 WARNING，另看表头的 pi 版本是 1.8.0、`setup` 重做那一行有没有出现。
 
 ## 开放问题（只有用户能答；一次一个，二选一；他没回就先做不依赖答案的部分）
 

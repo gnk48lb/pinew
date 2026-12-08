@@ -1,0 +1,31 @@
+speedprobe speed-20261209-074956: 4 pairs = 8 pi runs of one request that needs about 3,000 output tokens, plain pi and pinew alternating (about 8 minutes, a few cents)
+
+[ 1/8] plain pair 1  output   3623  llm   10.4s  348 tok/s
+[ 2/8] pinew pair 1  output   3562  llm    9.0s  398 tok/s
+[ 3/8] pinew pair 2  output   7191  llm   18.5s  389 tok/s
+[ 4/8] plain pair 2  output   3502  llm    8.6s  409 tok/s
+[ 5/8] plain pair 3  output   3653  llm   10.2s  358 tok/s
+[ 6/8] pinew pair 3  output   3502  llm    9.4s  374 tok/s
+[ 7/8] pinew pair 4  output   3615  llm    9.9s  365 tok/s
+[ 8/8] plain pair 4  output   3549  llm    8.4s  424 tok/s
+
+speed probe speed-20261209-074956: pi 1.8.0, model minimax-code/MiniMax-M3.1-Flash, thinking low, 2026-12-09 07:51:25
+request: 'Write the whole numbers from 1 to 1500 in order, separated by single spaces, all on one line. Do not use any tool and do not explain anything: your reply is only the numbers.'
+
+pair  first  | plain pi: output   llm s   tok/s   | pinew:    output   llm s   tok/s   | faster
+1     plain  |   3,623     10.4     348           |   3,562      9.0     398           | pinew 1.14x
+2     pinew  |   3,502      8.6     409           |   7,191     18.5     389           | plain pi 1.05x
+3     plain  |   3,653     10.2     358           |   3,502      9.4     374           | pinew 1.04x
+4     pinew  |   3,549      8.4     424           |   3,615      9.9     365           | plain pi 1.16x
+
+decode speed, output tokens per LLM second (runs of at least 2000 output tokens; median, range):   plain pi 384 (n=4, 348-424) | pinew 381 (n=4, 365-398)
+pinew decoded faster in 2 of 4 pairs (the replication of 2026-12-06: plain pi 45, pinew 109, pinew faster in 16 of 16)
+first request, plain pi: 1,647 prompt tokens (384 read from cache) / 1,647 prompt tokens (1,536 read from cache) / 1,647 prompt tokens (1,600 read from cache)
+first request, pinew: 1,968 prompt tokens (640 read from cache) / 1,968 prompt tokens (1,920 read from cache)
+system prompt, plain pi (characters per section): cwd 33 / docs 1,320 / preamble 126 / rules 589 / tools 274
+system prompt, pinew (characters per section): cwd 33 / docs 1,320 / preamble 126 / project_context 1,498 / rules 589 / tools 274
+payload fingerprint of the pinew runs: 2482c01d0831 (config 6f126a48ddd2, extensions db127cb8fa54, prompts 5a7549dc9ce4, skills cbb9b55cfe0b)
+
+OK: both arms are served at about the same speed right now (the medians differ by 1.01x, below 1.5x).  This is 4 pairs, a quick look, not a guarantee for the next hours.
+
+saved /tmp/arena-speed-speed-20261209-074956.txt (the rows are in /home/USER/pinew/bench/arena/runs/_speed/speed-20261209-074956/speed.jsonl)

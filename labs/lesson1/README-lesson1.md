@@ -85,8 +85,8 @@ workbuddy的deepseek模型免费过期了, 我现在用的是 `minimax-code-glob
 我注意到一个情况，现在 pi 最新版本已经是 1.5.0 了（不只是 1.4.0）。下面是你让我跑的安装方式检查输出
 
 gnk48@LB-Studio:~/pi-practice/l1$ command -v pi; ls -l "$(command -v pi)"; file -L "$(command -v pi)"; readlink -f "$(command -v pi)"; npm ls -g --depth=0 2>/dev/null | grep -i pi-coding-agent || echo "(npm -g 里没有 pi)"
-/home/gnk48/.local/bin/pi
-lrwxrwxrwx 1 gnk48 gnk48 22 Oct 13 10:35 /home/gnk48/.local/bin/pi -> ../../.pi/agent/bin/pi
-/home/gnk48/.local/bin/pi: POSIX shell script, ASCII text executable
-/home/gnk48/.pi/agent/bin/pi
+/home/USER/.local/bin/pi
+lrwxrwxrwx 1 USER USER 22 Oct 13 10:35 /home/USER/.local/bin/pi -> ../../.pi/agent/bin/pi
+/home/USER/.local/bin/pi: POSIX shell script, ASCII text executable
+/home/USER/.pi/agent/bin/pi
 (npm -g 里没有 pi)

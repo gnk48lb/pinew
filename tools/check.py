@@ -13,7 +13,7 @@ estimates and only good for comparing two runs of this very check):
   gate      the safety gate still refuses `rm -rf old`
   prefix    a multi-request session only ever appends to the model-facing prefix (system + tools + earlier messages)
   golden    system + tools bytes equal tools/golden/request.json (and the diff against the copied v1 is reported)
-  hygiene   baseline files unchanged unless declared, no secrets/emails, no root CLAUDE.md/AGENTS.md, CHANGELOG matches package.json
+  hygiene   baseline files unchanged unless declared, no secrets/emails/home-directory paths (also in .gz evidence), no root CLAUDE.md/AGENTS.md, CHANGELOG matches package.json
   installer fake agent dirs: fresh / copied v1 / modified v1 / user files / kill -9 at every step / update --from / update via git
 """
 import argparse
@@ -1551,6 +1551,26 @@ SECRETS = [re.compile(r"\bsk-(?!selftest)[A-Za-z0-9_-]{20,}"), re.compile(r"Bear
            re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")]
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 EMAIL_OK = re.compile(r"(@(example\.(com|invalid|org)|localhost\.invalid)$|noreply|@users\.noreply\.github\.com$)")
+# The user's home directory must not be written into notes, code or evidence (scrub it to /home/USER when ingesting a result file).
+# Built from parts so that this file does not contain it; .gz evidence is read decompressed.
+HOME_NEEDLE = "/home/" + "gnk" + "48"
+
+
+def home_path_hits(repo, files):
+    """Files (relative names) that contain the user's home directory; text files and .gz files, anything unreadable is skipped."""
+    import gzip
+    hits = []
+    for f in files:
+        p = Path(repo) / f
+        if not f or not p.is_file() or p.stat().st_size > 3_000_000:
+            continue
+        try:
+            t = gzip.open(p, "rt", encoding="utf-8").read() if f.endswith(".gz") else p.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError, EOFError):
+            continue
+        if HOME_NEEDLE in t:
+            hits.append(f)
+    return hits
 
 
 @check("hygiene")
@@ -1574,6 +1594,21 @@ def c_hygiene(w):
             if not EMAIL_OK.search(m.group(0)):
                 hits.append("%s: e-mail address %s" % (f, m.group(0)))
     ok("hygiene: no API keys and no real e-mail addresses in the repo", not hits, "\n".join(hits[:8]))
+    home_hits = home_path_hits(REPO, files)
+    ok("hygiene: the user's home directory is written nowhere (text files and .gz evidence; scrub it to /home/USER)", not home_hits,
+       "\n".join(home_hits[:8]))
+    probe = Path(tempfile.mkdtemp(prefix="home-scan-", dir=str(w.dir)))
+    try:
+        import gzip
+        (probe / "note.md").write_text("cwd " + HOME_NEEDLE + "/pi\n", encoding="utf-8")
+        with gzip.open(probe / "rows.jsonl.gz", "wt", encoding="utf-8") as g:
+            g.write('{"cwd": "' + HOME_NEEDLE + '/x"}\n')
+        (probe / "clean.md").write_text("cwd /home/USER/pi\n", encoding="utf-8")
+        found = sorted(home_path_hits(probe, ["note.md", "rows.jsonl.gz", "clean.md", "missing.md"]))
+    finally:
+        shutil.rmtree(probe, ignore_errors=True)
+    ok("hygiene: the home-directory scan finds a planted path in a text file and in a .gz file, and nothing else",
+       found == ["note.md", "rows.jsonl.gz"], found)
     ok("hygiene: no CLAUDE.md / AGENTS.md at the repo root (pi would read it into the system prompt)",
        not (REPO / "CLAUDE.md").exists() and not (REPO / "AGENTS.md").exists())
     ver = json.loads((REPO / "package.json").read_text())["version"]

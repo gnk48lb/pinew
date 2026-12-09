@@ -36,7 +36,7 @@
 请求 9  {"completion_tokens": 92, "completion_tokens_details": {"reasoning_tokens": 0}, "prompt_tokens": 3585, "prompt_tokens_details": {"cache_write_tokens": 0, "cached_tokens": 3584}, "total_tokens": 3677}
 
 怎么读：第 1 行冷、第 2 行热，差的就是“缓存读”和“新输入”的价差；第 3–6 行是同一条规则：从第一个 token 起逐个比对，第一处不同之后的全部重新计费。命中的数字常常是 256 的整数倍（缓存按“块”存），所以改一个字可能丢掉一整块。
-pi 1.5.0   工作目录 /home/gnk48/pi-practice/l2   会话存放 /home/gnk48/pi-practice/l2/sessions-1793877339（跑完删除）
+pi 1.5.0   工作目录 /home/USER/pi-practice/l2   会话存放 /home/USER/pi-practice/l2/sessions-1793877339（跑完删除）
 
 #   总输入   命中 新输入 命中率    花费    场景（缓存读数按你的价格算；预期写在下一行）
 1     6019      0   6019    0%  $0.000905  新会话，冷启动（系统提示 + 约 2k token 的“历史”）

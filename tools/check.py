@@ -1306,6 +1306,103 @@ def c_acc_summary(w):
        "payload fingerprint: not recorded in these rows" in pooled and "WARNING: the first request of pinew on p05 is not the same size every time: 2,056 x6 / 2,123 x16 tokens" in pooled,
        [ln for ln in pooled.splitlines() if "first request of" in ln])
 
+    # FACTS N39: the shape of the first request's cache read (A = a multiple of 64 tokens, B = not), per arm; a warning only when the arms differ by half or more
+    ev6 = REPO / "docs" / "evidence" / "acceptance-20261209-pi180-acc4" / "results.jsonl.gz"
+    acc4 = subprocess.run([sys.executable, "-I", tool, "--rows", str(ev6)], capture_output=True, text=True, timeout=120)
+    ok("acceptance-summary: the cache shape of the first request on the five real rounds (A/B per arm: 35/13 vs 21/3, 21/3 vs 15/9, 21/3 vs 18/6, 16/0 vs 0/16, 18/6 vs 23/1); "
+       "the warning fires only in the replication (plain pi all A and slow, pinew all B and fast: FACTS N30, N39)",
+       "plain pi A 35 / B 13 | pinew A 21 / B 3" in speeds["seq"] and "plain pi A 21 / B 3 | pinew A 15 / B 9" in speeds["inter"]
+       and "plain pi A 21 / B 3 | pinew A 18 / B 6" in speeds["flip"] and "plain pi A 16 / B 0 | pinew A 0 / B 16" in speeds["rep"]
+       and "plain pi A 18 / B 6 | pinew A 23 / B 1" in acc4.stdout
+       and "WARNING: the arms were served in different cache shapes (B in 0% of the plain pi runs, 100% of the pinew runs)" in speeds["rep"]
+       and all("different cache shapes" not in x for x in (speeds["seq"], speeds["inter"], speeds["flip"], acc4.stdout)),
+       [ln for ln in (speeds["rep"] + acc4.stdout).splitlines() if "cache read of the first request" in ln or "cache shapes" in ln])
+
+    def shaped(rows, b_pinew, b_base=0):
+        """The first request of the first `b_base` plain pi runs and of the first `b_pinew` pinew runs reads a token-exact cache (B); every other one a multiple of 64 (A)."""
+        out, seen = [], {"base": 0, "pinew": 0}
+        for row in rows:
+            row = json.loads(json.dumps(row))
+            arm = "pinew" if row["variant"]["pi_overlay_sha"] else "base"
+            seen[arm] += 1
+            row["first_req"]["cache_read"] = row["first_req"]["prompt_total"] - 1 if seen[arm] <= (b_pinew if arm == "pinew" else b_base) else 1536
+            out.append(row)
+        return out
+    sh = {n: summary_of("shape-%d.jsonl" % n, shaped(base_rows, n)) for n in (9, 5, 4, 3)}
+    ok("acceptance-summary: nine pinew runs against nine plain pi runs: all B against all A is warned about, 5 of 9 (56 points) too, 4 of 9 (44 points) and 3 of 9 are not",
+       "plain pi A 9 / B 0 | pinew A 0 / B 9" in sh[9] and "WARNING: the arms were served in different cache shapes (B in 0% of the plain pi runs, 100% of the pinew runs)" in sh[9]
+       and "plain pi A 9 / B 0 | pinew A 4 / B 5" in sh[5] and "(B in 0% of the plain pi runs, 56% of the pinew runs)" in sh[5]
+       and "plain pi A 9 / B 0 | pinew A 5 / B 4" in sh[4] and "different cache shapes" not in sh[4]
+       and "plain pi A 9 / B 0 | pinew A 6 / B 3" in sh[3] and "different cache shapes" not in sh[3],
+       {n: [ln for ln in x.splitlines() if "cache read of the first request" in ln or "cache shapes" in ln] for n, x in sh.items()})
+
+    def moved_with_shape(row, pin):
+        if pin and row["task"] == "p02" and row["rep"] == 3:
+            row["first_req"]["prompt_total"] += 67
+            row["first_req"]["cache_read"] = row["first_req"]["prompt_total"] - 1
+    mvs = summary_of("what-ran-first-shape.jsonl", with_info(base_rows, moved_with_shape))
+    ok("acceptance-summary: the first-request size warning says which cache shape each size had (here the 67-token step came with a token-exact cache read, shape B, as in FACTS N39)",
+       "2,320 x2 / 2,387 x1 tokens" in mvs and "Cache shape of those first requests (FACTS N39): 2,320 A x2, 2,387 B x1." in mvs, [ln for ln in mvs.splitlines() if "first request of" in ln])
+
+    # FACTS N38: a run that sat still.  New rows carry `stall` (what was open when the events stopped); old rows only have the idle stretch
+    def sat_still(rows):
+        out = []
+        for row in rows:
+            row = json.loads(json.dumps(row))
+            pin = bool(row["variant"]["pi_overlay_sha"])
+            key = (row["task"], pin, row["rep"])
+            if key == ("p02", True, 2):        # timed out, no event for 816 s, a bash call that never ended
+                row["pass"] = False
+                row.update(timed_out=True, wall_s=870.0, startup_s=1.0, llm_s=52.4, tool_s=0.5, last_event_s=54.2, timeout_s=900, wall_mono_s=900.1,
+                           stall={"silent_s": 815.8, "last_event_s": 54.2, "open_tools": [{"tool": "bash", "arg": "sleep 1000 && echo done", "t": 53.2}], "llm_open": False,
+                                  "llm_open_since": None, "updates_after": 0,
+                                  "events": [[50.1, "message_start", "assistant"], [53.0, "message_end", "assistant:toolUse"], [53.2, "tool_execution_start", "bash"]]})
+            elif key == ("p03", False, 3):     # timed out while still streaming: a runaway, not a stall
+                row.update(timed_out=True, wall_s=900.0, startup_s=0.5, llm_s=880.0, tool_s=3.0, last_event_s=898.5, timeout_s=900, wall_mono_s=900.0,
+                           stall={"silent_s": 1.5, "last_event_s": 898.5, "open_tools": [], "llm_open": True, "llm_open_since": 880.0, "updates_after": 40,
+                                  "events": [[880.0, "message_start", "assistant"]]})
+            elif key == ("p01", True, 1):      # ended by itself after 75 s of silence: the model's answer never finished
+                row.update(wall_s=140.0, startup_s=1.0, llm_s=130.0, tool_s=1.0, last_event_s=65.0, timeout_s=900, wall_mono_s=140.0,
+                           stall={"silent_s": 75.0, "last_event_s": 65.0, "open_tools": [], "llm_open": True, "llm_open_since": 20.0, "updates_after": 12,
+                                  "events": [[20.0, "message_start", "assistant"]]})
+            elif key == ("p01", False, 2):     # a live run: events up to the end, no record
+                row.update(last_event_s=row["wall_s"] - 0.4, timeout_s=900, wall_mono_s=row["wall_s"], stall=None)
+            elif key == ("p03", True, 1):      # an old row (no event times) with a long idle stretch, not timed out
+                row.update(wall_s=430.0, startup_s=1.0, llm_s=20.0, tool_s=5.0)
+            elif key == ("p02", False, 1):     # an old row that timed out with a shorter idle stretch (the plain p05 runs of the earlier rounds: 36-153 s)
+                row.update(timed_out=True, wall_s=900.0, startup_s=0.5, llm_s=700.0, tool_s=46.5)
+            out.append(row)
+        return out
+    stall_txt = summary_of("stall-rows.jsonl", sat_still(base_rows))
+    blk = stall_txt.split("== stalls:")[1].split("== verdict ==")[0].split("\n", 1)[1] if "== stalls:" in stall_txt else ""
+    tol = [ln for ln in stall_txt.splitlines() if ln.startswith("timed-out runs:")]
+    ok("acceptance-summary: a run that sat still gets a stalls block (silence, the tool call that never ended, the last events), one that ended by itself after the silence says so, "
+       "a model answer that never finished says so, and an old row with a long idle stretch is called 'probably' a stall",
+       "== stalls: runs that sat still, no event for 60 s or more before the end (for reading, not judged) ==" in stall_txt
+       and "pinew p02 r2 (acc2-p02-pinew), timed out at 870 s: no event for 816 s after the one at 54 s" in blk
+       and "never ended: bash `sleep 1000 && echo done` (started at 53 s)" in blk
+       and "last events: 50.1 message_start(assistant), 53.0 message_end(assistant:toolUse), 53.2 tool_execution_start(bash)" in blk
+       and "pinew p01 r1 (acc2-p01-pinew), ended by itself at 140 s: no event for 75 s after the one at 65 s" in blk
+       and "never ended: an answer of the model (open since 20 s, 12 streaming deltas arrived after the last listed event)" in blk
+       and "pinew p03 r1 (acc2-p03-pinew), ended by itself at 430 s: this row keeps no event times (written before v2.0.3), but 404 s of the run were neither start-up, model nor tools; "
+           "probably a stall, and what it waited for was not recorded" in blk, stall_txt[-2600:])
+    ok("acceptance-summary: a run that timed out while still streaming is a runaway, not a stall (not in the block, and the timed-out line says so); an old timed-out row with 153 s idle gets no guess; "
+       "a live run and the other rows are not listed",
+       len(tol) == 1 and "pinew p02 r2 (870 s, stalled: no event for the last 816 s)" in tol[0] and "base p03 r3 (900 s, still sending events at the limit)" in tol[0]
+       and "base p02 r1 (900 s)" in tol[0] and "base p03 r3" not in blk and "base p02 r1" not in blk and "base p01 r2" not in blk and blk.count("no event for") == 2,
+       tol)
+    unrecorded = [{k: v for k, v in row.items() if k not in ("stall", "last_event_s", "timeout_s", "wall_mono_s")} for row in sat_still(base_rows)]
+    old_txt = summary_of("stall-rows-old.jsonl", unrecorded)
+    ratios = lambda t: t.split("== pinew / plain pi: geometric-mean ratio")[1].split("== cache health ==")[0]
+    ok("acceptance-summary: a round without a stalled run prints no stalls block; the stall record changes no ratio and no verdict (the same rows without it give the same table and the same verdict)",
+       all("== stalls" not in x for x in (good.stdout, clean, speeds["seq"], speeds["inter"], speeds["flip"], speeds["rep"]))
+       and ratios(stall_txt) == ratios(old_txt) and stall_txt.split("== verdict ==")[1] == old_txt.split("== verdict ==")[1] and "综合：" in old_txt.split("== verdict ==")[1],
+       stall_txt.split("== verdict ==")[1][-400:])
+    ok("acceptance-summary: the real acc4 round (pi 1.8.0, FACTS N38: one pinew run idled for 816 s, written before v2.0.3) is told as a probable stall, and the verdict stays 再看看（判不了：prompt）",
+       acc4.returncode == 0 and "timed-out runs: pinew p02 r2 (870 s, probably stalled: 816 s idle)" in acc4.stdout and "== stalls: runs that sat still" in acc4.stdout
+       and "pinew p02 r2 (acc4-p02-pinew), timed out at 870 s: this row keeps no event times (written before v2.0.3), but 816 s of the run were neither start-up, model nor tools" in acc4.stdout
+       and "综合：再看看（判不了：prompt）" in acc4.stdout, acc4.stdout[-1500:])
+
 
 def _load_module(name, path):
     import importlib.util
@@ -1412,6 +1509,88 @@ def c_payload(w):
         acc.ARENA = saved
     ok("acceptance: the free arena selftest is skipped only while it has passed on THIS arena code (no marker, a marker without a digest, an empty one, or changed code: it runs again; "
        "other files do not matter)", not none_yet and fresh and still and not changed and not dateonly and not empty, (none_yet, fresh, still, changed, dateonly, empty))
+
+
+@check("stall diagnostics")
+def c_stall(w):
+    sys.path.insert(0, str(REPO / "bench" / "arena"))
+    try:
+        import arena_core as core
+        import arena_parse
+    finally:
+        sys.path.pop(0)
+    summ = _load_module("pinew_acc_summary_stall", REPO / "tools" / "acceptance-summary.py")
+    ok("stall diagnostics: the summary and the arena call a run silent at the same number of seconds (the arena writes the record, the summary reads it)",
+       summ.STALL_S == core.STALL_SILENT_S == 60, (summ.STALL_S, core.STALL_SILENT_S))
+
+    def asst(typ, **kw):
+        return {"type": typ, "message": dict({"role": "assistant"}, **kw)}
+    usage = {"input": 10, "output": 3, "cacheRead": 0, "cacheWrite": 0}
+    ended = dict(content=[{"type": "text", "text": "ok"}], stopReason="toolUse", model="m", usage=usage)
+    delta = {"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "delta": "x"}}
+
+    def parse(spec):
+        return arena_parse.parse("pi", "\n".join(json.dumps(e) for _t, e in spec) + "\n", [t for t, _e in spec])
+    hang = [(0.4, {"type": "session", "cwd": "/work"}),
+            (1.0, {"type": "message_start", "message": {"role": "user", "content": [{"type": "text", "text": "do it"}]}}),
+            (1.1, asst("message_start")), (1.5, delta), (1.6, delta), (2.0, asst("message_end", **ended)),
+            (2.1, {"type": "tool_execution_start", "toolCallId": "c1", "toolName": "bash",
+                   "args": {"command": "cat /home/someone/proj/a.py && echo sk-abcdef1234567890 && API_TOKEN=hunter2 ls"}}),
+            (2.5, {"type": "tool_execution_end", "toolCallId": "c1", "toolName": "bash", "isError": False, "durationMs": 400}),
+            (2.6, asst("message_start")), (3.0, asst("message_end", **ended)),
+            (3.1, {"type": "tool_execution_start", "toolCallId": "c2", "toolName": "bash", "args": {"command": "sleep 1000"}})]
+    tr = parse(hang)
+    tail = tr["tail"]
+    ok("arena_parse: a pi stream that ends inside a tool call reports that call as never ended (tool, command, start), the time of the last event, no open model answer and no deltas after it",
+       tail["last_event_s"] == 3.1 and tail["open_tools"] == [{"tool": "bash", "arg": "sleep 1000", "t": 3.1}] and tail["llm_open"] is False and tail["llm_open_since"] is None
+       and tail["updates_after"] == 0 and tail["events"][-1] == [3.1, "tool_execution_start", "bash"] and tail["events"][0] == [1.0, "message_start", "user"] and len(tail["events"]) == 8
+       and [e[1] for e in tail["events"]].count("message_update") == 0, tail)
+    ok("arena_parse: the timing numbers and the call accounting are what they were without the tail (start-up 0.4 s, two calls, one tool of 0.4 s)",
+       tr["timing"]["startup_s"] == 0.4 and len(tr["calls"]) == 2 and tr["timing"]["tool_s"] == 0.4 and tr["meta"]["n_events"] == len(hang) and tr["meta"]["bad_lines"] == 0,
+       (tr["timing"], len(tr["calls"]), tr["meta"]))
+    streaming = hang[:3] + [(1.5 + 0.1 * i, delta) for i in range(5)]
+    tr2 = parse(streaming)
+    ok("arena_parse: a stream that stops in the middle of a model answer reports the answer as open since its start, with the deltas that came after the last other event",
+       tr2["tail"]["llm_open"] is True and tr2["tail"]["llm_open_since"] == 1.1 and tr2["tail"]["updates_after"] == 5 and tr2["tail"]["open_tools"] == []
+       and tr2["tail"]["last_event_s"] == 1.9 and [e[1] for e in tr2["tail"]["events"]] == ["session", "message_start", "message_start"], tr2["tail"])
+    many = []
+    for i in range(20):
+        many += [(1.0 + i, {"type": "tool_execution_start", "toolCallId": "k%d" % i, "toolName": "read", "args": {"path": "/home/x/f%d.txt" % i}}),
+                 (1.5 + i, {"type": "tool_execution_end", "toolCallId": "k%d" % i, "toolName": "read", "isError": i == 19, "durationMs": 10})]
+    tr3 = parse(many)
+    ok("arena_parse: only the last 8 events are kept, a tool that ended is no longer open, and an error is marked",
+       len(tr3["tail"]["events"]) == 8 and tr3["tail"]["events"][-1] == [20.5, "tool_execution_end", "read:error"] and tr3["tail"]["open_tools"] == []
+       and tr3["tail"]["events"][0][0] == 17.0, tr3["tail"]["events"])
+    ok("arena_parse: an event stream without arrival times keeps the events but no times, and a run that has not seen any event has an empty tail",
+       parse([(None, e) for _t, e in hang])["tail"]["last_event_s"] is None and parse([(None, e) for _t, e in hang])["tail"]["open_tools"][0]["t"] is None
+       and arena_parse.parse("pi", "", None)["tail"] == {"last_event_s": None, "events": [], "updates_after": 0, "open_tools": [], "llm_open_since": None, "llm_open": False},
+       arena_parse.parse("pi", "", None)["tail"])
+    head = arena_parse.arg_head
+    ok("arena_parse.arg_head: home directories become ~, keys and tokens are hidden, a bash command is cut at 100 characters, a path call shows its path, nothing breaks on odd arguments",
+       head({"command": "cat /home/someone/proj/a.py && echo sk-abcdef1234567890 && API_TOKEN=hunter2 ls"}) == "cat ~/proj/a.py && echo *** && *** ls"
+       and head({"command": "curl -H 'Authorization: Bearer abcdefghijklmnop' x"}) == "curl -H 'Authorization: *** x"
+       and head({"path": "/Users/me/p/x.py"}) == "~/p/x.py" and head({"file_path": "/mnt/c/Users/Me/x"}) == "~/x"
+       and len(head({"command": "x" * 500})) == arena_parse.ARG_HEAD == 100 and head({"command": "a\n\n  b\tc"}) == "a b c"
+       and head(None) == "" and head({}) == "" and head({"command": 5}) == "" and head("echo /home/u/z") == "echo ~/z" and head({"x": "/root/y"}) == "/root/y",
+       [head({"command": "cat /home/someone/proj/a.py && echo sk-abcdef1234567890 && API_TOKEN=hunter2 ls"}), head({"command": "curl -H 'Authorization: Bearer abcdefghijklmnop' x"}),
+        head({"path": "/Users/me/p/x.py"}), head({"file_path": "/mnt/c/Users/Me/x"}), head({"command": 5}), head({"x": "/root/y"})])
+
+    t = {"last_event_s": 54.2, "events": [[53.2, "tool_execution_start", "bash"]], "updates_after": 0, "open_tools": [{"tool": "bash", "arg": "sleep 1000", "t": 53.2}],
+         "llm_open_since": None, "llm_open": False}
+    live = dict(t, last_event_s=899.0)
+    rec = core.stall_record({"wall_s": 870.0, "timed_out": True}, {"tail": t})
+    quiet = core.stall_record({"wall_s": 130.0, "timed_out": False}, {"tail": t})
+    ok("arena_core.stall_record: a timed-out run, and a run that ended 60 s or more after its last event, get a record (silence, last event, open tools, model answer, last events); "
+       "a run that ended while events were still flowing, a run with no event times and a run with no tail get none; a timed-out run still streaming gets one with a short silence",
+       rec == {"silent_s": 815.8, "last_event_s": 54.2, "open_tools": t["open_tools"], "llm_open": False, "llm_open_since": None, "updates_after": 0, "events": t["events"]}
+       and quiet is not None and quiet["silent_s"] == 75.8
+       and core.stall_record({"wall_s": 100.0, "timed_out": False}, {"tail": dict(t, last_event_s=40.0)}) is not None
+       and core.stall_record({"wall_s": 99.9, "timed_out": False}, {"tail": dict(t, last_event_s=40.0)}) is None
+       and core.stall_record({"wall_s": 900.0, "timed_out": False}, {"tail": live}) is None
+       and core.stall_record({"wall_s": 900.5, "timed_out": True}, {"tail": live})["silent_s"] == 1.5
+       and core.stall_record({"wall_s": 900.0, "timed_out": True}, {"tail": dict(t, last_event_s=None)}) is None
+       and core.stall_record({"wall_s": 900.0, "timed_out": True}, {"tail": None}) is None and core.stall_record({"wall_s": 900.0, "timed_out": True}, {}) is None
+       and core.stall_record({"wall_s": None, "timed_out": True}, {"tail": t}) is None, (rec, quiet))
 
 
 @check("speed probe")

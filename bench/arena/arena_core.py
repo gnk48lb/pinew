@@ -807,6 +807,7 @@ def run_agent(argv, env, cwd, out_dir, timeout):
     os.makedirs(out_dir, exist_ok=True)
     ev_path, ts_path, err_path = (os.path.join(out_dir, n) for n in ("events.jsonl", "events.ts", "stderr.txt"))
     t0 = time.time()
+    m0 = time.monotonic()      # proc.wait(timeout) counts on this clock, time.time() can be stepped (FACTS N38)
     timed_out = False
     with open(err_path, "wb") as errf:
         proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -836,7 +837,7 @@ def run_agent(argv, env, cwd, out_dir, timeout):
         stray = kill_by_env_marker(("TMPDIR=%s" % env["TMPDIR"]).encode())
         th.join(timeout=15)
     return {"exit_code": proc.returncode, "timed_out": timed_out, "wall_s": round(time.time() - t0, 3),
-            "stray_killed": stray}
+            "wall_mono_s": round(time.monotonic() - m0, 3), "timeout_s": timeout, "stray_killed": stray}
 
 
 # ------------------------------------------------------------------------------------------ verification
@@ -959,6 +960,24 @@ def verify(arena_dir, task, ws, base, env, out_dir, protected, final_text=""):
 
 
 # ------------------------------------------------------------------------------------------ the result row
+STALL_SILENT_S = 60.0      # no event at all for this long before the run ended: the agent sat still (a stall, not a long answer)
+
+
+def stall_record(outcome, trace):
+    """What the agent was doing when its events stopped, for a run that timed out or ended in silence (no event for STALL_SILENT_S).  One pinew run
+    sat 816 s with no model and no tool time and the row could not say where (FACTS N38); this keeps the last events, the tool calls that never
+    ended and whether an answer was still being streamed.  None for a run that ended while events were still flowing, or without event times."""
+    tail = trace.get("tail")
+    wall = outcome.get("wall_s")
+    if not tail or wall is None or tail.get("last_event_s") is None:
+        return None
+    silent = wall - tail["last_event_s"]
+    if not outcome.get("timed_out") and silent < STALL_SILENT_S:
+        return None
+    return {"silent_s": round(silent, 1), "last_event_s": round(tail["last_event_s"], 1), "open_tools": tail["open_tools"], "llm_open": tail["llm_open"],
+            "llm_open_since": tail["llm_open_since"], "updates_after": tail["updates_after"], "events": tail["events"]}
+
+
 def build_row(meta, trace, outcome, ver, task, prices, price_override=None, peek=None):
     tot = trace["totals"]
     prompt_total = tot["input"] + tot["cache_read"] + tot["cache_write"]
@@ -998,7 +1017,9 @@ def build_row(meta, trace, outcome, ver, task, prices, price_override=None, peek
                          else ver.get("reason"))),
         "sandbox": sandbox_mode, "peeked": bool(peek), "peek": peek,
         "agent_error": trace.get("agent_error"), "infra_error": infra,
-        "wall_s": outcome["wall_s"], "startup_s": trace["timing"].get("startup_s"),
+        "wall_s": outcome["wall_s"], "wall_mono_s": outcome.get("wall_mono_s"), "timeout_s": outcome.get("timeout_s"),
+        "last_event_s": (trace.get("tail") or {}).get("last_event_s"), "stall": stall_record(outcome, trace),
+        "startup_s": trace["timing"].get("startup_s"),
         "llm_s": trace["timing"].get("llm_s"), "tool_s": trace["timing"].get("tool_s"),
         "turns": len(main), "tool_calls": n_tools, "tool_errors": n_err,
         "tools": tools,

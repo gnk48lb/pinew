@@ -19,8 +19,26 @@ A trace is a dict:
     aux{...}        (claude only: billed prompt tokens that belong to no visible LLM call)
 """
 import json
+import re
 
 TEXT_LIMIT = 20000
+TAIL_EVENTS = 8            # how many of the last (non-streaming) events a row keeps for a run that stopped in silence (FACTS N38)
+ARG_HEAD = 100             # characters of a tool call's command or path that a row keeps
+
+_HOME_RE = re.compile(r"/(?:home|Users)/[^/\s\"']+|/mnt/[a-z]/Users/[^/\s\"']+")
+_SECRET_RE = re.compile(r"sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S{8,}|\b[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)[A-Za-z0-9_]*=\S+", re.I)
+
+
+def arg_head(args, n=ARG_HEAD):
+    """The first characters of what a tool call was asked to do (bash: the command, otherwise the path), with home directories turned into ~ and
+    anything that looks like a key hidden: a row is uploaded and committed, so it must not carry either."""
+    if isinstance(args, dict):
+        v = args.get("command") if isinstance(args.get("command"), str) else (args.get("path") or args.get("file_path")
+                                                                           or next((x for x in args.values() if isinstance(x, str)), ""))
+    else:
+        v = args if isinstance(args, str) else ""
+    s = " ".join(str(v).split())
+    return _SECRET_RE.sub("***", _HOME_RE.sub("~", s))[:n]
 
 
 def _new_trace(agent):
@@ -37,6 +55,7 @@ def _new_trace(agent):
         "compactions": 0,
         "aux": {"prompt_total": 0},
         "timing": {"startup_s": None, "llm_s": None, "tool_s": None},
+        "tail": None,
     }
 
 
@@ -87,6 +106,11 @@ def parse_pi(raw, ts=None):
     tool_s = 0.0
     have_t = ts is not None
     last_assistant = None
+    last_t = None          # arrival time of the last event of any kind
+    upd = 0                # streaming deltas (`message_update`) since the last other event
+    tail = []              # the last few other events: [arrival, type, detail]
+    open_tools = {}        # toolCallId -> tool calls that started and have not ended
+    llm_open = None        # an assistant message that started and has not ended: [arrival]
     for ev, t in _records(raw, ts):
         if ev is None:
             meta["bad_lines"] += 1
@@ -94,7 +118,33 @@ def parse_pi(raw, ts=None):
         meta["n_events"] += 1
         if first_t is None and t is not None:
             first_t = t
+        if t is not None:
+            last_t = t
         typ = ev.get("type")
+        if typ == "message_update":      # the bulk of the stream: counted, not kept
+            upd += 1
+            continue
+        upd = 0
+        detail = None
+        if typ in ("message_start", "message_end"):
+            mm = ev.get("message") or {}
+            detail = mm.get("role")
+            if typ == "message_end" and detail == "assistant":
+                detail = "assistant:%s" % mm.get("stopReason")
+            if mm.get("role") == "assistant":
+                llm_open = [round(t, 1) if t is not None else None] if typ == "message_start" else None
+        elif typ in ("tool_execution_start", "tool_execution_end"):
+            detail = ev.get("toolName")
+            if typ == "tool_execution_start":
+                open_tools[ev.get("toolCallId")] = {"tool": ev.get("toolName"), "arg": arg_head(ev.get("args")),
+                                                    "t": round(t, 1) if t is not None else None}
+            else:
+                open_tools.pop(ev.get("toolCallId"), None)
+                if ev.get("isError"):
+                    detail = "%s:error" % detail
+        tail.append([round(t, 1) if t is not None else None, typ, detail])
+        if len(tail) > TAIL_EVENTS:
+            del tail[0]
         if typ == "session":
             meta["cwd"] = ev.get("cwd")
             meta["session_version"] = ev.get("version")
@@ -170,6 +220,8 @@ def parse_pi(raw, ts=None):
                         "llm_s": round(llm_s, 3), "tool_s": round(tool_s, 3)}
     else:
         tr["timing"]["tool_s"] = round(tool_s, 3)
+    tr["tail"] = {"last_event_s": last_t, "events": tail, "updates_after": upd, "open_tools": list(open_tools.values())[:5],
+                  "llm_open_since": llm_open[0] if llm_open else None, "llm_open": bool(llm_open)}
     return tr
 
 

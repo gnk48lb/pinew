@@ -1,5 +1,30 @@
 # Changelog
 
+## [2.0.3] - 2026-12-10
+
+Acceptance tooling patch, from the one run of the pi 1.8.0 re-validation (acc4) that sat still for 816 s and could not be explained afterwards (FACTS N38): its row had no event stream, and its wall time (869.9 s) was shorter than the harness limit (900 s) with no second clock to say why. From this version on a row keeps what is needed to say what a stalled or timed-out run was waiting for. Nothing that reaches the model changes.
+
+prefix: +0 tokens/request (tools, bench and docs only; `extensions/`, `config/`, `prompts/`, `skills/` untouched, payload fingerprint still 2482c01d0831; overlay digest unchanged).
+
+Added
+- Result rows (`bench/arena/arena_core.py`, `arena_parse.py`) carry four new fields. `timeout_s`: the limit the run was started with. `wall_mono_s`: the run's wall time on the monotonic clock (the clock `proc.wait(timeout)` counts on), next to `wall_s` on the wall clock. `last_event_s`: when the last event of any kind arrived. `stall`: written when the run timed out or ended 60 s or more after its last event; it holds the silence, the tool calls that started and never ended (tool, first 100 characters of the command or path, start time), whether a model answer was still open and since when, how many streaming deltas came after the last other event, and the last 8 events (arrival time, type, tool or role). Home directories in a command are written as `~` and anything that looks like a key or token is hidden, because rows are committed. Only pi rows get `last_event_s` and `stall`; Claude Code rows get `timeout_s` and `wall_mono_s`.
+- `tools/acceptance-summary.py`, for reading only (no ratio and no verdict changes):
+  - a "stalls" block, printed only when a run sat still: the silence, what never ended and the last events. A stall (no event for 60 s) is told apart from a runaway (timed out while events were still flowing), and the "timed-out runs" line says which each one was.
+  - rows from before this version have no event times. They are called "probably stalled" only when 300 s or more of the run were neither start-up, model nor tools: the other 247 runs of the five stored rounds never idled for more than 153 s, and the acc4 run that idled for 816 s is the one that gets the label.
+  - the "what ran" block prints, per arm, the shape of the first request's cache read (A: a multiple of 64 tokens, B: not; FACTS N39), warns when the arms' shares of B differ by 50 points or more (of the five stored rounds only the 12-06 replication does: plain pi all A, pinew all B), and names the shape next to each size in the first-request size warning.
+- Tests: the arena selftest goes from 407 to 419 checks (a timed-out pi run records the limit, both clocks and the `bash` call that never ended; a normal run records no stall); `tools/check.py` from 195 to 212 (a new group "stall diagnostics" for the parser's tail, `arg_head` and `stall_record`; the summary on synthetic stalled rows, on the five stored rounds and on the real acc4 stall). The count includes the two hygiene checks added after the acc4 record: no home directory path in any text or `.gz` file under version control, and a planted path is found.
+- Docs: `docs/FACTS.md` N37-N39, `docs/ACCEPTANCE.md` section 4e (the pi 1.8.0 re-validation: no judged metric worse, 23/24 against 23/24, verdict "再看看" because only the total prompt could not be judged) and the acc4 evidence (`docs/evidence/acceptance-20261209-pi180-acc4/`).
+
+Fixed
+- Docs: N24, N28, N38 and two lines of `docs/ACCEPTANCE.md` spoke of a "fidelity gate" that had never fired in pinew rows. pinew has no fidelity gate (`experimental/edit-fidelity.ts` is not part of the payload).
+- A home directory path that had slipped into `docs/FACTS.md` (M1), two archive logs and a lab README was removed.
+
+Known gaps (documented, not fixed here)
+- What the 816 s stall waited for is still unknown (its row has no events); the next stall will say what was open.
+- The 870 s wall time against the 900 s limit is unexplained (a step of the wall clock is the guess, unverified); rows from this version carry both clocks.
+- The two cache shapes of the first request and their link to decode speed are a hypothesis (FACTS N39); the routing experiment that would decide it is not built.
+- `RM_RECURSIVE` in `extensions/safety-gate.ts` is quadratic for one huge alphabetic token after `rm -` (3.5 s at 50,000 letters). That input is unrealistic and the payload stays untouched in this release.
+
 ## [2.0.2] - 2026-12-08
 
 Acceptance tooling patch, found on the day the first real pi upgrade (1.5.0 to 1.8.0) happened: the speed probe named the pi version that `arena.py setup` had recorded, not the one that runs, and the acceptance script never refreshed that record. Nothing that reaches the model changes.

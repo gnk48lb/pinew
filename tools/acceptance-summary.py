@@ -16,12 +16,13 @@ a slow stretch of the gateway fell into one arm.  This tool instead reports, per
   * cache health (cliffs: a request that missed most of the prefix the previous request had just written; cold starts of repetition 2
     and 3, which should hit the cache of the repetition before);
   * with two or more baseline batches of the same task: whether pinew lies inside the range the baselines span (drift), per task.
-Four blocks are printed for reading only and never change the verdict (FACTS N12-N14, N30, N31): the local overhead of pinew (start-up and the
-time outside the model and the tools), the decode speed of each arm (output tokens per LLM second; a warning when the two arms were not
-served at a similar speed, because then the wall-clock ratios and the time-outs are partly about the gateway), what ran (the payload
-fingerprint of the pinew rows, the layout of the system prompt and the size of the first request; a warning when pooled rows disagree,
-because then the pooled ratios mix different things) and a robustness table (how far each ratio moves when one task, or the timed-out
-runs, are left out).
+Blocks printed for reading only, which never change the verdict (FACTS N12-N14, N30, N31, N38, N39): the local overhead of pinew (start-up
+and the time outside the model and the tools), the decode speed of each arm (output tokens per LLM second; a warning when the two arms were
+not served at a similar speed, because then the wall-clock ratios and the time-outs are partly about the gateway), what ran (the payload
+fingerprint of the pinew rows, the layout of the system prompt, the size of the first request and the shape of its cache read; a warning
+when pooled rows disagree, or when one arm was served in another cache shape than the other, because then the ratios mix different things),
+a robustness table (how far each ratio moves when one task, or the timed-out runs, are left out) and, only when a run sat still, a stalls
+block (what the agent was waiting for; a stall, no event for a minute, is told apart from a runaway, which keeps streaming until the limit).
 Verdict rules (docs/ACCEPTANCE.md): OK = the interval's upper end is within 1 + 2 x band; WORSE = its lower end is above 1 + band;
 otherwise UNSURE (too noisy to tell).  Overall: 通过 = pass rate fine, nothing WORSE and nothing UNSURE; 再看看 = nothing WORSE but
 something UNSURE; 不通过 = something WORSE.
@@ -56,6 +57,10 @@ METRICS = [
     ("out", "output tokens", lambda r: (r.get("tokens") or {}).get("output"), 0.20, True),
     ("first", "first-request prompt tokens (the AGENTS.md rules, by design)", lambda r: (r.get("first_req") or {}).get("prompt_total"), 0.05, False),
 ]
+
+
+STALL_S = 60               # seconds; a run whose last event came this long before its end sat still (bench/arena/arena_core.py STALL_SILENT_S writes the record)
+STALL_OLD_IDLE_S = 300     # rows from before v2.0.3 keep no event times; only an idle stretch (wall minus start-up, model, tools) this long is called a probable stall
 
 
 # ------------------------------------------------------------------------------------------------------------- reading
@@ -221,14 +226,20 @@ def fmt(x, spec="%.3g"):
     return "-" if x is None else spec % x
 
 
+def idle_s(r):
+    """The seconds of a run that were neither start-up, model nor tools (the arena's own split of the wall time); None when a number is missing."""
+    if r.get("wall_s") is None or r.get("llm_s") is None:
+        return None
+    return r["wall_s"] - (r.get("startup_s") or 0) - (r.get("llm_s") or 0) - (r.get("tool_s") or 0)
+
+
 def overhead_lines(arms):
     """The local, systematic part of the wall time (FACTS N12): start-up and whatever is neither start-up, model nor tools."""
     out = []
     su = {a: med([r.get("startup_s") for r in arms[a]]) for a in arms}
     if su["base"] is not None and su["pinew"] is not None:
         out.append("start-up per run (median):    plain pi %.2f s | pinew %.2f s   (%+.2f s)" % (su["base"], su["pinew"], su["pinew"] - su["base"]))
-    oth = {a: med([r["wall_s"] - (r.get("startup_s") or 0) - (r.get("llm_s") or 0) - (r.get("tool_s") or 0) for r in arms[a]
-                   if r.get("wall_s") is not None and r.get("llm_s") is not None]) for a in arms}
+    oth = {a: med([idle_s(r) for r in arms[a]]) for a in arms}
     if oth["base"] is not None and oth["pinew"] is not None:
         out.append("time outside start-up, model and tools per run (median):   plain pi %.2f s | pinew %.2f s" % (oth["base"], oth["pinew"]))
     return out
@@ -260,6 +271,28 @@ def speed_lines(arms):
 
 
 FIRST_REQ_SPREAD = 8       # tokens; the first request of one arm and task should be the same number every time (plain pi moved by 1 in the p05 rounds)
+SHAPE_GAP = 0.5            # the arms' shares of runs in cache shape B differ by this much or more -> warn (12-06: 0 % against 100 %; every other round: under 0.3)
+
+
+def cache_shape(first_req):
+    """The shape of a run's first request in the cache (FACTS N39): 'A' = the cache read is a multiple of 64 tokens (0 included), 'B' = it is not
+    (token-exact, or a cold start of about 186-189 tokens); None = the row does not record it."""
+    cr = (first_req or {}).get("cache_read")
+    if not isinstance(cr, (int, float)):
+        return None
+    return "A" if int(cr) % 64 == 0 else "B"
+
+
+def _shape_note(vals):
+    """'2,056 A x6, 2,123 B x16' for the size groups of one arm and task ({size: [(label, shape)]}); '' when no row records its cache read."""
+    parts = []
+    for n, v in sorted(vals.items()):
+        cnt = {}
+        for _lb, sh in v:
+            if sh:
+                cnt[sh] = cnt.get(sh, 0) + 1
+        parts += ["%s %s x%d" % (_k(n), sh, c) for sh, c in sorted(cnt.items())]
+    return ", ".join(parts)
 
 
 def _k(n):
@@ -331,19 +364,90 @@ def what_ran_lines(rows, arms):
     if ub and up and ub != up:
         out.append("WARNING: the first user message has different lengths in the two arms (plain pi %s, pinew %s characters): they were not asked the same thing."
                    % (", ".join(_k(x) for x in sorted(ub)), ", ".join(_k(x) for x in sorted(up))))
+    shape = {a: {"A": 0, "B": 0} for a in ("base", "pinew")}
+    for a in shape:
+        for r in arms[a]:
+            sh = cache_shape(r.get("first_req"))
+            if sh:
+                shape[a][sh] += 1
+    if all(sum(shape[a].values()) for a in shape):
+        out.append("cache read of the first request, by shape (A = a multiple of 64 tokens, B = not: token-exact or a cold start; FACTS N39): "
+                   "plain pi A %d / B %d | pinew A %d / B %d" % (shape["base"]["A"], shape["base"]["B"], shape["pinew"]["A"], shape["pinew"]["B"]))
+        share = {a: shape[a]["B"] / float(sum(shape[a].values())) for a in shape}
+        if abs(share["base"] - share["pinew"]) >= SHAPE_GAP:
+            out.append("WARNING: the arms were served in different cache shapes (B in %.0f%% of the plain pi runs, %.0f%% of the pinew runs). In the 12-06 "
+                       "round one arm was all A and slow, the other all B and fast, so the wall-clock ratios and the time-outs of these rows may be about "
+                       "the route, not about pinew (FACTS N30, N39)." % (100 * share["base"], 100 * share["pinew"]))
     for a in ("base", "pinew"):
         for t in sorted({r["task"] for r in arms[a]}):
             vals = {}
             for r in arms[a]:
                 n = (r.get("first_req") or {}).get("prompt_total")
                 if r["task"] == t and n:
-                    vals.setdefault(n, []).append(r["label"])
+                    vals.setdefault(n, []).append((r["label"], cache_shape(r.get("first_req"))))
             if vals and max(vals) - min(vals) > FIRST_REQ_SPREAD:
+                note = _shape_note(vals)
                 out.append("WARNING: the first request of %s on %s is not the same size every time: %s tokens (%s); something in what is sent changed "
-                           "between batches, or the gateway counts differently (FACTS N31)." % (
+                           "between batches, or the gateway counts differently (FACTS N31).%s" % (
                                name[a], t, " / ".join("%s x%d" % (_k(n), len(v)) for n, v in sorted(vals.items())),
                                "section sizes agree, so it is not the system prompt text" if len(layouts[a]) == 1 else
-                               "no section sizes in these rows" if not layouts[a] else "the section sizes differ too"))
+                               "no section sizes in these rows" if not layouts[a] else "the section sizes differ too",
+                               (" Cache shape of those first requests (FACTS N39): %s." % note) if note else ""))
+    return out
+
+
+def stall_of(r):
+    """What a row says about a run that sat still, or None (FACTS N38).  Rows from v2.0.3 on carry `stall`, a record the arena writes when pi sent
+    no event for STALL_S seconds before the run ended or the run timed out: kind 'stall' = silent for STALL_S or more, 'active' = it timed out
+    while events were still flowing (a runaway, not a stall).  A row with no event times (written before v2.0.3) can only say 'probable', when
+    an idle stretch of STALL_OLD_IDLE_S seconds or more is left after start-up, model and tools: the other 247 runs of five rounds never idled
+    for more than 153 s, the one that idled for 816 s timed out."""
+    s = r.get("stall")
+    if s:
+        return dict(s, kind="stall" if (s.get("silent_s") or 0) >= STALL_S else "active")
+    if r.get("last_event_s") is None:
+        idle = idle_s(r)
+        if idle is not None and idle >= STALL_OLD_IDLE_S:
+            return {"kind": "probable", "idle_s": round(idle, 1)}
+    return None
+
+
+def timeout_note(r):
+    """A few words for the 'timed-out runs' line: did the run sit still or keep going until the limit?"""
+    s = stall_of(r)
+    if not s:
+        return ""
+    if s["kind"] == "stall":
+        return ", stalled: no event for the last %.0f s" % s["silent_s"]
+    if s["kind"] == "active":
+        return ", still sending events at the limit"
+    return ", probably stalled: %.0f s idle" % s["idle_s"]
+
+
+def stall_lines(rows):
+    """One entry per run that sat still (FACTS N38): when the events stopped, which tool call never ended, whether the model was still answering,
+    and the last events.  Empty when no run did.  A runaway (timed out with events still flowing) is no stall and is not listed here."""
+    out = []
+    for r in rows:
+        s = stall_of(r)
+        if not s or s["kind"] == "active":
+            continue
+        who = "%s %s r%s (%s)" % (r["arm"], r["task"], r.get("rep"), r.get("label"))
+        end = ("timed out at %.0f s" % (r.get("wall_s") or 0)) if r.get("timed_out") else ("ended by itself at %.0f s" % (r.get("wall_s") or 0))
+        if s["kind"] == "probable":
+            out.append("%s, %s: this row keeps no event times (written before v2.0.3), but %.0f s of the run were neither start-up, model nor tools; "
+                       "probably a stall, and what it waited for was not recorded" % (who, end, s["idle_s"]))
+            continue
+        out.append("%s, %s: no event for %.0f s after the one at %.0f s" % (who, end, s["silent_s"], s["last_event_s"]))
+        ot = s.get("open_tools") or []
+        waits = ["%s `%s` (started at %s s)" % (o.get("tool"), o.get("arg") or "", "?" if o.get("t") is None else "%.0f" % o["t"]) for o in ot]
+        if s.get("llm_open"):
+            since = s.get("llm_open_since")
+            waits.append("an answer of the model (open since %s s%s)" % ("?" if since is None else "%.0f" % since,
+                                                                       ", %d streaming deltas arrived after the last listed event" % s["updates_after"] if s.get("updates_after") else ""))
+        out.append("    never ended: %s" % ("; ".join(waits) if waits else "nothing: no tool call and no model answer was open"))
+        evs = s.get("events") or []
+        out.append("    last events: %s" % (", ".join("%s %s%s" % ("?" if e[0] is None else "%.1f" % e[0], e[1], "(%s)" % e[2] if e[2] else "") for e in evs) or "-"))
     return out
 
 
@@ -368,7 +472,7 @@ def robustness_lines(rows, tasks):
         wo = point_ratio([r for r in rows if not r.get("timed_out")], tasks, f) if timed else None
         out.append("%-6s %6.2f   %.2f (without %-4s) .. %.2f (without %-4s)   %s" % (key, allr, lo[0], lo[1], hi[0], hi[1], "" if wo is None else "%.2f" % wo))
     if timed:
-        out.append("timed-out runs: " + ", ".join("%s %s r%s (%.0f s)" % (r["arm"], r["task"], r.get("rep"), r.get("wall_s") or 0) for r in timed)
+        out.append("timed-out runs: " + ", ".join("%s %s r%s (%.0f s%s)" % (r["arm"], r["task"], r.get("rep"), r.get("wall_s") or 0, timeout_note(r)) for r in timed)
                    + "   (real results; but one runaway run moves a ratio by about 10 %)")
     return out
 
@@ -477,6 +581,12 @@ def report(rows):
     add("== robustness: how far each ratio moves when one task, or the timed-out runs, are left out (for reading, not judged) ==")
     for ln in robustness_lines(rows, tasks):
         add(ln)
+    sl2 = stall_lines(rows)
+    if sl2:
+        add("")
+        add("== stalls: runs that sat still, no event for %d s or more before the end (for reading, not judged) ==" % STALL_S)
+        for ln in sl2:
+            add(ln)
     add("")
     # verdict
     bp = sum(1 for r in arms["base"] if r["pass"]) / len(arms["base"])

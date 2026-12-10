@@ -1149,6 +1149,20 @@ def evaluate(kind, agent, task, row, mock, runs_dir, ws_root, opts, versions, tm
     if kind in ("timeout", "escape"):
         ok(row["timed_out"] and not row["pass"] and row["fail_reason"] == "timeout", "hanging tool: run marked timed_out and failed")
         ok(row["wall_s"] < 8 + 12, "killed promptly (%.1fs for an 8s limit)" % row["wall_s"])
+        # v2.0.3 (FACTS N38): the row carries the limit and both clocks, and for pi the record of what was still open when the events stopped
+        ok(row.get("timeout_s") == 8 and row.get("wall_mono_s") is not None and abs(row["wall_mono_s"] - row["wall_s"]) < 2,
+           "the row records the limit and both clocks (timeout_s=%s, wall_mono_s=%s, wall_s=%s)" % (row.get("timeout_s"), row.get("wall_mono_s"), row["wall_s"]))
+        if agent == "pi":
+            stall = row.get("stall") or {}
+            opened = stall.get("open_tools") or []
+            ok(len(opened) == 1 and opened[0].get("tool") == "bash" and HANG_CMD in (opened[0].get("arg") or ""),
+               "the stall record names the tool call that never ended (%s)" % opened)
+            ok(row.get("last_event_s") is not None and abs((stall.get("last_event_s") or -9) - row["last_event_s"]) < 0.06 and 0 < (stall.get("silent_s") or 0) < row["wall_s"]
+               and not stall.get("llm_open") and (stall.get("events") or [[None, None]])[-1][1] in ("tool_execution_start", "tool_execution_update"),
+               "the stall record has the time of the last event (%s), the silence (%s) and ends at the tool call (%s)" % (
+                   row.get("last_event_s"), stall.get("silent_s"), (stall.get("events") or [None])[-1]))
+        else:
+            ok(row.get("stall") is None, "no stall record for an agent whose events are not read for it (%s)" % row.get("stall"))
         time.sleep(0.5)
         ps = subprocess.run(["ps", "-eo", "args"], stdout=subprocess.PIPE, text=True).stdout
         ok(HANG_CMD not in ps, "no '%s' process survived the run" % HANG_CMD)
@@ -1171,6 +1185,9 @@ def evaluate(kind, agent, task, row, mock, runs_dir, ws_root, opts, versions, tm
     ok(row["cliffs"] == [] and all(r["append_only"] in (True, None) for r in main), "requests are append-only (no cache cliff)")
     if kind == "solve":
         ok(row["pass"], "solve: verifier says PASS")
+        if agent == "pi":      # a run that ended while events were still flowing leaves no stall record, but it does carry the time of its last event
+            ok(row.get("stall") is None and row.get("last_event_s") is not None and 0 < row["last_event_s"] <= row["wall_s"] and row.get("timeout_s") == 240,
+               "a normal run: no stall record, last event at %s s of %s s, limit %s" % (row.get("last_event_s"), row["wall_s"], row.get("timeout_s")))
         ok(row["tool_calls"] == 4 and row["tool_errors"] == 1, "tool accounting: %s calls, %s errors (expected 4 and 1)" % (row["tool_calls"], row["tool_errors"]))
         ok(row["turns"] == 5, "5 LLM calls (4 tool rounds + final answer): %s" % row["turns"])
         body = mock.bodies_text()

@@ -249,15 +249,16 @@ class World:
                            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=240, env=dict(os.environ, **(env or {})))
         return r.returncode, r.stdout + r.stderr
 
-    def pi(self, a, args=(), prompt="hi", steps=None, final="OK", cwd=None, env=None):
-        """One print-mode pi run against the mock. Returns (CompletedProcess, [request bodies of this run])."""
+    def pi(self, a, args=(), prompt="hi", steps=None, final="OK", cwd=None, env=None, keep_session=False):
+        """One print-mode pi run against the mock. Returns (CompletedProcess, [request bodies of this run]).
+        keep_session: let pi write its session file (into <agent dir>/sessions) instead of --no-session."""
         self.script.write_text(json.dumps({"steps": steps or [], "final": final}))
         try:
             urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/__reset" % self.port, method="POST"), timeout=5).read()
         except OSError:
             pass
         before = self.nlines()
-        p = subprocess.run([PI, "-p", prompt, "--mode", "json", "--no-session"] + list(args), cwd=str(cwd or self.cwd), stdin=subprocess.DEVNULL,
+        p = subprocess.run([PI, "-p", prompt, "--mode", "json"] + ([] if keep_session else ["--no-session"]) + list(args), cwd=str(cwd or self.cwd), stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=240, env=dict(os.environ, PI_CODING_AGENT_DIR=str(a), PI_OFFLINE="1", **(env or {})))
         return p, [r.get("body", r) for r in self.rows_since(before)]
 
@@ -1730,6 +1731,105 @@ def c_fidelity(w):
     ok("edit-fidelity: mixed endings and a lone CR are NOT refused by default (pi >= 1.5.1 keeps them, FACTS N44) and are refused with the legacy switch (pi <= 1.5.0)",
        (a.get("mixed_off"), a.get("cr_off"), a.get("env"), a.get("mixed_on"), a.get("cr_on"), b.get("env")) == (None, None, None, "fid-mixed-eol", "fid-mixed-eol", "fid-mixed-eol"),
        (r0.stdout, r1.stdout, r1.stderr[-300:]))
+
+
+@check("session stats")
+def c_session_stats(w):
+    """tools/session-stats.py: read-only, numbers only. First on synthetic sessions with known answers, then on a REAL session written
+    by the pi under test (so a pi that changes its session format fails the upgrade drill instead of silently reading zeros)."""
+    import datetime
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pinew_session_stats", str(REPO / "tools" / "session-stats.py"))
+    ss = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ss)
+
+    def ts(sec):
+        return (datetime.datetime(2026, 12, 8, 6, 0, 0, tzinfo=datetime.timezone.utc) + datetime.timedelta(seconds=sec)).isoformat().replace("+00:00", "Z")
+
+    def use(inp, out, cr, cw, cost):
+        return {"input": inp, "output": out, "cacheRead": cr, "cacheWrite": cw, "totalTokens": inp + out + cr + cw, "cost": {"total": cost}}
+
+    def msg(i, sec, m):
+        return {"type": "message", "id": "e%04d" % i, "parentId": None, "timestamp": ts(sec), "message": m}
+
+    def asst(i, sec, usage, level="low", stop="stop"):
+        return msg(i, sec, {"role": "assistant", "content": [], "model": "MiniMax-M3.1-Flash", "thinkingLevel": level, "stopReason": stop, "usage": usage})
+    root = w.dir / "sessions-synthetic" / "--work-secret-project--"
+    root.mkdir(parents=True)
+    a = [{"type": "session", "version": 3, "id": "SESSION-ID-AAAA", "timestamp": ts(0), "cwd": "/work/secret-project"},
+         msg(1, 1, {"role": "user", "content": "SECRET_PROMPT_TEXT please refactor", "timestamp": 1}),
+         asst(2, 5, use(100, 50, 640, 0, 0.01), stop="toolUse"),
+         msg(3, 6, {"role": "toolResult", "toolName": "bash", "toolCallId": "c1", "isError": False, "content": []}),
+         asst(4, 9, use(200, 45000, 1280, 0, 0.30), stop="toolUse"),
+         msg(5, 10, {"role": "toolResult", "toolName": "edit", "toolCallId": "c2", "isError": True, "content": []}),
+         asst(6, 700, use(300, 100, 2000, 64, 0.02)),
+         {"type": "custom", "id": "c0001", "parentId": None, "timestamp": ts(701), "customType": "pinew-cp", "data": {"op": "push"}},
+         msg(7, 2000, {"role": "user", "content": "second message", "timestamp": 2}),
+         asst(8, 2004, use(50, 20, 700, 0, 0.005), level="medium"),
+         {"type": "compaction", "id": "k0001", "parentId": None, "timestamp": ts(2010), "summary": "SECRET_SUMMARY", "firstKeptEntryId": "e0007",
+          "tokensBefore": 123000, "usage": use(1000, 500, 0, 0, 0.02)},
+         {"type": "model_change", "id": "m0001", "parentId": None, "timestamp": ts(2011), "provider": "p", "modelId": "m2"}]
+    lines = [json.dumps(e) for e in a]
+    lines.insert(3, "{this line is cut off")
+    (root / "2026-12-08T06-00-00-000Z_aaaa.jsonl").write_text("\n".join(lines) + "\n")
+    b = [{"type": "session", "version": 3, "id": "SESSION-ID-BBBB", "timestamp": ts(90000), "cwd": "/work/other", "parentSession": "/x/y.jsonl"},
+         msg(1, 90001, {"role": "user", "content": "hi", "timestamp": 3}), asst(2, 90003, use(10, 5, 0, 700, 0.001))]
+    (root / "2026-12-09T07-00-00-000Z_bbbb.jsonl").write_text("\n".join(json.dumps(e) for e in b) + "\n")
+    (root / "2026-12-09T08-00-00-000Z_cccc.jsonl").write_text(json.dumps({"type": "session", "version": 3, "id": "SESSION-ID-CCCC", "timestamp": ts(95000), "cwd": "/work/empty"}) + "\n")
+
+    sa = ss.scan(str(root / "2026-12-08T06-00-00-000Z_aaaa.jsonl"))
+    sb = ss.scan(str(root / "2026-12-09T07-00-00-000Z_bbbb.jsonl"))
+    got = (sa["calls"], sa["user"], len(sa["runs"]), sa["bad"], sa["compactions"], round(sa["extra_usd"], 3), sa["tools"], sa["model_changes"], dict(sa["custom"]), sa["peak"],
+           [(r["calls"], r["output"], round(r["usd"], 3)) for r in sa["runs"]], sb["forked"], sb["peak"])
+    want = (4, 2, 2, 1, [123000.0], 0.02, {"bash": [1, 0], "edit": [1, 1]}, 1, {"pinew-cp": 1}, 2364.0, [(3, 45150.0, 0.33), (1, 20.0, 0.005)], True, 710.0)
+    ok("session-stats: a session with known answers is read right (calls, runs and their output / cost, peak prompt, tool errors, compaction and its cost, model switch, extension entry, fork, one cut-off line)",
+       got == want, got)
+
+    def tree_hash():
+        return hashlib.sha256(repr(sorted((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in root.rglob("*") if p.is_file())).encode()).hexdigest()
+    before = tree_hash()
+    r = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "session-stats.py"), "--dir", str(root.parent)], capture_output=True, text=True, timeout=60)
+    out = r.stdout
+    ok("session-stats: the summary says 3 files / 2 with model calls / 3 runs / 1 SOFT run (by output only) / 1 compaction / cache hit under 50% in 1 of 5 calls / edit 100% errors",
+       r.returncode == 0 and "3 files" in out and "2 with at least one model call" in out and "3 runs with model calls" in out and "1 forks" in out
+       and "1 unreadable lines" in out and "budget-guard SOFT (output >= 40.0k, calls >= 30, cost >= $1): 1 runs (33.3%); by output 1, by calls 0, by cost 0" in out
+       and "budget-guard HARD (output >= 80.0k, calls >= 60, cost >= $3): 0 runs" in out and "compaction: 1 events in 1 sessions" in out
+       and "calls with a cache hit under 50%: 1 of 5" in out and "edit" in out and "100.0% came back as an error" in out
+       and "stop reasons (calls): stop 3, toolUse 2" in out, out[:600])
+    ok("session-stats: it prints no path, project name, session id or message text, and it changes nothing in the folder it reads",
+       not any(x in out + r.stderr for x in ("secret-project", "SECRET_PROMPT_TEXT", "SECRET_SUMMARY", "SESSION-ID", str(w.dir), "/work/")) and tree_hash() == before)
+    r2 = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "session-stats.py"), "--dir", str(w.dir / "no-such-folder")], capture_output=True, text=True, timeout=60)
+    r3 = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "session-stats.py"), "--dir", str(root.parent), "--since", "2026-12-09"], capture_output=True, text=True, timeout=60)
+    ok("session-stats: a missing folder exits 2 with one line; --since drops the sessions that started earlier",
+       r2.returncode == 2 and len(r2.stderr.strip().splitlines()) == 1 and "2 files" in r3.stdout and "1 with at least one model call" in r3.stdout, (r2.returncode, r2.stderr, r3.stdout[:200]))
+
+    odd = w.dir / "sessions-odd"
+    odd.mkdir()
+    (odd / "garbage.jsonl").write_bytes(b"\xff\xfe\x00 not json at all \x80\n[1, 2, 3]\n\"just a string\"\nnull\n")
+    (odd / "weird.jsonl").write_text("\n".join(json.dumps(e) for e in [
+        {"type": "session", "timestamp": "not a time", "cwd": 5},
+        {"type": "message", "timestamp": ts(1), "message": None},
+        {"type": "message", "timestamp": ts(2), "message": {"role": "user"}},
+        {"type": "message", "timestamp": ts(3), "message": {"role": "assistant", "usage": {"input": "12", "output": None, "cacheRead": True, "cost": "free"}, "model": None}},
+        {"type": "message", "timestamp": ts(4), "message": {"role": "assistant", "usage": {"input": 1e999, "output": -5, "cacheRead": 3.5, "cacheWrite": 1, "cost": {"total": "x"}}}},
+        {"type": "message", "timestamp": ts(5), "message": {"role": "toolResult", "toolName": None, "isError": "yes", "usage": {"cost": []}}},
+        {"type": "compaction", "timestamp": ts(6), "tokensBefore": "lots", "usage": 7},
+        {"type": "custom", "timestamp": ts(7)}, {"type": "unknown-future-entry", "timestamp": ts(8)}]) + "\n")
+    r5 = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "session-stats.py"), "--dir", str(odd)], capture_output=True, text=True, timeout=60)
+    ok("session-stats: garbage bytes, odd JSON shapes, nulls, strings where numbers go, infinite numbers and unknown entry types do not stop it (exit 0, a summary comes out)",
+       r5.returncode == 0 and "== pi sessions: 2 files" in r5.stdout and "Traceback" not in r5.stderr, (r5.returncode, r5.stdout[:200], r5.stderr[-300:]))
+
+    # a real session, written by this pi (print mode, one tool call and a final answer)
+    ag = w.agent("session-stats")
+    p, rows = w.pi(ag, [], prompt="SECRET_REAL_PROMPT run one command", steps=[{"tool": "bash", "arguments": {"command": "echo hi"}}], final="done", keep_session=True)
+    files = sorted((ag / "sessions").rglob("*.jsonl")) if (ag / "sessions").is_dir() else []
+    real = ss.scan(str(files[0])) if files else {}
+    got = (len(files), real.get("user"), real.get("calls"), [r["calls"] for r in real.get("runs", [])], real.get("tools"), real.get("bad"))
+    ok("session-stats: a session written by this pi is read right (1 file, 1 message from you, 2 model calls in 1 run, 1 bash result, nothing unreadable)",
+       got == (1, 1, 2, [2], {"bash": [1, 0]}, 0), got)
+    r4 = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "session-stats.py"), "--dir", str(ag / "sessions")], capture_output=True, text=True, timeout=60)
+    ok("session-stats: the summary of that real session has no path or prompt text either",
+       r4.returncode == 0 and "1 with at least one model call" in r4.stdout and not any(x in r4.stdout for x in ("SECRET_REAL_PROMPT", str(w.dir), str(w.cwd))), r4.stdout[:300])
 
 
 @check("upgrade drill")

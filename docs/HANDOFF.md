@@ -26,7 +26,7 @@
 | 设置 | `config/settings.json` | `defaultThinkingLevel: "low"`、`showCacheMissNotices: true` | — |
 | 提示模板 | `prompts/` | `/init`（生成项目 AGENTS.md）、`/plan`（只出方案）、`/review`、`/commit`（只提交不推送）、`/explain` | 0；用时 +40 |
 | 技能（隐藏） | `skills/debug` `skills/refactor` | `disable-model-invocation: true`，只能 `/skill:名字` 手动触发 | 0；用时 +97 |
-| 实验性 | `experimental/edit-fidelity.ts` | **不在 v1 里**。拦住会悄悄弄坏文件的 `edit`/`write`（非 UTF-8、混合换行、CRLF 被 write 改成 LF）。读 pi **1.3.0** 源码写的，**没在 1.5.0 上复核**；0 前缀 | 0 |
+| 实验性 | `experimental/edit-fidelity.ts` | **不在 v1 里**。拦住会悄悄弄坏文件的 `edit`/`write`（非 UTF-8、混合换行、CRLF 被 write 改成 LF）。读 pi **1.3.0** 源码写的；12-11 在 pi 1.5.0 / 1.8.0 / 1.9.1 上实测过前提（FACTS N43、N44）：混合换行只在 pi ≤ 1.5.0 被改写（已默认关），Latin-1 / write 覆盖 CRLF 两条还在；**不装**；0 前缀 | 0 |
 
 v1 明显的短板（用户的原话：“底座稳，但东西精简、配置简单，离日常主力还有一段”）：开局档位只有两个；改坏了没法一键撤；没有计划模式/待办；没有验证闭环；没有逐轮花费/命中率（pi 的 footer 已显示**累计** token、花费、上下文占用，缺的只是“这一轮”）；子代理只在实验室里（`labs/lesson8/lab8_ext.ts`）；没有 MCP（文档/搜索）；升级靠人记命令。
 
@@ -121,7 +121,7 @@ v1 明显的短板（用户的原话：“底座稳，但东西精简、配置�
 - **P0 机制（v1.1）**：包 + `tools/pinew.py`（status / dry-run / install / migrate / update / undo）+ `tools/check.py` + 用户 WSL 上一次真实迁移与冒烟。不做完，后面每个改动都送不到用户手里。
 - **P1 开局多档位（v1.2）**：在开局选档（`pi --preset X` 或 shell 别名），不是中途切；修 preset 的 tools-vs-MCP 坑，以及“预设盖掉 `--thinking`”（§5.16）；评估编码档要不要带 `grep/find/ls`；先向用户要 `pi --list-models` 看有哪些模型/价格，再设计档位（quick / explore / deep / review，需要的话 cheap；**不单列 plan**——计划归 v1.4 的官方 `plan-mode/`，一条路径）。
 - **P2 日常主力短板（v1.3–v1.5，都要做，按序，不等摩擦）**：撤得回（git 检查点按**用户消息**而不是每轮、带时限和体积保护 + `/undo`；同版附带“每轮花费/命中”一行，纯 UI、0 前缀）→ 不迷路（官方 `plan-mode/` 作为唯一计划入口、待办、改完自动验证用 `agent_before_settle` 续跑、AGENTS.md 加“规格与测试矛盾按规格做”一行）→ 子代理产品化（回复上限、usage 回传、便宜的辅助模型；**默认关**）。**先看官方示例**：`examples/extensions/` 里有 `plan-mode/`、`todo.ts`、`git-checkpoint.ts`、`status-line.ts`、`model-status.ts`、`subagent/`、`handoff.ts`、`custom-compaction.ts`、`dirty-repo-guard.ts`、`protected-paths.ts`… 能改就不要重写；改之前先量前缀成本。
-- **P3 打磨（v2.0 起）**：v2.0 验收（回归闸、升级演练自动化、README）→ MCP（文档/搜索，按工具数选暴露方式）、压缩/交接策略、按任务自动选档位（仅在开局）、edit-fidelity 在 1.5.0 上复核、重测套件；顺序见 ROADMAP v3+，**同样不等摩擦**。
+- **P3 打磨（v2.0 起）**：v2.0 验收（回归闸、升级演练自动化、README）→ MCP（文档/搜索，按工具数选暴露方式）、压缩/交接策略、按任务自动选档位（仅在开局）、重测套件（edit-fidelity 复核 12-11 做完了：不装，FACTS N43–N44）；顺序见 ROADMAP v3+，**同样不等摩擦**。
 - 用户说“这里别扭”就记进 `docs/FRICTION.md`（日期 + 场景 + 现象，一行）并**插队**；同类出现第二次，升为高优先级。**他没报摩擦时不要停下来等，也不要去催他“先用用看”**——照上面的顺序继续做。
 
 ## 8. 开工第一小时怎么走
@@ -146,7 +146,7 @@ v1 明显的短板（用户的原话：“底座稳，但东西精简、配置�
 - 缓存 TTL 15–30 分钟之间没测；`/compact` 手动、`/tree` 没测；`--resume` 超过 30 分钟的成本没测。
 - v1 在 MiniMax 上的**任务成功率**没测（评测是 DeepSeek + pi 1.3.0）；安全带在日常命令上的误拦率没测。
 - 子代理在真实任务（不是 32 KB 日志）上的回本点没测。
-- WSL/Windows 路径边角（`/mnt/c`、CRLF 项目）没测；`edit-fidelity.ts` 在 1.5.0 上没复核。
+- WSL/Windows 路径边角（`/mnt/c`、CRLF 项目）没测；`edit-fidelity.ts` 12-11 复核过（FACTS N44），不装，要真例子再说。
 - **p05 型“想个不停”是不是 AGENTS.md 引起的**：12-06 复测“没确认”，但对照臂不正常（FACTS N29–N30），**没确认 ≠ 排除**；pinew 在 p05 上约 36% 的运行会想个不停（9/25，被 budget-guard 封在约 8 万 token），缓解没做（ROADMAP v2.1）。别当成“已知没问题”，也别当成“已知有问题”。
 - **12-06 那个时段普通 pi 为什么解码慢 2.3 倍**（16 对全是 pinew 更快，一对里两个运行只隔 3–9 秒，N30）、**pinew 首请求为什么比前两轮大 66 token**（N31）：都没查清，没有事件流；下一版加负载指纹和“同一时段探针”（ROADMAP v2.0.x）。
 - `git:` 方式安装（pi 1.5.0，沙箱，11-24，FACTS F10）：`pi install git:github.com/gnk48lb/pinew`、`…@main`、`…@<完整提交号>` 都装得上且 `pi list` 列得出；`@v1.x.y` 要等远端有 tag（§5.17）；带斜杠的分支名没测；用户的 WSL 上没装过。本地路径安装已验证，且**包资源（`extensions/ skills/ prompts/`）改了无需重装**（包按路径加载，不复制），用户 `git pull` 后下次启动 pi 即生效。**但 `AGENTS.md`/`settings.json` 不是包资源**，由安装器放置，`git pull` 同步不到——靠 `pinew.py status`/`update` 的哈希记录与漂移报告（v1.1 要做，约定见 ROADMAP v1.1；`presets.json` 若让 `preset.ts` 读包内默认，也随 `git pull` 生效）。

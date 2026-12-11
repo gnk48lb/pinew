@@ -1641,6 +1641,97 @@ def c_p05(w):
        (len(soft), len(hard), len(soft) - len(hard), all(r["pass"] for r in soft)) == (11, 7, 4, True), (len(soft), len(hard)))
 
 
+@check("edit failure rate")
+def c_edit_rate(w):
+    """FACTS N43: how often pi's edit tool refused a call on MiniMax-M3.1-Flash, recomputed from the five stored rounds
+    (every row carries tools: name -> [calls, errors]; pi 1.5.0 x4 rounds, pi 1.8.0 x1; the real gateway)."""
+    import gzip
+    import statistics
+    rows = []
+    for d in ("acceptance-20261202-seq", "acceptance-20261204-interleaved", "acceptance-20261205-flipped", "acceptance-20261206-replication",
+              "acceptance-20261209-pi180-acc4"):
+        with gzip.open(str(REPO / "docs" / "evidence" / d / "results.jsonl.gz"), "rt", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("{"):
+                    r = json.loads(line)
+                    r["_arm"] = "pinew" if (r.get("variant") or {}).get("pi_overlay_sha") else "plain"
+                    rows.append(r)
+
+    def tot(sel, tool):
+        calls = errs = 0
+        for r in sel:
+            ce = (r.get("tools") or {}).get(tool)
+            if ce:
+                calls += ce[0]
+                errs += ce[1]
+        return errs, calls
+    pin = [r for r in rows if r["_arm"] == "pinew"]
+    plain = [r for r in rows if r["_arm"] == "plain"]
+    v15 = [r for r in rows if r["agent_version"] == "1.5.0"]
+    v18 = [r for r in rows if r["agent_version"] == "1.8.0"]
+    got = (len(rows), tot(rows, "edit"), tot(pin, "edit"), tot(plain, "edit"), tot(v15, "edit"), tot(v18, "edit"), tot(rows, "write"), tot(rows, "read"))
+    ok("FACTS N43: pi's edit tool refused 26 of 704 calls (3.7%) in 248 real-gateway runs: pinew 12/335, plain pi 14/369; pi 1.5.0 23/582, pi 1.8.0 3/122; write 2/473, read 3/342",
+       got == (248, (26, 704), (12, 335), (14, 369), (23, 582), (3, 122), (2, 473), (3, 342)), got)
+    use = [r for r in rows if (r.get("tools") or {}).get("edit")]
+    bad = [r for r in use if r["tools"]["edit"][1] > 0]
+    good = [r for r in use if r["tools"]["edit"][1] == 0]
+    got = (len(use), len(bad), sum(bool(r["pass"]) for r in bad), len(good), sum(bool(r["pass"]) for r in good))
+    ok("FACTS N43: 24 of the 205 runs that used edit saw at least one refusal; those 24 passed 22/24, the other 181 passed 161", got == (205, 24, 22, 181, 161), got)
+    turns = cost = n = 0
+    for t in sorted({r["task"] for r in bad} - {"p05"}):
+        a = [r for r in bad if r["task"] == t]
+        b = [r for r in good if r["task"] == t]
+        turns += len(a) * (statistics.median(r["turns"] for r in a) - statistics.median(r["turns"] for r in b))
+        cost += len(a) * (statistics.median(r["cost_usd"] for r in a) - statistics.median(r["cost_usd"] for r in b))
+        n += len(a)
+    ok("FACTS N43: an affected run took about 2.8 more turns and $0.001 more than the unaffected runs of its task (per-task medians weighted by the affected runs; p05 left out, its affected runs are runaways)",
+       n == 19 and round(turns / n, 1) == 2.8 and round(cost / n, 3) == 0.001, (n, turns / n, cost / n))
+
+
+@check("edit-fidelity (experimental)")
+def c_fidelity(w):
+    """FACTS N44: the logic of experimental/edit-fidelity.ts (not loaded by the package), run through Node's type stripping: no pi, no model."""
+    node = shutil.which("node")
+    if not node:
+        print("SKIP  edit-fidelity: node is not on PATH")
+        return
+    script = w.dir / "fidelity-unit.mjs"
+    script.write_text(
+        'const m = await import(process.argv[2]);\n'
+        'const t = (s) => new TextEncoder().encode(s);\n'
+        'const id = (x) => (x ? x.id : null);\n'
+        'const latin1 = Uint8Array.from([0x63, 0x61, 0x66, 0xe9, 0x0a]);\n'
+        'const mixed = t("a\\r\\nb\\nc\\r\\n");\n'
+        'console.log(JSON.stringify({\n'
+        '  latin1_edit: id(m.inspectBytes("edit", latin1, false)), latin1_write: id(m.inspectBytes("write", latin1, false)),\n'
+        '  mixed_off: id(m.inspectBytes("edit", mixed, false)), mixed_on: id(m.inspectBytes("edit", mixed, true)),\n'
+        '  cr_off: id(m.inspectBytes("edit", t("a\\rb\\r"), false)), cr_on: id(m.inspectBytes("edit", t("a\\rb\\r"), true)),\n'
+        '  crlf_edit_on: id(m.inspectBytes("edit", t("a\\r\\nb\\r\\n"), true)), bom_edit_on: id(m.inspectBytes("edit", t("\\ufeffa\\nb\\n"), true)),\n'
+        '  crlf_write: id(m.inspectBytes("write", t("a\\r\\nb\\r\\n"), false)), lf_write: id(m.inspectBytes("write", t("a\\nb\\n"), false)),\n'
+        '  env: id(m.inspectBytes("edit", mixed)),\n'
+        '}));\n')
+
+    def run(extra_env):
+        env = {k: v for k, v in os.environ.items() if k != "PI_EDIT_FIDELITY_LEGACY_EOL"}
+        env.update(extra_env)
+        return subprocess.run([node, "--experimental-strip-types", "--no-warnings", str(script), (REPO / "experimental" / "edit-fidelity.ts").as_uri()],
+                              capture_output=True, text=True, timeout=60, env=env)
+    r0, r1 = run({}), run({"PI_EDIT_FIDELITY_LEGACY_EOL": "1"})
+    if r0.returncode != 0 and "bad option" in r0.stderr:
+        print("SKIP  edit-fidelity: this node (%s) cannot strip types" % subprocess.run([node, "--version"], capture_output=True, text=True).stdout.strip())
+        return
+    try:
+        a, b = json.loads(r0.stdout), json.loads(r1.stdout)
+    except ValueError:
+        a = b = {}
+    ok("edit-fidelity: a non-UTF-8 file is refused for edit and for write; CRLF is refused for write only; an LF file, a BOM file and an all-CRLF edit pass",
+       (a.get("latin1_edit"), a.get("latin1_write"), a.get("crlf_write"), a.get("lf_write"), a.get("bom_edit_on"), a.get("crlf_edit_on"))
+       == ("fid-not-utf8", "fid-not-utf8", "fid-write-crlf", None, None, None), (r0.stdout, r0.stderr[-300:]))
+    ok("edit-fidelity: mixed endings and a lone CR are NOT refused by default (pi >= 1.5.1 keeps them, FACTS N44) and are refused with the legacy switch (pi <= 1.5.0)",
+       (a.get("mixed_off"), a.get("cr_off"), a.get("env"), a.get("mixed_on"), a.get("cr_on"), b.get("env")) == (None, None, None, "fid-mixed-eol", "fid-mixed-eol", "fid-mixed-eol"),
+       (r0.stdout, r1.stdout, r1.stderr[-300:]))
+
+
 @check("upgrade drill")
 def c_drill(w):
     """tools/upgrade-drill.py files a red check under version-bound (pi's own prompt changed) or functional (pinew broke) by the check's NAME.

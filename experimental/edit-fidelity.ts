@@ -1,21 +1,24 @@
 /**
  * edit-fidelity.ts: keeps pi's edit / write tools from silently damaging files they cannot round-trip.
  *
- * What pi's tools do (read from pi 1.3.0's source, tools/edit.js and tools/write.js):
- *   edit   decodes the file as UTF-8, applies the replacement on a copy whose line endings were turned into "\n",
- *          then rewrites EVERY line ending with the first style it found in the file (CRLF if the first newline was one),
- *          and writes the result back as UTF-8.
- *   write  writes the text the model gives, as UTF-8. The model's text has "\n" only.
+ * What pi's tools do (first read from pi 1.3.0's source; re-checked by RUNNING the tools of pi 1.5.0, 1.8.0 and 1.9.1:
+ * `node tools/pi-roundtrip.mjs <pi dist dir>`, FACTS N44):
+ *   edit   decodes the file as UTF-8 and writes the result back as UTF-8 (every pi version checked).
+ *          pi <= 1.5.0 also applied the replacement on a copy whose line endings were turned into "\n", then rewrote EVERY line
+ *          ending with the first style it found in the file (CRLF if the first newline was one). pi 1.5.1 fixed that (the
+ *          replacement goes into the original text, untouched lines keep their endings; pi changelog 1.5.1, #8544).
+ *   write  writes the text the model gives, as UTF-8. The model's text has "\n" only (every pi version checked).
  *
  * So a file that does not survive that round trip is changed in places you never asked for:
- *   not UTF-8        (Latin-1, Windows-125x, UTF-16, ...)   every non-ASCII byte becomes U+FFFD
- *   mixed endings    some lines CRLF, some LF, or a lone CR   the minority lines are rewritten
- *   write over CRLF  a file that is CRLF all through        becomes LF
+ *   not UTF-8        (Latin-1, Windows-125x, UTF-16, ...)   every non-ASCII byte becomes U+FFFD    (edit, all pi versions)
+ *   write over CRLF  a file that is CRLF all through        becomes LF                           (write, all pi versions)
+ *   mixed endings    some lines CRLF, some LF, or a lone CR   the minority lines are rewritten    (edit, pi <= 1.5.0 ONLY: off by
+ *                    default, because on pi >= 1.5.1 it would block an edit that is safe; PI_EDIT_FIDELITY_LEGACY_EOL=1 turns it on)
  * Nothing in the tool result says so; a test suite rarely notices; a byte-for-byte diff does.
  *
  * This extension checks the target file before every `edit` / `write` and, for a file in one of those states, refuses
  * with a reason the model can act on (use a byte-exact command through bash and check `git diff`). In interactive mode
- * it asks you instead. Everything else (UTF-8 files with consistent LF, or CRLF for `edit`, new files) passes untouched.
+ * it asks you instead. Everything else (any UTF-8 file for `edit`; an LF file or a new file for `write`) passes untouched.
  * It costs 0 prompt tokens: an extension is code in pi's process, not text in the model's context.
  *
  * Switch it off for one run: PI_EDIT_FIDELITY=off pi
@@ -62,8 +65,15 @@ export function isUtf8(buf: Uint8Array): boolean {
 	}
 }
 
-/** What is wrong with using `tool` on a file with these bytes? undefined = nothing. */
-export function inspectBytes(tool: "edit" | "write", buf: Uint8Array): Finding | undefined {
+/**
+ * What is wrong with using `tool` on a file with these bytes? undefined = nothing.
+ * `legacyEol`: also flag mixed line endings for `edit`. Only pi <= 1.5.0 rewrote them; on pi >= 1.5.1 that finding is a false alarm.
+ */
+export function inspectBytes(
+	tool: "edit" | "write",
+	buf: Uint8Array,
+	legacyEol: boolean = process.env.PI_EDIT_FIDELITY_LEGACY_EOL === "1",
+): Finding | undefined {
 	if (!isUtf8(buf)) {
 		return {
 			id: "fid-not-utf8",
@@ -76,7 +86,7 @@ export function inspectBytes(tool: "edit" | "write", buf: Uint8Array): Finding |
 	const { crlf, lf, cr } = countEndings(buf);
 	if (tool === "edit") {
 		const styles = (crlf > 0 ? 1 : 0) + (lf > 0 ? 1 : 0) + (cr > 0 ? 1 : 0);
-		if (styles > 1 || (cr > 0 && crlf === 0 && lf === 0)) {
+		if (legacyEol && (styles > 1 || (cr > 0 && crlf === 0 && lf === 0))) {
 			const what = `${crlf} CRLF, ${lf} LF, ${cr} lone CR`;
 			return {
 				id: "fid-mixed-eol",

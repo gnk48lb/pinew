@@ -64,17 +64,14 @@ def breaking_lines(d, version):
     return out
 
 
-def drill(version):
-    print("\n=== pi %s (pinned %s) ===" % (version, PINNED), flush=True)
-    d, pi = install(version)
-    env = dict(os.environ, PI_BIN=str(pi), PATH=str(pi.parent) + os.pathsep + os.environ.get("PATH", ""))
-    env.pop("PI_CODING_AGENT_DIR", None)
-    r = subprocess.run([sys.executable, str(REPO / "tools" / "check.py")], capture_output=True, text=True, env=env, timeout=1200)
-    lines = r.stdout.splitlines()
-    summary = next((l for l in reversed(lines) if re.search(r"\d+ checks, \d+ failed", l)), "(check.py printed no summary; exit %s)" % r.returncode)
+def sort_failures(lines):
+    """check.py's stdout lines -> (summary line or None, functional failures, version-bound failures).
+    A failure is [its FAIL line, its detail lines ...]. Only a check whose name starts with `golden:` is version-bound (pi's own system
+    prompt / tool descriptions changed); a check that compares against the golden file must therefore carry that prefix (check.py tests this)."""
+    summary = next((l for l in reversed(lines) if re.search(r"\d+ checks, \d+ failed", l)), None)
     fails, i = [], 0
     while i < len(lines):
-        if lines[i].startswith("FAIL"):
+        if lines[i].startswith("FAIL"):               # the closing "failed:" recap is indented, so a failure is never counted twice
             block = [lines[i]]
             while i + 1 < len(lines) and lines[i + 1].startswith("        "):
                 i += 1
@@ -83,6 +80,26 @@ def drill(version):
         i += 1
     soft = [b for b in fails if b[0].startswith("FAIL  golden:")]
     hard = [b for b in fails if b not in soft]
+    return summary, hard, soft
+
+
+def verdict_of(hard, soft, version):
+    if hard:
+        return "不能升：pinew 的 %d 项功能检查在 pi %s 上失败（见 FUNCTIONAL 行）" % (len(hard), version)
+    if soft:
+        return "mock 上能升，但 pi 自己的提示/工具描述变了（黄金指纹不同）：升完要重录指纹并在真网关上重测前缀"
+    return "mock 上全绿，能升；升完在真机上跑 smoke.py 和 measure-tiers.py 对一下真网关的数"
+
+
+def drill(version):
+    print("\n=== pi %s (pinned %s) ===" % (version, PINNED), flush=True)
+    d, pi = install(version)
+    env = dict(os.environ, PI_BIN=str(pi), PATH=str(pi.parent) + os.pathsep + os.environ.get("PATH", ""))
+    env.pop("PI_CODING_AGENT_DIR", None)
+    r = subprocess.run([sys.executable, str(REPO / "tools" / "check.py")], capture_output=True, text=True, env=env, timeout=1200)
+    lines = r.stdout.splitlines()
+    summary, hard, soft = sort_failures(lines)
+    summary = summary or "(check.py printed no summary; exit %s)" % r.returncode
     ver = next((l for l in lines if l.startswith("pi ")), "")
     print("  " + ver[:80])
     print("  " + summary)
@@ -92,18 +109,16 @@ def drill(version):
             print("      " + x.strip()[:200])
     for b in soft:
         print("  version-bound  " + b[0][6:])
+        for x in b[1:2]:
+            print("      " + x.strip()[:200])
     bl = breaking_lines(d, version)
     print("  pi CHANGELOG lines that mention breaking/removed/renamed/behaviour (%d):" % len(bl))
     for x in bl[:25]:
         print("    " + x)
     if r.returncode == 99 or not lines:
         verdict = "check.py did not run: " + (r.stderr.strip()[-200:] or "no output")
-    elif hard:
-        verdict = "不能升：pinew 的 %d 项功能检查在 pi %s 上失败（见 FUNCTIONAL 行）" % (len(hard), version)
-    elif soft:
-        verdict = "mock 上能升，但 pi 自己的提示/工具描述变了（黄金指纹不同）：升完要重录指纹并在真网关上重测前缀"
     else:
-        verdict = "mock 上全绿，能升；升完在真机上跑 smoke.py 和 measure-tiers.py 对一下真网关的数"
+        verdict = verdict_of(hard, soft, version)
     print("  结论：" + verdict)
     return 0 if not hard and "did not run" not in verdict else 1
 

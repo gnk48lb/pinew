@@ -813,8 +813,11 @@ def c_delegate(w):
     base = fp_of(w, a)
     on = fp_of(w, a, ["--delegate"])
     p, rows = w.pi(a, [])
-    ok("delegate: off by default - the tool is registered but not in the tool table (prefix identical to a session without the extension)",
-       "delegate" not in [t["name"] for t in rows[-1].get("tools", [])] and base and base["sha256"] == json.loads(GOLDEN.read_text())["current"]["sha256"])
+    ok("delegate: off by default - the tool is registered but not in the tool table",
+       "delegate" not in [t["name"] for t in rows[-1].get("tools", [])])
+    # a separate "golden:" check, so that tools/upgrade-drill.py files a pi-side prompt change under version-bound, not under functional
+    ok("golden: delegate off by default leaves the prefix byte-identical to the recorded golden request (a session without the extension)",
+       bool(base) and base["sha256"] == json.loads(GOLDEN.read_text())["current"]["sha256"])
     if base and on:
         d = on["approx_tokens"] - base["approx_tokens"]
         print("      info: --delegate adds %+d tokens/request (mock estimate, 4 chars per token)" % d)
@@ -1591,6 +1594,93 @@ def c_stall(w):
        and core.stall_record({"wall_s": 900.0, "timed_out": True}, {"tail": dict(t, last_event_s=None)}) is None
        and core.stall_record({"wall_s": 900.0, "timed_out": True}, {"tail": None}) is None and core.stall_record({"wall_s": 900.0, "timed_out": True}, {}) is None
        and core.stall_record({"wall_s": None, "timed_out": True}, {"tail": t}) is None, (rec, quiet))
+
+
+@check("p05 analysis")
+def c_p05(w):
+    """FACTS N40: the counts the note quotes, recomputed from the five stored rounds (pi 1.5.0 x4, pi 1.8.0 x1; the real gateway)."""
+    import gzip
+    import statistics
+    rounds = {"12-02": "acceptance-20261202-seq", "12-04": "acceptance-20261204-interleaved", "12-05": "acceptance-20261205-flipped",
+              "12-06": "acceptance-20261206-replication", "12-09": "acceptance-20261209-pi180-acc4"}
+    rows = []
+    for rd, d in rounds.items():
+        with gzip.open(str(REPO / "docs" / "evidence" / d / "results.jsonl.gz"), "rt", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("{"):
+                    r = json.loads(line)
+                    if r.get("task") == "p05":
+                        r["_rd"], r["_arm"] = rd, ("pinew" if (r.get("variant") or {}).get("pi_overlay_sha") else "plain")
+                        rows.append(r)
+
+    def runaway(r):
+        return (r["tokens"]["output"] or 0) >= 40000 or bool(r.get("timed_out"))
+    per = {}
+    for r in rows:
+        c = per.setdefault((r["_rd"], r["_arm"]), [0, 0])
+        c[0] += runaway(r)
+        c[1] += 1
+    want = {("12-02", "pinew"): [0, 3], ("12-02", "plain"): [0, 6], ("12-04", "pinew"): [0, 3], ("12-04", "plain"): [1, 3], ("12-05", "pinew"): [3, 3],
+            ("12-05", "plain"): [0, 3], ("12-06", "pinew"): [6, 16], ("12-06", "plain"): [11, 16], ("12-09", "pinew"): [1, 3], ("12-09", "plain"): [0, 3]}
+    ok("FACTS N40: p05 runaways (output >= 40k tokens or a time-out) per round, pinew against plain pi: 0/3-0/6, 0/3-1/3, 3/3-0/3, 6/16-11/16, 1/3-0/3 (59 runs, every one at thinking low)",
+       per == want and len(rows) == 59 and {r.get("thinking_level") for r in rows} == {"low"}, per)
+    tot = {a: [sum(per[(rd, a)][0] for rd in rounds), sum(per[(rd, a)][1] for rd in rounds)] for a in ("pinew", "plain")}
+    no06 = {a: [sum(per[(rd, a)][0] for rd in rounds if rd != "12-06"), sum(per[(rd, a)][1] for rd in rounds if rd != "12-06")] for a in ("pinew", "plain")}
+    ok("FACTS N40: pooled 10/28 against 12/31; without the 12-06 replication, in which plain pi was abnormal, 4/12 against 1/15 (the sign flips between rounds)",
+       tot == {"pinew": [10, 28], "plain": [12, 31]} and no06 == {"pinew": [4, 12], "plain": [1, 15]}, (tot, no06))
+
+    def share(arm, fast):
+        return round(100 * statistics.median(r["tokens"]["reasoning"] / r["tokens"]["output"] for r in rows if r["_arm"] == arm and runaway(r) == fast))
+    runs = [r for r in rows if r["_arm"] == "pinew" and runaway(r)]
+    ok("FACTS N40: in a runaway the reasoning is 83% (pinew) and 81% (plain pi) of the output tokens, against 51% and 37% in the other runs; all 10 pinew runaways passed the tests",
+       (share("pinew", True), share("plain", True), share("pinew", False), share("plain", False)) == (83, 81, 51, 37) and len(runs) == 10 and all(r["pass"] for r in runs),
+       (share("pinew", True), share("plain", True), share("pinew", False), share("plain", False), len(runs)))
+    soft = [r for r in rows if r["_arm"] == "pinew" and (r.get("guard") or {}).get("budget_soft")]
+    hard = [r for r in soft if r["guard"].get("budget_hard")]
+    ok("FACTS N40: budget-guard sent its soft reminder in 11 pinew p05 runs; 7 went on to the hard stop, 4 ended on their own, all 11 passed",
+       (len(soft), len(hard), len(soft) - len(hard), all(r["pass"] for r in soft)) == (11, 7, 4, True), (len(soft), len(hard)))
+
+
+@check("upgrade drill")
+def c_drill(w):
+    """tools/upgrade-drill.py files a red check under version-bound (pi's own prompt changed) or functional (pinew broke) by the check's NAME.
+    pi 1.9.1 showed what a wrong name costs: the delegate check also compared the prefix with the golden file, so the drill called a pure
+    prompt change 'do not upgrade'."""
+    import ast
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pinew_drill", str(REPO / "tools" / "upgrade-drill.py"))
+    drill = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(drill)
+    out = ["pi 1.9.1 · work dir /tmp/x · mock port 1", "PASS  prefix: append-only",
+           "FAIL  golden: system+tools equal tools/golden/request.json (else: intended? --update-golden)", "        was 1647 tokens, now 1677",
+           "FAIL  golden: the copied v1 still produces the recorded baseline request",
+           "FAIL  delegate: off by default - the tool is registered but not in the tool table", "        the helper tool is in the table",
+           "", "failed:", "  FAIL  golden: system+tools equal tools/golden/request.json", "        was 1647 tokens, now 1677", "  FAIL  delegate: off by default", "",
+           "220 checks, 3 failed, 98 s"]
+    summary, hard, soft = drill.sort_failures(out)
+    ok("upgrade drill: a red `golden:` check is version-bound (with its detail line), any other red check is functional, the closing recap does not count one twice",
+       summary == "220 checks, 3 failed, 98 s" and len(soft) == 2 and soft[0][1].strip() == "was 1647 tokens, now 1677" and len(hard) == 1
+       and hard[0][0].startswith("FAIL  delegate:"), (summary, soft, hard))
+    ok("upgrade drill: verdicts - a functional failure = do not upgrade; only golden failures = upgradeable after re-recording the fingerprint; none = green; no summary line is None",
+       "不能升" in drill.verdict_of(hard, soft, "1.9.1") and "黄金指纹" in drill.verdict_of([], soft, "1.9.1") and "全绿" in drill.verdict_of([], [], "1.9.1")
+       and drill.sort_failures(["pi 1.9.1"]) == (None, [], []))
+
+    def unnamed(src):                          # names of the checks that read GOLDEN but are not called `golden: ...`
+        bad = []
+        for node in ast.walk(ast.parse(src)):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "ok" and len(node.args) >= 2:
+                if any(isinstance(n, ast.Name) and n.id == "GOLDEN" for a in node.args[1:] for n in ast.walk(a)):
+                    first = node.args[0]
+                    while isinstance(first, ast.BinOp):                 # "name %s" % x
+                        first = first.left
+                    text = first.value if isinstance(first, ast.Constant) and isinstance(first.value, str) else ""
+                    if not text.startswith("golden:"):
+                        bad.append(text[:60])
+        return bad
+    combined = 'ok("delegate: off", "delegate" not in tools and base["sha256"] == json.loads(GOLDEN.read_text())["current"]["sha256"])'
+    ok("upgrade drill: every check that compares with the golden file is named `golden: ...` (and the detector does flag the old combined delegate check)",
+       unnamed((REPO / "tools" / "check.py").read_text(encoding="utf-8")) == [] and unnamed(combined) == ["delegate: off"],
+       (unnamed((REPO / "tools" / "check.py").read_text(encoding="utf-8")), unnamed(combined)))
 
 
 @check("speed probe")

@@ -53,6 +53,7 @@ def scan(path):
          "runs": [], "active_s": 0.0, "cache_calls": 0, "cache_low": 0, "shape_a": 0}
     last = None
     run = None
+    started = False          # a model_change before the first user / assistant message is the model the session began with, not a switch
     with open(path, "rb") as f:
         for raw in f:
             raw = raw.strip()
@@ -81,6 +82,7 @@ def scan(path):
                 m = e.get("message")
                 m = m if isinstance(m, dict) else {}
                 role = m.get("role")
+                started = started or role in ("user", "assistant")
                 if role == "user":
                     s["user"] += 1
                     if run:
@@ -127,7 +129,7 @@ def scan(path):
             elif t in ("branch_summary", "usage"):
                 if isinstance(e.get("usage"), dict) and isinstance(e["usage"].get("cost"), dict):
                     s["extra_usd"] += num(e["usage"]["cost"].get("total"))
-            elif t == "model_change":
+            elif t == "model_change" and started:
                 s["model_changes"] += 1
             elif t == "custom":
                 s["custom"][str(e.get("customType"))] += 1
@@ -248,7 +250,7 @@ def summarize(sessions, files, nbytes, skipped=0):
         stops.update(s["stops"])
     for s in sessions:
         custom.update(s["custom"])
-    p("  models (calls): " + ", ".join("%s %d" % (k[:40], v) for k, v in models.most_common(6)) + "; model switches: %d" % sum(s["model_changes"] for s in live))
+    p("  models (calls): " + ", ".join("%s %d" % (k[:40], v) for k, v in models.most_common(6)) + "; model switches after the first message: %d" % sum(s["model_changes"] for s in live))
     p("  thinking levels (calls): " + ", ".join("%s %d" % (k, v) for k, v in think.most_common()))
     p("  stop reasons (calls): " + ", ".join("%s %d" % (k, v) for k, v in stops.most_common()) + "  (error / aborted / length are the ones to look at)")
     p("  extension entries: " + (", ".join("%s %d" % (k[:30], v) for k, v in custom.most_common(10)) or "(none)"))

@@ -1773,6 +1773,7 @@ def c_session_stats(w):
     lines.insert(3, "{this line is cut off")
     (root / "2026-12-08T06-00-00-000Z_aaaa.jsonl").write_text("\n".join(lines) + "\n")
     b = [{"type": "session", "version": 3, "id": "SESSION-ID-BBBB", "timestamp": ts(90000), "cwd": "/work/other", "parentSession": "/x/y.jsonl"},
+         {"type": "model_change", "id": "m0000", "parentId": None, "timestamp": ts(90000), "provider": "p", "modelId": "m1"},
          msg(1, 90001, {"role": "user", "content": "hi", "timestamp": 3}), asst(2, 90003, use(10, 5, 0, 700, 0.001))]
     (root / "2026-12-09T07-00-00-000Z_bbbb.jsonl").write_text("\n".join(json.dumps(e) for e in b) + "\n")
     (root / "2026-12-09T08-00-00-000Z_cccc.jsonl").write_text(json.dumps({"type": "session", "version": 3, "id": "SESSION-ID-CCCC", "timestamp": ts(95000), "cwd": "/work/empty"}) + "\n")
@@ -1780,9 +1781,9 @@ def c_session_stats(w):
     sa = ss.scan(str(root / "2026-12-08T06-00-00-000Z_aaaa.jsonl"))
     sb = ss.scan(str(root / "2026-12-09T07-00-00-000Z_bbbb.jsonl"))
     got = (sa["calls"], sa["user"], len(sa["runs"]), sa["bad"], sa["compactions"], round(sa["extra_usd"], 3), sa["tools"], sa["model_changes"], dict(sa["custom"]), sa["peak"],
-           [(r["calls"], r["output"], round(r["usd"], 3)) for r in sa["runs"]], sb["forked"], sb["peak"])
-    want = (4, 2, 2, 1, [123000.0], 0.02, {"bash": [1, 0], "edit": [1, 1]}, 1, {"pinew-cp": 1}, 2364.0, [(3, 45150.0, 0.33), (1, 20.0, 0.005)], True, 710.0)
-    ok("session-stats: a session with known answers is read right (calls, runs and their output / cost, peak prompt, tool errors, compaction and its cost, model switch, extension entry, fork, one cut-off line)",
+           [(r["calls"], r["output"], round(r["usd"], 3)) for r in sa["runs"]], sb["forked"], sb["peak"], sb["model_changes"])
+    want = (4, 2, 2, 1, [123000.0], 0.02, {"bash": [1, 0], "edit": [1, 1]}, 1, {"pinew-cp": 1}, 2364.0, [(3, 45150.0, 0.33), (1, 20.0, 0.005)], True, 710.0, 0)
+    ok("session-stats: a session with known answers is read right (calls, runs and their output / cost, peak prompt, tool errors, compaction and its cost, a model switch after the first message but not the starting model, extension entry, fork, one cut-off line)",
        got == want, got)
 
     def tree_hash():
@@ -1824,12 +1825,22 @@ def c_session_stats(w):
     p, rows = w.pi(ag, [], prompt="SECRET_REAL_PROMPT run one command", steps=[{"tool": "bash", "arguments": {"command": "echo hi"}}], final="done", keep_session=True)
     files = sorted((ag / "sessions").rglob("*.jsonl")) if (ag / "sessions").is_dir() else []
     real = ss.scan(str(files[0])) if files else {}
-    got = (len(files), real.get("user"), real.get("calls"), [r["calls"] for r in real.get("runs", [])], real.get("tools"), real.get("bad"))
-    ok("session-stats: a session written by this pi is read right (1 file, 1 message from you, 2 model calls in 1 run, 1 bash result, nothing unreadable)",
-       got == (1, 1, 2, [2], {"bash": [1, 0]}, 0), got)
+    got = (len(files), real.get("user"), real.get("calls"), [r["calls"] for r in real.get("runs", [])], real.get("tools"), real.get("bad"), real.get("model_changes"))
+    ok("session-stats: a session written by this pi is read right (1 file, 1 message from you, 2 model calls in 1 run, 1 bash result, nothing unreadable, no model switch: the starting model is not one)",
+       got == (1, 1, 2, [2], {"bash": [1, 0]}, 0, 0), got)
     r4 = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "session-stats.py"), "--dir", str(ag / "sessions")], capture_output=True, text=True, timeout=60)
     ok("session-stats: the summary of that real session has no path or prompt text either",
        r4.returncode == 0 and "1 with at least one model call" in r4.stdout and not any(x in r4.stdout for x in ("SECRET_REAL_PROMPT", str(w.dir), str(w.cwd))), r4.stdout[:300])
+
+    # FACTS N45: the user's own sessions, as he pasted the tool's output (docs/evidence/session-stats-20261211.txt)
+    ev = (REPO / "docs" / "evidence" / "session-stats-20261211.txt").read_text(encoding="utf-8")
+    row = next((l for l in (REPO / "docs" / "FACTS.md").read_text(encoding="utf-8").splitlines() if l.startswith("| N45 |")), "")
+    want_ev = ("21 files", "30 runs with model calls", "compaction: 0 events", "budget-guard SOFT (output >= 40.0k, calls >= 30, cost >= $1): 0 runs",
+               "budget-guard HARD (output >= 80.0k, calls >= 60, cost >= $3): 0 runs", "max 26.6k", "cache hit rate 84.0%", "error 5, aborted 1", "2026-10-13 .. 2026-11-27")
+    want_row = ("21 个会话", "30 个运行", "118 次模型调用", "0/30", "26.6k", "84.0%", "没有 edit", "11-27 之后")
+    ok("FACTS N45: the stored output of the user's own sessions says 21 sessions (10-13 .. 11-27), 30 runs, no compaction, 0 SOFT and 0 HARD budget-guard runs, peak prompt at most 26.6k, no edit calls; the N45 row quotes the same",
+       all(x in ev for x in want_ev) and not any(l.startswith("  edit ") for l in ev.splitlines()) and all(x in row for x in want_row),
+       ([x for x in want_ev if x not in ev], [x for x in want_row if x not in row]))
 
 
 @check("upgrade drill")

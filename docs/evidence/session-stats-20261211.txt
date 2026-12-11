@@ -1,0 +1,48 @@
+# tools/session-stats.py (commit fadf3c1) on the user's machine, pasted by him on 2026-12-11 (Fri 18:09 Taipei). Verbatim; FACTS N45.
+# Note: "model switches: 23" is the old counting (it included the model each session started with); fixed in a later commit.
+== pi sessions: 21 files (0.6 MB), 21 with at least one model call; 2026-10-13 .. 2026-11-27 (UTC); 9 distinct projects; 0 forks; 0 unreadable lines ==
+
+-- per session (21 sessions with model calls) --
+  you sent (messages)      min 1 | p25 1 | median 1 | p75 2 | p90 2 | max 4
+  model calls              min 2 | p25 3 | median 5 | p75 7 | p90 9 | max 13
+  wall minutes             min 0.1 | p25 0.2 | median 0.4 | p75 1.5 | p90 2.4 | max 128.3
+  active minutes (gaps <= 5 min) min 0.1 | p25 0.2 | median 0.4 | p75 1.5 | p90 2.4 | max 3.7
+  peak prompt tokens       min 0 | p25 2.2k | median 2.4k | p75 2.6k | p90 8.1k | max 26.6k
+  output tokens            min 0 | p25 117 | median 193 | p75 372 | p90 2.9k | max 7.1k
+  cost (incl. compaction/helper) min $0.000 | p25 $0.000 | median $0.000 | p75 $0.001 | p90 $0.001 | max $0.003
+  sessions whose peak prompt reached: 50.0k: 0, 100.0k: 0, 200.0k: 0, 500.0k: 0, 1.00M: 0
+  compaction: 0 events in 0 sessions; tokens before compaction (none)
+
+-- per run (one run = everything for one message you sent; 30 runs with model calls) --
+  model calls              min 1 | p25 2 | median 3 | p75 6 | p90 7 | max 13
+  output tokens            min 0 | p25 90 | median 192 | p75 278 | p90 846 | max 7.1k
+  cost                     min $0.000 | p25 $0.000 | median $0.000 | p75 $0.001 | p90 $0.001 | max $0.002
+  wall minutes             min 0.0 | p25 0.1 | median 0.2 | p75 0.3 | p90 0.5 | max 1.1
+  budget-guard SOFT (output >= 40.0k, calls >= 30, cost >= $1): 0 runs (0.0%); by output 0, by calls 0, by cost 0
+  budget-guard HARD (output >= 80.0k, calls >= 60, cost >= $3): 0 runs (0.0%); by output 0, by calls 0, by cost 0
+  runs of 10 minutes or more: 0 (with at most 5 model calls: 0; long waits on a tool or on you show up here)
+  the 5 costliest runs: 2 calls, 1.2k output, $0.002; 2 calls, 73 output, $0.001; 2 calls, 595 output, $0.001; 7 calls, 193 output, $0.001; 3 calls, 803 output, $0.001
+
+-- tokens, cache, cost (all sessions) --
+  input (uncached) 97.5k, cache read 513.0k, cache write 0, output 19.2k; cache hit rate 84.0% of prompt tokens
+  calls with a cache hit under 50%: 16 of 112 (14.3%); cache read a multiple of 64 tokens: 100 of 118 calls
+  cost: $0.011 in model calls + $0.000 in compaction / summaries / helpers
+
+-- tools (results) --
+  read                       55 calls (52.4%),   3.6% came back as an error
+  bash                       36 calls (34.3%),   5.6% came back as an error
+  write                       5 calls ( 4.8%),   0.0% came back as an error
+  grep                        5 calls ( 4.8%),   0.0% came back as an error
+  delegate                    2 calls ( 1.9%),   0.0% came back as an error
+  ls                          1 calls ( 1.0%),   0.0% came back as an error
+  find                        1 calls ( 1.0%),   0.0% came back as an error
+
+-- models, thinking levels, stop reasons, extension entries --
+  models (calls): workbuddy-ai/deepseek-v4.1-flash 52, minimax-code-global/MiniMax-M3.1-Flash 50, minimax-code/MiniMax-M3.1-Flash 16; model switches: 23
+  thinking levels (calls): low 101, high 15, max 2
+  stop reasons (calls): toolUse 87, stop 25, error 5, aborted 1  (error / aborted / length are the ones to look at)
+  extension entries: preset-state 15, pinew-cp 3, plan-mode 2
+
+-- by month (UTC, by the month a session started) --
+  2026-10     5 sessions,     8 runs, $0.004
+  2026-11    16 sessions,    22 runs, $0.008

@@ -8,6 +8,7 @@
       "edit",
       "write"
     ],
+    "budget": "tight",
     "instructions": "QUICK MODE. Do what was asked with the smallest change that works. Do not refactor, rename or reformat code you were not asked to touch, add no extra files or features, and keep explanations to a sentence or two. Read the code before editing it; if a check takes seconds (a test, a type check), run it before you say you are done."
   },
   "explore": {

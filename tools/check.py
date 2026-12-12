@@ -1843,6 +1843,119 @@ def c_session_stats(w):
        ([x for x in want_ev if x not in ev], [x for x in want_row if x not in row]))
 
 
+@check("budget guard")
+def c_budget_guard(w):
+    """extensions/budget-guard.ts: two profiles. FACTS N46: the old numbers (soft 30 calls / hard 60) would have cut 10.5% of the user's real Claude Code
+    runs in half and nudged 22.1% to stop exploring; `long` (the default) is sized above his longest run (293 calls), `tight` (the old numbers) stays for
+    the quick preset. A run that is stopped / nudged is seen in the mock's request log: one request per model call."""
+    a = w.fresh()
+    NUDGE_TIGHT, NUDGE_LONG = "[budget-guard] This task has already used", "[budget-guard] Check-in: this task has used"
+
+    def run(args=(), n=35, env=None, cwd=None, agent=None):
+        p, rows = w.pi(agent or a, list(args), prompt="go", steps=[step("true")] * n, final="done", env=env, cwd=cwd)
+        return p, rows, json.dumps(rows)
+
+    def first_with(rows, text):
+        return next((i for i, r in enumerate(rows) if text in json.dumps(r.get("messages"))), None)
+
+    def proj(name, cfg=None, raw=None):
+        d = w.dir / name
+        (d / ".pi").mkdir(parents=True)
+        if cfg is not None or raw is not None:
+            (d / ".pi" / "budget.json").write_text(raw if raw is not None else json.dumps(cfg))
+        return d
+
+    p, rows, blob = run()
+    ok("budget guard: the default (long) profile leaves a 35-call run alone (36 requests, no reminder, no stop)",
+       p.returncode == 0 and len(rows) == 36 and "[budget-guard]" not in p.stderr and "[budget-guard]" not in blob, (p.returncode, len(rows), p.stderr[-200:]))
+
+    p, rows, blob = run(["--preset", "quick"])
+    ok("budget guard: --preset quick runs under the tight profile: the old wrap-up reminder goes in after the 30th call (request 31), once, and the run goes on",
+       p.returncode == 0 and len(rows) == 36 and first_with(rows, NUDGE_TIGHT) == 30 and blob.count(NUDGE_TIGHT) >= 1 and NUDGE_LONG not in blob
+       and "soft limit reached (" in p.stderr and "30 model calls" in p.stderr, (len(rows), first_with(rows, NUDGE_TIGHT), p.stderr[-200:]))
+    p, rows, blob = run(["--preset", "quick"], n=70)
+    ok("budget guard: tight stops a run at the 60th model call (60 requests, the stop is reported)",
+       len(rows) == 60 and "stopped this run (" in p.stderr and "60 model calls" in p.stderr, (len(rows), p.stderr[-200:]))
+
+    d = proj("proj-small", {"profiles": {"long": {"softTurns": 3, "hardTurns": 6}}})
+    p, rows, blob = run(n=10, cwd=d)
+    ok("budget guard: the project's .pi/budget.json overrides one field set of a profile: long with soft 3 / hard 6 sends the CHECK-IN (not the wrap-up) after call 3 and stops at call 6",
+       first_with(rows, NUDGE_LONG) == 3 and NUDGE_TIGHT not in blob and len(rows) == 6 and "stopped this run (" in p.stderr, (first_with(rows, NUDGE_LONG), len(rows), p.stderr[-200:]))
+
+    b = w.agent("budget-b")
+    rc, out = w.pinew(b, "install")
+    (b / "budget.json").write_text(json.dumps({"default": "tight", "profiles": {"cautious": {"softTurns": 2, "hardTurns": 4}}}))
+    p1, r1, _ = run(agent=b)
+    p2, r2, _ = run(agent=b, cwd=proj("proj-long", {"default": "long"}))
+    p3, r3, _ = run(agent=b, env={"PI_BUDGET_PROFILE": "cautious"}, n=10)
+    ok("budget guard: layers: the global ~/.pi/agent/budget.json can change the default profile (tight: reminder at 30), the project file wins over it (long: none), "
+       "and a new profile inherits the long numbers (cautious: check-in at 2, stop at 4 with PI_BUDGET_PROFILE)",
+       rc == 0 and first_with(r1, NUDGE_TIGHT) == 30 and first_with(r2, NUDGE_TIGHT) is None and len(r2) == 36
+       and first_with(r3, NUDGE_LONG) == 2 and len(r3) == 4, (rc, first_with(r1, NUDGE_TIGHT), len(r2), first_with(r3, NUDGE_LONG), len(r3)))
+
+    d = proj("proj-bad", {"profiles": {"long": {"softTurns": -5, "hardTurns": "x", "softUsd": 0, "nudge": "shout"}}})
+    p, rows, blob = run(cwd=d)
+    d2 = proj("proj-bad2", raw="{not json")
+    p2, rows2, _ = run(cwd=d2)
+    ok("budget guard: bad values (negative, text, zero, an unknown nudge) are reported on stderr and ignored; a config file that is not JSON is reported and ignored; the run is unaffected",
+       all(x in p.stderr for x in ("softTurns must be", "hardTurns must be", "softUsd must be", "nudge must be")) and len(rows) == 36
+       and "failed to read" in p2.stderr and len(rows2) == 36 and p.returncode == 0 and p2.returncode == 0, (p.stderr[-300:], p2.stderr[-200:]))
+
+    d = proj("proj-null", {"profiles": {"tight": {"hardTurns": None, "hardOutputTokens": None, "hardUsd": None}}})
+    p, rows, blob = run(["--preset", "quick"], n=70, cwd=d)
+    ok("budget guard: null means no limit on that one: tight without hard limits does not stop a 70-call run (the reminder at 30 still comes)",
+       len(rows) == 71 and first_with(rows, NUDGE_TIGHT) == 30 and "stopped this run" not in p.stderr, (len(rows), p.stderr[-200:]))
+
+    p1, r1, b1 = run(env={"PI_BUDGET_PROFILE": "tight"})
+    p2, r2, b2 = run(env={"PI_BUDGET_PROFILE": "nonsense"})
+    p3, r3, b3 = run(["--preset", "quick"], n=70, env={"PI_BUDGET_GUARD": "off"})
+    ok("budget guard: PI_BUDGET_PROFILE=tight forces the tight profile without a preset; an unknown name is reported and ignored (long stays); PI_BUDGET_GUARD=off switches the guard off (no reminder, no stop)",
+       first_with(r1, NUDGE_TIGHT) == 30 and "is not a profile" in p2.stderr and "[budget-guard] This" not in b2 and len(r2) == 36
+       and len(r3) == 71 and "[budget-guard]" not in p3.stderr and "[budget-guard]" not in b3, (first_with(r1, NUDGE_TIGHT), p2.stderr[-200:], len(r3)))
+
+    # --- /budget over RPC, and the preset -> profile link when the preset changes in the middle of a session
+    w.set_script([])
+    r = Rpc(a, w.cwd)
+    try:
+        n1 = " ".join(notes(r.prompt("/budget")))
+        n2 = " ".join(notes(r.prompt("/budget tight")))
+        n3 = " ".join(notes(r.prompt("/budget nope")))
+        n4 = " ".join(notes(r.prompt("/budget off")))
+        n5 = " ".join(notes(r.prompt("/budget reset")))
+        n6 = " ".join(notes(r.prompt("/preset quick")) + notes(r.prompt("/budget")))
+        n7 = " ".join(notes(r.prompt("/budget long")))
+    finally:
+        r.close()
+    ok("budget guard: /budget shows the profile, the numbers and what this run has used; /budget tight switches; an unknown name is refused; off / reset work; /preset quick moves to tight by itself; /budget long overrides the preset",
+       'profile "long"' in n1 and "Check-in at 150 calls / 200k output / $4" in n1 and "stopped at 400 calls / 800k output / $15" in n1 and "0 model calls" in n1
+       and 'profile "tight"' in n2 and "Wrap-up reminder at 30 calls / 40k output / $1" in n2 and "stopped at 60 calls / 80k output / $3" in n2
+       and 'Unknown budget profile "nope"' in n3 and "OFF" in n4 and 'profile "long"' in n5 and "OFF" not in n5
+       and 'profile "tight"' in n6 and 'profile "long"' in n7, (n1[:200], n2[:120], n3, n4, n5[:80], n6[-160:], n7[:80]))
+
+    # --- steering with pinew loaded: a message typed while the run goes reaches the model, does NOT reset the run's budget, and the prefix stays append-only
+    d = proj("proj-steer", {"profiles": {"long": {"softTurns": 4, "hardTurns": 7}}})
+    w.set_script([step("sleep 0.6")] * 12, "done")
+    before = w.nlines()
+    r = Rpc(a, d)
+    try:
+        r._send({"type": "prompt", "message": "go"})
+        time.sleep(1.3)
+        r._send({"type": "steer", "message": "STEER-ME also check b"})
+        evs = r._read(lambda e: e.get("type") == "agent_settled", 90)
+    finally:
+        r.close()
+    rows = [x.get("body", x) for x in w.rows_since(before)]
+    sti = first_with(rows, "STEER-ME also check b")
+    good, why = True, ""
+    for i in range(1, len(rows)):
+        prev, cur = strip_cache(rows[i - 1]["messages"]), strip_cache(rows[i]["messages"])
+        if cur[:len(prev)] != prev or sysblob(rows[i]) != sysblob(rows[0]) or strip_cache(rows[i].get("tools")) != strip_cache(rows[0].get("tools")):
+            good, why = False, "request %d is not an append-only continuation" % (i + 1)
+    ok("budget guard + steering: the message typed mid-run reaches the model (in a later request), the run's budget is NOT reset by it (stopped at call 7 of the same run), the check-in came once, and every request only appends to the one before",
+       sti is not None and sti >= 1 and len(rows) == 7 and first_with(rows, NUDGE_LONG) == 4 and any("stopped this run" in m for m in notes(evs)) and good,
+       (sti, len(rows), first_with(rows, NUDGE_LONG), notes(evs)[-2:], why))
+
+
 @check("cc stats")
 def c_cc_stats(w):
     """tools/cc-stats.py: read-only, numbers only, for Claude Code transcripts. First synthetic transcripts with known answers (the record

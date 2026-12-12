@@ -1,0 +1,24 @@
+{
+  "_comment": "Per-run budget profiles read by extensions/budget-guard.ts (a preset picks one with its \"budget\" field; no preset = default). A limit of null means no limit on that one. Later layers win per profile and field: this file, then ~/.pi/agent/budget.json, then <project>/.pi/budget.json. tight = the original v1 numbers for small jobs; long = real work (FACTS N46).",
+  "default": "long",
+  "profiles": {
+    "tight": {
+      "softOutputTokens": 40000,
+      "hardOutputTokens": 80000,
+      "softTurns": 30,
+      "hardTurns": 60,
+      "softUsd": 1,
+      "hardUsd": 3,
+      "nudge": "wrap-up"
+    },
+    "long": {
+      "softOutputTokens": 200000,
+      "hardOutputTokens": 800000,
+      "softTurns": 150,
+      "hardTurns": 400,
+      "softUsd": 4,
+      "hardUsd": 15,
+      "nudge": "check-in"
+    }
+  }
+}

@@ -8,3 +8,6 @@ extensions/preset.ts  1.2.0  an explicit --thinking wins over a preset (FACTS G7
 prompts/plan.md  1.4.0  removed: replaced by the plan-mode extension, the single plan entry point (ROADMAP v1.4)
 AGENTS.md  1.4.0  one more rule: when the spec and the tests disagree, follow the spec and say so (ROADMAP v1.4, FACTS J4)
 extensions/preset.ts  1.5.0  a preset keeps the delegate tool when it was switched on (so `pi --preset quick --delegate` works)
+extensions/budget-guard.ts  2.1.0  two budget profiles (tight = the v1 numbers for the quick preset; long = the default, sized by the user's real Claude Code runs, FACTS N46), config layers, a check-in message instead of "stop exploring" on the long profile, /budget
+extensions/preset.ts  2.1.0  a preset may carry a budget profile name; announced on the event bus (pinew:preset) for budget-guard
+presets.json  2.1.0  the quick preset runs under the tight budget profile

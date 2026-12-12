@@ -40,7 +40,8 @@
  *
  * pinew changes (see CHANGELOG 1.1.0 / 1.2.0): the package's config/presets.json is the lowest layer; an explicit `--thinking`
  * (or `--model name:level`) on the command line now really wins over a preset's thinkingLevel; applying a preset's `tools` keeps
- * MCP entry tools (mcp__*, codemode, tool_search) instead of silently closing them; a preset may carry a one-line `description`.
+ * MCP entry tools (mcp__*, codemode, tool_search) instead of silently closing them; a preset may carry a one-line `description`
+ * and a `budget` (the budget-guard profile; announced on the event bus as "pinew:preset" whenever the active preset changes).
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -65,6 +66,8 @@ interface Preset {
 	instructions?: string;
 	/** One line shown in the /preset list (pinew; never sent to the model) */
 	description?: string;
+	/** Name of the budget-guard profile this preset runs under (pinew; config/budget.json; none = the default profile) */
+	budget?: string;
 }
 
 interface PresetsConfig {
@@ -333,6 +336,8 @@ export default function presetExtension(pi: ExtensionAPI) {
 	 * Update status indicator.
 	 */
 	function updateStatus(ctx: ExtensionContext) {
+		// pinew: tell the other pinew extensions which preset is active (budget-guard picks its profile from it); nothing goes to the model
+		pi.events.emit("pinew:preset", { name: activePresetName, budget: activePreset?.budget });
 		if (activePresetName) {
 			ctx.ui.setStatus("preset", ctx.ui.theme.fg("accent", `preset:${activePresetName}`));
 		} else {

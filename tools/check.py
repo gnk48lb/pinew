@@ -1843,6 +1843,239 @@ def c_session_stats(w):
        ([x for x in want_ev if x not in ev], [x for x in want_row if x not in row]))
 
 
+@check("cc stats")
+def c_cc_stats(w):
+    """tools/cc-stats.py: read-only, numbers only, for Claude Code transcripts. First synthetic transcripts with known answers (the record
+    shapes are the ones Claude Code 2.1.346 wrote in a real run against the mock gateway, plus the older ones its docs describe), then a REAL
+    transcript written by the installed `claude` when there is one (so a Claude Code update that changes the format fails here instead of
+    silently reading zeros on the user's machine)."""
+    import datetime
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pinew_cc_stats", str(REPO / "tools" / "cc-stats.py"))
+    cc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cc)
+
+    def ts(sec):
+        return (datetime.datetime(2026, 12, 8, 6, 0, 0, tzinfo=datetime.timezone.utc) + datetime.timedelta(seconds=sec)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+    def use(inp, cw, cr, out):
+        return {"input_tokens": inp, "cache_creation_input_tokens": cw, "cache_read_input_tokens": cr, "output_tokens": out, "service_tier": "standard"}
+
+    def tool_use(tid, name, **inp):
+        return {"type": "tool_use", "id": tid, "name": name, "input": inp}
+
+    def result(tid, err=False):
+        return [{"tool_use_id": tid, "type": "tool_result", "content": "SECRET_TOOL_OUTPUT", "is_error": err}]
+
+    def make(sid, pre, cwd):
+        def user(i, sec, content, **kw):
+            r = {"parentUuid": None, "isSidechain": False, "type": "user", "message": {"role": "user", "content": content}, "uuid": "%su%s" % (pre, i),
+                 "timestamp": ts(sec), "userType": "external", "entrypoint": "cli", "cwd": cwd, "sessionId": sid, "version": "2.1.346"}
+            r.update(kw)
+            return r
+
+        def asst(i, sec, req, blocks, u, stop="tool_use", model="claude-sonnet-4-5", **kw):
+            r = {"parentUuid": None, "isSidechain": False, "type": "assistant", "requestId": req,
+                 "message": {"id": "msg_" + req, "type": "message", "role": "assistant", "model": model, "content": blocks, "stop_reason": stop, "usage": u},
+                 "uuid": "%sa%s" % (pre, i), "timestamp": ts(sec), "entrypoint": "cli", "cwd": cwd, "sessionId": sid, "version": "2.1.346"}
+            r.update(kw)
+            return r
+
+        def q(op, sec, content=None):
+            r = {"type": "queue-operation", "operation": op, "timestamp": ts(sec), "sessionId": sid}
+            if content is not None:
+                r["content"] = content
+            return r
+
+        def att(i, kind):
+            return {"parentUuid": None, "isSidechain": False, "type": "attachment", "attachment": {"type": kind}, "uuid": "%st%s" % (pre, i), "timestamp": ts(0), "sessionId": sid}
+        return user, asst, q, att
+
+    root = w.dir / "projects-cc"
+    pa, pc = root / "-work-secret-project", root / "-work-other-MARKERX"
+    (pa / "SESSION-ID-AAAA" / "subagents").mkdir(parents=True)
+    pc.mkdir(parents=True)
+    compact = (",", ":")
+
+    def dump(path, rows, extra_lines=()):
+        lines = [r if isinstance(r, str) else json.dumps(r, separators=compact) for r in rows]
+        for at, text in extra_lines:
+            lines.insert(at, text)
+        path.write_text("\n".join(lines) + "\n")
+
+    # --- session A: 2 prompts (the 2nd in plan mode), a duplicated call, an edit error, a subagent launch, a notice, an interrupt, a steering message, plan exit, an auto compaction
+    user, asst, q, att = make("SESSION-ID-AAAA", "A", "/work/secret-project")
+    synthetic = asst(99, 76, "req_err", [{"type": "text", "text": "API Error SECRET_ERR"}], use(0, 0, 0, 0), stop="stop_sequence", model="<synthetic>", isApiErrorMessage=True)
+    rows_a = [
+        q("enqueue", 0, "SECRET_PROMPT_TEXT refactor"), q("dequeue", 0),
+        user(1, 0, "SECRET_PROMPT_TEXT refactor", permissionMode="default", promptId="p1"),
+        att(1, "environment"),
+        asst(2, 3, "req_1", [{"type": "thinking", "thinking": "SECRET_THINKING"}], use(1, 20000, 0, 20)),
+        asst(3, 4, "req_1", [tool_use("t1", "Bash", command="echo SECRET_COMMAND")], use(1, 20000, 0, 80)),
+        user(4, 5, result("t1")),
+        asst(5, 8, "req_2", [tool_use("t2", "Edit", file_path="/work/secret-project/x.py")], use(5, 100, 20000, 120)),
+        user(6, 9, result("t2", True)),
+        asst(7, 12, "req_3", [tool_use("t3", "Agent", subagent_type="Explore", prompt="SECRET_SUB_TASK")], use(3, 200, 20100, 60)),
+        user(8, 13, result("t3")),
+        user(9, 14, "<task-notification>\n<task-id>abc</task-id>\n</task-notification>", origin={"kind": "task-notification"}, promptSource="system", turnOrigin="task_notification"),
+        asst(10, 16, "req_4", [{"type": "text", "text": "SECRET_ANSWER"}], use(0, 300, 20300, 40), stop="end_turn"),
+        user(11, 20, [{"type": "text", "text": "[Request interrupted by user]"}]),
+        q("enqueue", 50, "SECRET_STEER"), q("dequeue", 58),
+        q("enqueue", 60, "second SECRET_PROMPT"), q("dequeue", 60),
+        user(12, 60, "second SECRET_PROMPT", permissionMode="plan"),
+        att(2, "plan_mode"),
+        asst(13, 63, "req_5", [tool_use("t4", "ExitPlanMode", plan="SECRET_PLAN")], use(2, 100, 20600, 30)),
+        user(14, 64, result("t4")),
+        q("enqueue", 70, "/compact"), q("dequeue", 70),
+        user(15, 70, "<command-name>/compact</command-name>\n<command-message>compact</command-message>"),
+        {"parentUuid": None, "logicalParentUuid": "Aa13", "type": "system", "subtype": "compact_boundary", "content": "Conversation compacted", "isMeta": False, "level": "info",
+         "timestamp": ts(71), "uuid": "Acb1", "compactMetadata": {"trigger": "auto", "preTokens": 345000}, "sessionId": "SESSION-ID-AAAA"},
+        user(16, 71, "This session is being continued from a previous conversation. SECRET_SUMMARY", isCompactSummary=True, isVisibleInTranscriptOnly=True),
+        user(17, 71, "<local-command-caveat>Caveat: SECRET_CAVEAT</local-command-caveat>", isMeta=True),
+        asst(18, 75, "req_6", [{"type": "text", "text": "ok"}], use(10, 5000, 0, 20), stop="end_turn"),
+        synthetic,
+        {"type": "cost-state", "sessionId": "SESSION-ID-AAAA", "totalCostUSD": 1.5, "totalAPIDuration": 120000, "totalToolDuration": 30000, "totalDuration": 600000,
+         "totalLinesAdded": 40, "totalLinesRemoved": 10, "modelUsage": {}},
+        {"type": "last-prompt", "lastPrompt": "SECRET_LAST_PROMPT", "leafUuid": "Aa18", "sessionId": "SESSION-ID-AAAA"},
+        {"type": "api-request-blob", "sessionId": "SESSION-ID-AAAA", "hash": "h", "message": {"content": [{"type": "text", "text": "SECRET_BLOB"}]}},
+        {"type": "mode", "mode": "plan", "sessionId": "SESSION-ID-AAAA"}]
+    dump(pa / "SESSION-ID-AAAA.jsonl", rows_a, extra_lines=[(3, "{this line is cut off"), (5, json.dumps({"type": "api-request-blob", "message": "SECRET_SPACED_BLOB"}))])
+
+    # --- the subagent's own transcript (Claude Code 2.1.x: <session>/subagents/agent-<id>.jsonl, every row isSidechain)
+    user_s, asst_s, _q, _a = make("SESSION-ID-AAAA", "S", "/work/secret-project")
+    rows_s = [user_s(1, 6, "SECRET_SUB_TASK explore", isSidechain=True, agentId="abc"),
+              asst_s(2, 7, "req_s1", [tool_use("s1", "Bash", command="ls")], use(1, 500, 6000, 10), isSidechain=True, agentId="abc"),
+              user_s(3, 8, result("s1"), isSidechain=True, agentId="abc"),
+              asst_s(4, 9, "req_s2", [{"type": "text", "text": "SECRET_REPORT"}], use(1, 100, 6500, 15), stop="end_turn", isSidechain=True, agentId="abc")]
+    dump(pa / "SESSION-ID-AAAA" / "subagents" / "agent-abc.jsonl", rows_s)
+
+    # --- session C (another project, the next day): ONE long run of 32 calls (>= budget-guard soft 30), a gateway that puts the whole prompt in input_tokens,
+    #     web / MCP / old-name Task tools
+    user_c, asst_c, _q2, _a2 = make("SESSION-ID-CCCC", "C", "/work/other")
+    base = 90000
+    names = {1: "WebSearch", 2: "mcp__ctx7__resolve-library-id", 3: "Task"}
+    rows_c = [user_c(0, base, "SECRET_PROMPT_C go")]
+    for k in range(1, 32):
+        rows_c.append(asst_c(k, base + 20 * k, "req_c%d" % k, [tool_use("c%d" % k, names.get(k, "Read"), file_path="/work/other/f.py")], use(50000, 0, 40000, 10)))
+        rows_c.append(user_c("r%d" % k, base + 20 * k + 1, result("c%d" % k)))
+    rows_c.append(asst_c(32, base + 640, "req_c32", [{"type": "text", "text": "done"}], use(50000, 0, 40000, 10), stop="end_turn"))
+    dump(pc / "SESSION-ID-CCCC.jsonl", rows_c)
+
+    # --- a continuation file that copies rows of session A (same row uuids) and adds one prompt: the copies must not be counted again
+    user_d, asst_d, _q3, _a3 = make("SESSION-ID-DDDD", "A", "/work/secret-project")
+    copy = [r for r in rows_a[:14] if isinstance(r, dict) and r.get("type") in ("user", "assistant")]
+    for r in copy:
+        r["sessionId"] = "SESSION-ID-DDDD"
+    dump(pa / "SESSION-ID-DDDD.jsonl", copy + [user_d("new", 200, "SECRET_PROMPT_D after resume", uuid="Dnew")])
+
+    seen = set()
+    sa = cc.scan(str(pa / "SESSION-ID-AAAA.jsonl"), False, seen)
+    ss_ = cc.scan(str(pa / "SESSION-ID-AAAA" / "subagents" / "agent-abc.jsonl"), True, seen)
+    views = [cc.run_view(sa, r) for r in sa["runs"]]
+    got = (len(sa["calls"]), sa["prompts"], sa["bad"], [(v["calls"], v["out"], v["tools"], v["agents"], v["interrupted"], v["mode"]) for v in views], sa["tools"],
+           sa["interrupts"], sa["plan_prompts"], sa["plan_exit"], sa["plan_attach"], sa["compactions"], sorted(c["prompt"] for c in sa["calls"].values() if c["post"]),
+           max(c["prompt"] for c in sa["calls"].values()), dict(sa["slash"]), dict(sa["origins"]), dict(sa["agent_types"]), sa["api_errors"],
+           [round(d, 1) for d in sa["queue_delays"]], sa["cost"]["lines"], len(ss_["sub_calls"]), sorted(ss_["agent_ids"]), ss_["sub_tools"], ss_["tools"])
+    want = (6, 2, 1, [(4, 300.0, 3, 1, True, "default"), (2, 50.0, 1, 0, False, "plan")],
+            {"Bash": [1, 0], "Edit": [1, 1], "Agent": [1, 0], "ExitPlanMode": [1, 0]},
+            1, 1, 1, 1, [("auto", 345000.0)], [5010.0], 20702.0, {"compact": 1}, {"task-notification": 1}, {"Explore": 1}, 1,
+            [0.0, 8.0, 0.0, 0.0], 50.0, 2, ["abc"], {"Bash": [1, 0]}, {})
+    ok("cc-stats: a transcript with known answers is read right (one call per request id although it is written as 2 rows, 2 runs with their output / tools / agents, an edit error, an interrupt, a plan-mode prompt, an auto compaction with the prompt left after it, a task notice and a compact summary that are not prompts, a queued message that waited 8 s, a subagent file)",
+       got == want, [(i, g, x) for i, (g, x) in enumerate(zip(got, want)) if g != x])
+
+    def tree_hash():
+        return hashlib.sha256(repr(sorted((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in root.rglob("*") if p.is_file())).encode()).hexdigest()
+    before = tree_hash()
+    cmd = [sys.executable, "-I", str(REPO / "tools" / "cc-stats.py"), "--dir", str(root)]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    out = r.stdout
+    want_out = ("4 files", "= 2 sessions with model calls + 1 subagent transcripts", "1 unreadable lines", "3 runs with model calls",
+                "pinew budget-guard SOFT (calls >= 30 or output >= 40.0k): 1 runs (33.3%); by calls 1, by output 0",
+                "pinew budget-guard HARD (calls >= 60 or output >= 80.0k): 0 runs",
+                "runs of 10 minutes or more: 1 (30 minutes or more: 0; 60 or more: 0)",
+                "runs that launched a subagent: 2; that you interrupted: 1; started in plan mode: 1",
+                "compactions: 1 events (auto 1) in 1 sessions (50.0% of sessions)", "tokens before compaction min 345.0k",
+                "prompt of the first call after it (what is left) min 5.0k",
+                "1 of 4 queued messages; median wait 8.0 s, max 8.0 s", "interrupts (Esc): 1 in 1 sessions (33.3% of runs)",
+                "plan mode: 1 of your prompts were sent in it; ExitPlanMode calls 1, EnterPlanMode calls 0, plan_mode notices 1; 1 sessions used it",
+                "subagents: 2 launches from the main thread (types: ", "1 distinct subagent runs found in transcripts; 2 subagent calls = 5.0% of all calls",
+                "slash commands: compact 1", "task-notification 1", "web tools (WebSearch + WebFetch): 1 calls; MCP servers (tool calls): ctx7 1",
+                "calls where input_tokens looks like the whole prompt (the gateway counts cache reads inside it): 32 of 38",
+                "sessions whose peak prompt reached: 50.0k: 1", "lines added + removed (Claude Code's own counter, 1 sessions) min 50",
+                "model 0.0 h, tools 0.0 h, sessions' wall clock 0.2 h", "stop reasons (calls): tool_use 35, end_turn 3; API error rows 1",
+                "100.0% came back as an error", "models (calls): claude-sonnet-4-5 38",
+                "2026-12-08 .. 2026-12-09 (UTC)")
+    want_re = (r"\n  Read\s+28 calls \(80\.0%\),\s+0\.0% came back as an error", r"\n  Edit\s+1 calls \(\s*2\.9%\),\s+100\.0% came back as an error")
+    ok("cc-stats: the summary of the folder says 2 sessions + 1 subagent transcript, 3 runs, 1 SOFT run (32 calls, by calls only), 1 auto compaction (345.0k before, 5.0k left), 1 steering message, 1 interrupt, plan mode used once, 2 subagent launches, web and MCP tools, the whole-prompt gateway convention in 32 of 38 calls, and the copy of session A in the continuation file is not counted twice",
+       r.returncode == 0 and all(x in out for x in want_out) and all(re.search(x, out) for x in want_re),
+       ([x for x in want_out if x not in out], [x for x in want_re if not re.search(x, out)], out[:400], r.stderr[-300:]))
+    leaks = ("secret-project", "other-MARKERX", "SECRET_", "SESSION-ID", "/work/", "-work-", str(w.dir), "abc")
+    ok("cc-stats: it prints no path, project name, session id, agent id or message text (prompts, tool input / output, thinking, summaries, last-prompt and request-blob rows) and it changes nothing in the folder it reads",
+       not any(x in out + r.stderr for x in leaks) and tree_hash() == before, [x for x in leaks if x in out + r.stderr])
+    r2 = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "cc-stats.py"), "--dir", str(w.dir / "no-such-folder")], capture_output=True, text=True, timeout=60)
+    r3 = subprocess.run(cmd + ["--since", "2026-12-09"], capture_output=True, text=True, timeout=60)
+    r6 = subprocess.run(cmd + ["--only", "markerx"], capture_output=True, text=True, timeout=60)
+    ok("cc-stats: a missing folder exits 2 with one line; --since drops the sessions that started earlier; --only keeps the project folders whose name contains the text and never prints the text",
+       r2.returncode == 2 and len(r2.stderr.strip().splitlines()) == 1 and "= 1 sessions with model calls + 0 subagent transcripts" in r3.stdout and "3 files left out" in r3.stdout
+       and "= 1 sessions with model calls + 0 subagent transcripts" in r6.stdout and "3 files left out" in r6.stdout and "markerx" not in (r6.stdout + r6.stderr).lower(),
+       (r2.returncode, r2.stderr, r3.stdout[:260], r6.stdout[:260]))
+
+    odd = w.dir / "projects-odd" / "-odd-project"
+    odd.mkdir(parents=True)
+    (odd / "garbage.jsonl").write_bytes(b"\xff\xfe\x00 not json at all \x80\n[1, 2, 3]\n\"just a string\"\nnull\n")
+    (odd / "weird.jsonl").write_text("\n".join(json.dumps(e) for e in [
+        {"type": "user", "timestamp": "not a time", "message": None},
+        {"type": "user", "timestamp": ts(1), "message": {"role": "user", "content": 5}, "uuid": 7},
+        {"type": "user", "timestamp": ts(2), "message": {"role": "user", "content": [None, 3, {"type": "text", "text": None}, {"type": "tool_result", "tool_use_id": [], "is_error": "yes"}]}},
+        {"type": "user", "timestamp": ts(3), "message": {"role": "user", "content": "plain"}, "permissionMode": 5, "promptSource": {}, "origin": "x", "turnOrigin": 3},
+        {"type": "assistant", "timestamp": ts(4), "message": {"role": "assistant", "model": None, "usage": {"input_tokens": "12", "output_tokens": None, "cache_read_input_tokens": True}, "content": "text"}},
+        {"type": "assistant", "timestamp": ts(5), "requestId": 9, "message": {"role": "assistant", "model": "m", "usage": {"input_tokens": 1e999, "output_tokens": -5, "cache_read_input_tokens": 3.5},
+                                                                           "content": [{"type": "tool_use", "id": 1, "name": None, "input": 3}, {"type": "tool_use", "name": "Agent", "input": None}]}},
+        {"type": "assistant", "timestamp": ts(6), "message": None},
+        {"type": "system", "timestamp": ts(7), "subtype": "compact_boundary", "compactMetadata": "x"}, {"type": "system", "subtype": 5},
+        {"type": "queue-operation", "timestamp": ts(8), "operation": ["x"]}, {"type": "queue-operation", "operation": "dequeue"},
+        {"type": "attachment", "attachment": 3}, {"type": "cost-state", "totalDuration": "soon"}, {"type": "mode", "mode": {}}, {"type": ["unknown"]}, {"type": "unknown-future-row", "timestamp": ts(9)}]) + "\n")
+    r5 = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "cc-stats.py"), "--dir", str(odd.parent)], capture_output=True, text=True, timeout=60)
+    ok("cc-stats: garbage bytes, odd JSON shapes, nulls, strings where numbers or lists go, infinite numbers, empty queues and unknown record types do not stop it (exit 0, a summary comes out)",
+       r5.returncode == 0 and "== Claude Code sessions: 2 files" in r5.stdout and "Traceback" not in r5.stderr, (r5.returncode, r5.stdout[:300], r5.stderr[-300:]))
+
+    # --- a REAL transcript, written by the installed Claude Code against the mock gateway
+    claude = shutil.which("claude")
+    if not claude:
+        print("SKIP  cc-stats: no `claude` on PATH, so no real transcript to read")
+        return
+    ver = subprocess.run([claude, "--version"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL).stdout.strip().split()[0:1]
+    conf = w.dir / "cc-real-conf"
+    work = w.dir / "cc-real-work"
+    conf.mkdir()
+    work.mkdir()
+    (work / "a.txt").write_text("line one\n")
+    w.set_script([{"tool": "Bash", "arguments": {"command": "echo hello-from-mock", "description": "say hello"}},
+                  {"tool": "Read", "arguments": {"file_path": str(work / "a.txt")}},
+                  {"tool": "Bash", "arguments": {"command": "ls /nonexistent-dir-xyz", "description": "fail on purpose"}}], "done: all steps ran")
+    try:
+        urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/__reset" % w.port, method="POST"), timeout=5).read()
+    except OSError:
+        pass
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(w.dir / "cc-real-home"), "CLAUDE_CONFIG_DIR": str(conf), "ANTHROPIC_BASE_URL": "http://127.0.0.1:%d" % w.port,
+           "ANTHROPIC_API_KEY": "sk-mock-0000", "DISABLE_AUTOUPDATER": "1", "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1", "IS_SANDBOX": "1"}
+    p = subprocess.run([claude, "-p", "SECRET_REAL_CC_PROMPT run the steps", "--output-format", "json", "--permission-mode", "bypassPermissions",
+                        "--disallowedTools", "WebFetch,WebSearch", "--model", "claude-sonnet-4-5"],
+                       cwd=str(work), env=env, capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
+    files = sorted((conf / "projects").rglob("*.jsonl")) if (conf / "projects").is_dir() else []
+    if p.returncode != 0 or not files:
+        print("SKIP  cc-stats: the installed claude could not be run against the mock here (exit %s, %d transcripts): %s" % (p.returncode, len(files), (p.stderr or p.stdout)[-160:].replace("\n", " ")))
+        return
+    real = cc.scan(str(files[0]), False, set())
+    got = (len(files), real["prompts"], len(real["calls"]), [cc.run_view(real, r)["calls"] for r in real["runs"]], real["tools"], real["bad"], real["compactions"], real["interrupts"])
+    ok("cc-stats: a transcript written by this Claude Code (%s) is read right (1 file, 1 prompt, 4 model calls in 1 run, Bash 2 with 1 error, Read 1, nothing unreadable, no compaction, no interrupt)" % (ver[0] if ver else "?"),
+       got == (1, 1, 4, [4], {"Bash": [2, 1], "Read": [1, 0]}, 0, [], 0), got)
+    r7 = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "cc-stats.py"), "--dir", str(conf / "projects")], capture_output=True, text=True, timeout=60)
+    ok("cc-stats: the summary of that real transcript names the Claude Code version, has no path or prompt text and no unknown-format warning",
+       r7.returncode == 0 and "= 1 sessions with model calls" in r7.stdout and (not ver or ver[0] in r7.stdout) and "WARNING" not in r7.stdout
+       and not any(x in r7.stdout for x in ("SECRET_REAL_CC_PROMPT", str(w.dir), str(work))), r7.stdout[:300])
+
+
 @check("upgrade drill")
 def c_drill(w):
     """tools/upgrade-drill.py files a red check under version-bound (pi's own prompt changed) or functional (pinew broke) by the check's NAME.

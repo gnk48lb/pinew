@@ -37,7 +37,10 @@ SOFT = {"output": 40_000, "calls": 30}      # extensions/budget-guard.ts: per ru
 HARD = {"output": 80_000, "calls": 60}
 PEAK_STEPS = (50_000, 100_000, 150_000, 200_000, 350_000, 500_000, 1_000_000)
 CTX_STEPS = (100_000, 150_000, 200_000, 250_000, 350_000, 500_000)
-QUEUE_WAIT_S = 2.0                  # a queued message that waited at least this long was typed while the model was busy
+QUEUE_WAIT_S = 2.0                  # a queued message that waited at least this long (and then ran as its own prompt) was typed while the model was busy
+TOOL_GAP_S = 1800                   # a gap that ends at a tool result counts as work (a long test run) up to this long
+BUCKETS = ((0, 9, "<10"), (10, 29, "10-29"), (30, 59, "30-59"), (60, 10 ** 9, ">=60"))     # runs by model calls
+BIG_PROMPT = 350_000                # the compaction threshold the user asked for, used for the by-month and by-model counts
 MAX_LINE = 64 * 1024 * 1024
 SAFE = re.compile(r"^[A-Za-z0-9_.:+/-]{1,60}$")
 HUMAN_KINDS = {"human", "user", "external", "typed", "keyboard", "interactive", "cli", "sdk"}
@@ -70,7 +73,20 @@ def iso(s):
 
 
 def new_run(ts, mode):
-    return {"keys": [], "tools": 0, "agents": 0, "interrupted": False, "start": ts, "end": ts, "mode": mode}
+    return {"keys": [], "tools": 0, "agents": 0, "interrupted": False, "start": ts, "end": ts, "mode": mode, "steer": 0, "active": 0.0, "last": ts}
+
+
+def touch(run, ts, is_result=False):
+    """A row that belongs to the run at time ts: moves its end forward (never back: a resumed file can carry rows out of order) and adds the gap
+    since the previous row to its active time when the gap is short (or, for a tool result, up to TOOL_GAP_S: a long test run is work)."""
+    if run is None or ts is None:
+        return
+    if run["end"] is None or ts > run["end"]:
+        run["end"] = ts
+    last = run["last"]
+    if last is not None and 0 <= ts - last <= (TOOL_GAP_S if is_result else ACTIVE_GAP_S):
+        run["active"] += ts - last
+    run["last"] = ts if last is None else max(last, ts)
 
 
 def prompt_tokens(u):
@@ -134,12 +150,13 @@ def scan(path, is_sub, seen_uuids):
          "mcp": collections.Counter(), "agent_launches": 0, "agent_types": collections.Counter(), "plan_exit": 0, "plan_enter": 0,
          "plan_attach": 0, "plan_prompts": 0, "modes": collections.Counter(), "mode_rows": collections.Counter(),
          "attach": collections.Counter(), "slash": collections.Counter(), "origins": collections.Counter(),
-         "sources": collections.Counter(), "queue": collections.Counter(), "queue_delays": [], "compactions": [], "cost": None,
+         "sources": collections.Counter(), "queue": collections.Counter(), "queue_delays": [], "steer": 0, "steer_waits": [], "queued_cmd": 0,
+         "compactions": [], "cost": None,
          "api_errors": 0, "sys_sub": collections.Counter(), "is_sub": is_sub}
     last = None
     run = None
     tool_by_id = {}
-    pending = []                    # (timestamp, is a notice) of every enqueue that has not been dequeued yet
+    pending = []                    # (timestamp, content) of every enqueue that has not been dequeued or removed yet; the content is only compared, never kept
     post_pending = False            # the next main-thread call is the first one after a compaction
 
     def finish_run():
@@ -198,8 +215,8 @@ def scan(path, is_sub, seen_uuids):
                             if name is not None:
                                 (s["sub_tools"] if side else s["tools"]).setdefault(name, [0, 0])[1] += b.get("is_error") is True
                 if has_result:
-                    if run is not None and ts is not None and not side:
-                        run["end"] = ts
+                    if not side:
+                        touch(run, ts, True)
                     continue
                 if side:                                # a subagent's own task text, not something you typed
                     continue
@@ -295,8 +312,8 @@ def scan(path, is_sub, seen_uuids):
                             s["plan_exit"] += 1
                         elif name == "EnterPlanMode":
                             s["plan_enter"] += 1
-                if run is not None and ts is not None and not side:
-                    run["end"] = ts
+                if not side:
+                    touch(run, ts)
 
             elif t == "system":
                 sub = e.get("subtype")
@@ -315,17 +332,30 @@ def scan(path, is_sub, seen_uuids):
                     s["api_errors"] += sub in ("api_error", "error")
 
             elif t == "queue-operation":
+                # Claude Code 2.1.x (checked on 2.1.346 with a message sent through the SDK stream while a run was going, which is how the desktop app
+                # sends yours): a message typed while the model works is "enqueue"d and a queued_command notice is written at the next tool boundary;
+                # when the running turn takes it Claude Code writes "remove". A message that starts its own turn is "dequeue"d. So remove = steering.
                 op = safe(e.get("operation"))
                 s["queue"][op] += 1
+                cont = e.get("content")
+                cont = cont if isinstance(cont, str) else None
                 if op == "enqueue":
-                    cont = e.get("content")
-                    pending.append((ts, isinstance(cont, str) and cont.lstrip().startswith("<")))
-                elif op == "dequeue":
+                    pending.append((ts, cont))
+                elif op in ("dequeue", "remove"):
+                    idx = 0
+                    if op == "remove" and cont is not None:
+                        idx = next((i for i, (_t0, c0) in enumerate(pending) if c0 == cont), 0)
                     if pending:
-                        t0, note = pending.pop(0)
-                        if not note and t0 is not None and ts is not None:
-                            s["queue_delays"].append(max(0.0, ts - t0))
-                elif op in ("remove", "popAll", "clear", "cancel"):
+                        t0, c0 = pending.pop(idx)
+                        note = isinstance(c0, str) and c0.lstrip().startswith("<")
+                        wait = max(0.0, ts - t0) if (t0 is not None and ts is not None) else None
+                        if not note and wait is not None:
+                            (s["steer_waits"] if op == "remove" else s["queue_delays"]).append(wait)
+                        if op == "remove" and not note:
+                            s["steer"] += 1
+                            if run is not None:
+                                run["steer"] += 1
+                elif op in ("popAll", "clear", "cancel"):
                     pending = []                        # the queue was emptied by you
 
             elif t == "attachment":
@@ -334,6 +364,9 @@ def scan(path, is_sub, seen_uuids):
                 a = e.get("attachment")
                 typ = safe(a.get("type")) if isinstance(a, dict) else "(other)"
                 s["attach"][typ] += 1
+                if typ == "queued_command":
+                    pr = a.get("prompt") if isinstance(a, dict) else None
+                    s["queued_cmd"] += not (isinstance(pr, str) and pr.lstrip().startswith("<"))
                 s["plan_attach"] += typ.startswith("plan_mode")
 
             elif t == "cost-state":
@@ -386,7 +419,8 @@ def top(counter, n=8):
 def run_view(s, r):
     cs = [s["calls"][k] for k in r["keys"] if k in s["calls"]]
     return {"calls": len(cs), "out": sum(c["out"] for c in cs), "peak": max([c["prompt"] for c in cs] or [0.0]), "tools": r["tools"],
-            "wall": (r["end"] - r["start"]) if r["start"] is not None and r["end"] is not None else 0.0,
+            "wall": max(0.0, r["end"] - r["start"]) if r["start"] is not None and r["end"] is not None else 0.0,
+            "active": r["active"], "steer": r["steer"], "model": cs[0]["model"] if cs else "-", "calls_ge_big": sum(1 for c in cs if c["prompt"] >= BIG_PROMPT),
             "agents": r["agents"], "interrupted": r["interrupted"], "mode": r["mode"]}
 
 
@@ -435,18 +469,28 @@ def summarize(sessions, files, nbytes, skipped=0, left_out=0):
     p("  output tokens             %s" % dist([v["out"] for v in runs]))
     p("  tool calls                %s" % dist([v["tools"] for v in runs], whole))
     p("  wall minutes              %s" % dist([v["wall"] for v in runs], mins))
+    p("  active minutes (gaps <= %d min, tool results up to %d min) %s" % (ACTIVE_GAP_S // 60, TOOL_GAP_S // 60, dist([v["active"] for v in runs], mins)))
     for name, lim in (("pinew budget-guard SOFT", SOFT), ("pinew budget-guard HARD", HARD)):
         by_c = sum(1 for v in runs if v["calls"] >= lim["calls"])
         by_o = sum(1 for v in runs if v["out"] >= lim["output"])
         anyc = sum(1 for v in runs if v["calls"] >= lim["calls"] or v["out"] >= lim["output"])
         p("  %s (calls >= %d or output >= %s): %d runs (%.1f%%); by calls %d, by output %d"
           % (name, lim["calls"], tok(lim["output"]), anyc, 100.0 * anyc / len(runs), by_c, by_o))
-    p("  runs of 10 minutes or more: %d (30 minutes or more: %d; 60 or more: %d)"
-      % tuple(sum(1 for v in runs if v["wall"] >= m * 60) for m in (10, 30, 60)))
-    p("  runs that launched a subagent: %d; that you interrupted: %d; started in plan mode: %d"
-      % (sum(1 for v in runs if v["agents"]), sum(1 for v in runs if v["interrupted"]), sum(1 for v in runs if v["mode"] == "plan")))
+    p("  runs of 10 minutes or more: %d (30 minutes or more: %d; 60 or more: %d); by active time: %d (%d; %d)"
+      % (tuple(sum(1 for v in runs if v["wall"] >= m * 60) for m in (10, 30, 60)) + tuple(sum(1 for v in runs if v["active"] >= m * 60) for m in (10, 30, 60))))
+    p("  runs that launched a subagent: %d; that you interrupted: %d; started in plan mode: %d; that you steered: %d"
+      % (sum(1 for v in runs if v["agents"]), sum(1 for v in runs if v["interrupted"]), sum(1 for v in runs if v["mode"] == "plan"),
+         sum(1 for v in runs if v["steer"])))
     longest = sorted(runs, key=lambda v: -v["calls"])[:5]
     p("  the 5 longest runs (calls / output / minutes / tool calls): " + "; ".join("%d / %s / %s / %d" % (v["calls"], tok(v["out"]), mins(v["wall"]), v["tools"]) for v in longest))
+    p("  runs by size (model calls): share of runs; median output; median active minutes; share you steered / interrupted / that launched a subagent")
+    for lo, hi, label in BUCKETS:
+        b = [v for v in runs if lo <= v["calls"] <= hi]
+        if b:
+            p("    %-6s %4d runs (%4.1f%%); output %s; %s min; steered %.0f%%, interrupted %.0f%%, subagent %.0f%%"
+              % (label, len(b), 100.0 * len(b) / len(runs), tok(pct([v["out"] for v in b], 50)), mins(pct([v["active"] for v in b], 50)),
+                 100.0 * sum(1 for v in b if v["steer"]) / len(b), 100.0 * sum(1 for v in b if v["interrupted"]) / len(b),
+                 100.0 * sum(1 for v in b if v["agents"]) / len(b)))
 
     p("")
     p("-- context size and compaction (main thread) --")
@@ -466,8 +510,15 @@ def summarize(sessions, files, nbytes, skipped=0, left_out=0):
     delays = [d for s in live for d in s["queue_delays"]]
     waited = [d for d in delays if d >= QUEUE_WAIT_S]
     qc = sum((s["queue"] for s in live), collections.Counter())
-    p("  messages queued while the model was working (waited >= %g s before Claude Code took them): %d of %d queued messages; median wait %s s, max %s s; queue operations: %s"
-      % (QUEUE_WAIT_S, len(waited), len(delays), "%.1f" % pct(waited, 50) if waited else "-", "%.1f" % max(waited) if waited else "-", top(qc, 5)))
+    swaits = [d for s in live for d in s["steer_waits"]]
+    nst = sum(s["steer"] for s in live)
+    steered = [v for v in runs if v["steer"]]
+    p("  steering (typed while the model was working and taken into the running turn: queue 'remove' + a queued_command notice): %d messages in %d runs (%.1f%% of runs); per such run %s; seconds until taken %s"
+      % (nst, len(steered), 100.0 * len(steered) / len(runs), "median %s, max %s" % (whole(pct([v["steer"] for v in steered], 50)), whole(max(v["steer"] for v in steered))) if steered else "-",
+         "median %.1f, p90 %.1f, max %.1f" % (pct(swaits, 50), pct(swaits, 90), max(swaits)) if swaits else "-"))
+    p("  queued_command notices that are messages (cross-check): %d" % sum(s["queued_cmd"] for s in live))
+    p("  follow-ups (waited >= %g s behind a busy run, then ran as their own prompt): %d of %d dequeued messages; median wait %s s, max %s s; queue operations: %s"
+      % (QUEUE_WAIT_S, len(waited), len(delays), "%.1f" % pct(waited, 50) if waited else "-", "%.1f" % max(waited) if waited else "-", top(qc, 6)))
     ints = sum(s["interrupts"] for s in live)
     p("  interrupts (Esc): %d in %d sessions (%.1f%% of runs)" % (ints, sum(1 for s in live if s["interrupts"]), 100.0 * sum(1 for v in runs if v["interrupted"]) / len(runs)))
     p("  plan mode: %d of your prompts were sent in it; ExitPlanMode calls %d, EnterPlanMode calls %d, plan_mode notices %d; %d sessions used it"
@@ -496,10 +547,10 @@ def summarize(sessions, files, nbytes, skipped=0, left_out=0):
             tools[k][0] += c
             tools[k][1] += er
     allc = sum(c for c, _ in tools.values())
-    for k, (c, er) in sorted(tools.items(), key=lambda kv: -kv[1][0])[:15]:
+    for k, (c, er) in sorted(tools.items(), key=lambda kv: -kv[1][0])[:30]:
         p("  %-26s %6d calls (%4.1f%%), %5.1f%% came back as an error" % (k[:26], c, 100.0 * c / allc if allc else 0.0, 100.0 * er / c if c else 0.0))
-    if len(tools) > 15:
-        p("  (%d more tools)" % (len(tools) - 15))
+    if len(tools) > 30:
+        p("  (%d more tools)" % (len(tools) - 30))
     web = sum(tools[k][0] for k in ("WebSearch", "WebFetch") if k in tools)
     p("  web tools (WebSearch + WebFetch): %d calls; MCP servers (tool calls): %s" % (web, top(sum((s["mcp"] for s in sessions), collections.Counter()), 8)))
 
@@ -521,6 +572,15 @@ def summarize(sessions, files, nbytes, skipped=0, left_out=0):
     p("")
     p("-- models, stop reasons, record types --")
     p("  models (calls): " + top(collections.Counter(c["model"] for c in allcalls), 6))
+    for mname, n in collections.Counter(c["model"] for c in allcalls).most_common(8):
+        mc = [c for c in allcalls if c["model"] == mname]
+        mr = [v for v in runs if v["model"] == mname]
+        p("    %-26s prompt median %s, p90 %s, max %s; calls >= %s: %.1f%%; output per call median %s%s"
+          % (mname[:26], tok(pct([c["prompt"] for c in mc], 50)), tok(pct([c["prompt"] for c in mc], 90)), tok(max(c["prompt"] for c in mc)), tok(BIG_PROMPT),
+             100.0 * sum(1 for c in mc if c["prompt"] >= BIG_PROMPT) / len(mc), tok(pct([c["out"] for c in mc], 50)),
+             "; runs started on it %d (median %s calls, p90 %s; SOFT %d, HARD %d)" % (len(mr), whole(pct([v["calls"] for v in mr], 50)), whole(pct([v["calls"] for v in mr], 90)),
+                                                                                      sum(1 for v in mr if v["calls"] >= SOFT["calls"] or v["out"] >= SOFT["output"]),
+                                                                                      sum(1 for v in mr if v["calls"] >= HARD["calls"] or v["out"] >= HARD["output"])) if mr else ""))
     p("  stop reasons (calls): " + top(collections.Counter(c["stop"] for c in allcalls), 6) + "; API error rows %d" % sum(s["api_errors"] for s in live))
     p("  notices attached to prompts: " + top(sum((s["attach"] for s in live), collections.Counter()), 12))
     p("  record types: " + top(sum((s["rows"] for s in sessions), collections.Counter()), 16))
@@ -533,12 +593,18 @@ def summarize(sessions, files, nbytes, skipped=0, left_out=0):
     months = collections.OrderedDict()
     for s in sorted(live, key=lambda s: s["start"] or 0):
         k = datetime.datetime.fromtimestamp(s["start"], datetime.timezone.utc).strftime("%Y-%m") if s["start"] else "?"
-        m = months.setdefault(k, [0, 0, 0])
+        m = months.setdefault(k, [0, 0, 0, 0, 0, 0, 0, 0])
         m[0] += 1
         m[1] += len([r for r in s["runs"] if r["keys"]])
         m[2] += s["prompts"]
-    for k, (n, r, pr) in months.items():
-        p("  %s  %4d sessions, %5d runs, %5d prompts" % (k, n, r, pr))
+        m[3] += s["steer"]
+        m[4] += len(s["calls"])
+        m[5] += sum(1 for c in s["calls"].values() if c["prompt"] >= BIG_PROMPT)
+        m[6] += sum(1 for tr, _pre in s["compactions"] if tr == "auto")
+        m[7] += sum(1 for tr, _pre in s["compactions"] if tr != "auto")
+    for k, (n, r, pr, st, nc, nb, ca, cm) in months.items():
+        p("  %s  %4d sessions, %5d runs, %5d prompts, %4d steering messages, %6d calls (%d with a prompt >= %s), compactions auto %d / manual %d"
+          % (k, n, r, pr, st, nc, nb, tok(BIG_PROMPT), ca, cm))
     return "\n".join(out)
 
 

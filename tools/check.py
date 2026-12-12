@@ -1916,7 +1916,11 @@ def c_cc_stats(w):
         asst(5, 8, "req_2", [tool_use("t2", "Edit", file_path="/work/secret-project/x.py")], use(5, 100, 20000, 120)),
         user(6, 9, result("t2", True)),
         asst(7, 12, "req_3", [tool_use("t3", "Agent", subagent_type="Explore", prompt="SECRET_SUB_TASK")], use(3, 200, 20100, 60)),
+        q("enqueue", 12.5, "SECRET_STEER_MID"),
         user(8, 13, result("t3")),
+        {"parentUuid": None, "isSidechain": False, "type": "attachment", "attachment": {"type": "queued_command", "prompt": "SECRET_STEER_MID", "commandMode": "prompt"},
+         "uuid": "Aq1", "timestamp": ts(12.5), "sessionId": "SESSION-ID-AAAA"},
+        q("remove", 13.1, "SECRET_STEER_MID"),
         user(9, 14, "<task-notification>\n<task-id>abc</task-id>\n</task-notification>", origin={"kind": "task-notification"}, promptSource="system", turnOrigin="task_notification"),
         asst(10, 16, "req_4", [{"type": "text", "text": "SECRET_ANSWER"}], use(0, 300, 20300, 40), stop="end_turn"),
         user(11, 20, [{"type": "text", "text": "[Request interrupted by user]"}]),
@@ -1963,7 +1967,7 @@ def c_cc_stats(w):
 
     # --- a continuation file that copies rows of session A (same row uuids) and adds one prompt: the copies must not be counted again
     user_d, asst_d, _q3, _a3 = make("SESSION-ID-DDDD", "A", "/work/secret-project")
-    copy = [r for r in rows_a[:14] if isinstance(r, dict) and r.get("type") in ("user", "assistant")]
+    copy = [r for r in rows_a[:17] if isinstance(r, dict) and r.get("type") in ("user", "assistant")]
     for r in copy:
         r["sessionId"] = "SESSION-ID-DDDD"
     dump(pa / "SESSION-ID-DDDD.jsonl", copy + [user_d("new", 200, "SECRET_PROMPT_D after resume", uuid="Dnew")])
@@ -1972,15 +1976,16 @@ def c_cc_stats(w):
     sa = cc.scan(str(pa / "SESSION-ID-AAAA.jsonl"), False, seen)
     ss_ = cc.scan(str(pa / "SESSION-ID-AAAA" / "subagents" / "agent-abc.jsonl"), True, seen)
     views = [cc.run_view(sa, r) for r in sa["runs"]]
-    got = (len(sa["calls"]), sa["prompts"], sa["bad"], [(v["calls"], v["out"], v["tools"], v["agents"], v["interrupted"], v["mode"]) for v in views], sa["tools"],
+    got = (len(sa["calls"]), sa["prompts"], sa["bad"], [(v["calls"], v["out"], v["tools"], v["agents"], v["interrupted"], v["mode"], v["steer"]) for v in views], sa["tools"],
            sa["interrupts"], sa["plan_prompts"], sa["plan_exit"], sa["plan_attach"], sa["compactions"], sorted(c["prompt"] for c in sa["calls"].values() if c["post"]),
            max(c["prompt"] for c in sa["calls"].values()), dict(sa["slash"]), dict(sa["origins"]), dict(sa["agent_types"]), sa["api_errors"],
-           [round(d, 1) for d in sa["queue_delays"]], sa["cost"]["lines"], len(ss_["sub_calls"]), sorted(ss_["agent_ids"]), ss_["sub_tools"], ss_["tools"])
-    want = (6, 2, 1, [(4, 300.0, 3, 1, True, "default"), (2, 50.0, 1, 0, False, "plan")],
+           [round(d, 1) for d in sa["queue_delays"]], sa["cost"]["lines"], len(ss_["sub_calls"]), sorted(ss_["agent_ids"]), ss_["sub_tools"], ss_["tools"],
+           sa["steer"], [round(d, 1) for d in sa["steer_waits"]], sa["queued_cmd"], dict(sa["queue"]))
+    want = (6, 2, 1, [(4, 300.0, 3, 1, True, "default", 1), (2, 50.0, 1, 0, False, "plan", 0)],
             {"Bash": [1, 0], "Edit": [1, 1], "Agent": [1, 0], "ExitPlanMode": [1, 0]},
             1, 1, 1, 1, [("auto", 345000.0)], [5010.0], 20702.0, {"compact": 1}, {"task-notification": 1}, {"Explore": 1}, 1,
-            [0.0, 8.0, 0.0, 0.0], 50.0, 2, ["abc"], {"Bash": [1, 0]}, {})
-    ok("cc-stats: a transcript with known answers is read right (one call per request id although it is written as 2 rows, 2 runs with their output / tools / agents, an edit error, an interrupt, a plan-mode prompt, an auto compaction with the prompt left after it, a task notice and a compact summary that are not prompts, a queued message that waited 8 s, a subagent file)",
+            [0.0, 8.0, 0.0, 0.0], 50.0, 2, ["abc"], {"Bash": [1, 0]}, {}, 1, [0.6], 1, {"enqueue": 5, "dequeue": 4, "remove": 1})
+    ok("cc-stats: a transcript with known answers is read right (one call per request id although it is written as 2 rows, 2 runs with their output / tools / agents, an edit error, an interrupt, a plan-mode prompt, an auto compaction with the prompt left after it, a task notice and a compact summary that are not prompts, a follow-up that waited 8 s behind a busy run, a STEERING message taken into the running turn after 0.6 s (enqueue + queued_command + remove), a subagent file)",
        got == want, [(i, g, x) for i, (g, x) in enumerate(zip(got, want)) if g != x])
 
     def tree_hash():
@@ -1992,11 +1997,14 @@ def c_cc_stats(w):
     want_out = ("4 files", "= 2 sessions with model calls + 1 subagent transcripts", "1 unreadable lines", "3 runs with model calls",
                 "pinew budget-guard SOFT (calls >= 30 or output >= 40.0k): 1 runs (33.3%); by calls 1, by output 0",
                 "pinew budget-guard HARD (calls >= 60 or output >= 80.0k): 0 runs",
-                "runs of 10 minutes or more: 1 (30 minutes or more: 0; 60 or more: 0)",
-                "runs that launched a subagent: 2; that you interrupted: 1; started in plan mode: 1",
+                "runs of 10 minutes or more: 1 (30 minutes or more: 0; 60 or more: 0); by active time: 1 (0; 0)",
+                "runs that launched a subagent: 2; that you interrupted: 1; started in plan mode: 1; that you steered: 1",
                 "compactions: 1 events (auto 1) in 1 sessions (50.0% of sessions)", "tokens before compaction min 345.0k",
                 "prompt of the first call after it (what is left) min 5.0k",
-                "1 of 4 queued messages; median wait 8.0 s, max 8.0 s", "interrupts (Esc): 1 in 1 sessions (33.3% of runs)",
+                "1 messages in 1 runs (33.3% of runs); per such run median 1, max 1; seconds until taken median 0.6, p90 0.6, max 0.6",
+                "queued_command notices that are messages (cross-check): 1",
+                "follow-ups (waited >= 2 s behind a busy run, then ran as their own prompt): 1 of 4 dequeued messages; median wait 8.0 s, max 8.0 s; queue operations: enqueue 5, dequeue 4, remove 1",
+                "interrupts (Esc): 1 in 1 sessions (33.3% of runs)",
                 "plan mode: 1 of your prompts were sent in it; ExitPlanMode calls 1, EnterPlanMode calls 0, plan_mode notices 1; 1 sessions used it",
                 "subagents: 2 launches from the main thread (types: ", "1 distinct subagent runs found in transcripts; 2 subagent calls = 5.0% of all calls",
                 "slash commands: compact 1", "task-notification 1", "web tools (WebSearch + WebFetch): 1 calls; MCP servers (tool calls): ctx7 1",
@@ -2004,8 +2012,12 @@ def c_cc_stats(w):
                 "sessions whose peak prompt reached: 50.0k: 1", "lines added + removed (Claude Code's own counter, 1 sessions) min 50",
                 "model 0.0 h, tools 0.0 h, sessions' wall clock 0.2 h", "stop reasons (calls): tool_use 35, end_turn 3; API error rows 1",
                 "100.0% came back as an error", "models (calls): claude-sonnet-4-5 38",
-                "2026-12-08 .. 2026-12-09 (UTC)")
-    want_re = (r"\n  Read\s+28 calls \(80\.0%\),\s+0\.0% came back as an error", r"\n  Edit\s+1 calls \(\s*2\.9%\),\s+100\.0% came back as an error")
+                "2026-12-08 .. 2026-12-09 (UTC)",
+                "2026-12     2 sessions,     3 runs,     3 prompts,    1 steering messages,     38 calls (0 with a prompt >= 350.0k), compactions auto 1 / manual 0")
+    want_re = (r"\n  Read\s+28 calls \(80\.0%\),\s+0\.0% came back as an error", r"\n  Edit\s+1 calls \(\s*2\.9%\),\s+100\.0% came back as an error",
+               r"\n    <10\s+2 runs \(66\.7%\); output 175; [0-9.]+ min; steered 50%, interrupted 50%, subagent 50%",
+               r"\n    30-59\s+1 runs \(33\.3%\); .*steered 0%, interrupted 0%, subagent 100%",
+               r"\n    claude-sonnet-4-5\s+prompt median [0-9.]+k, p90 [0-9.]+k, max 50\.0k; calls >= 350\.0k: 0\.0%")
     ok("cc-stats: the summary of the folder says 2 sessions + 1 subagent transcript, 3 runs, 1 SOFT run (32 calls, by calls only), 1 auto compaction (345.0k before, 5.0k left), 1 steering message, 1 interrupt, plan mode used once, 2 subagent launches, web and MCP tools, the whole-prompt gateway convention in 32 of 38 calls, and the copy of session A in the continuation file is not counted twice",
        r.returncode == 0 and all(x in out for x in want_out) and all(re.search(x, out) for x in want_re),
        ([x for x in want_out if x not in out], [x for x in want_re if not re.search(x, out)], out[:400], r.stderr[-300:]))
@@ -2038,6 +2050,41 @@ def c_cc_stats(w):
     r5 = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "cc-stats.py"), "--dir", str(odd.parent)], capture_output=True, text=True, timeout=60)
     ok("cc-stats: garbage bytes, odd JSON shapes, nulls, strings where numbers or lists go, infinite numbers, empty queues and unknown record types do not stop it (exit 0, a summary comes out)",
        r5.returncode == 0 and "== Claude Code sessions: 2 files" in r5.stdout and "Traceback" not in r5.stderr, (r5.returncode, r5.stdout[:300], r5.stderr[-300:]))
+
+    # --- rows whose timestamps run backwards (a resumed file): a run's time must never come out negative (the first real output showed -5558 minutes)
+    back = w.dir / "projects-back" / "-back-project"
+    back.mkdir(parents=True)
+    user_b, asst_b, _q4, _a4 = make("SESSION-ID-BBBB", "B", "/work/back")
+    dump(back / "SESSION-ID-BBBB.jsonl", [
+        user_b(1, 1000, "SECRET_PROMPT_B go"),
+        asst_b(2, 500, "req_b1", [tool_use("b1", "Bash", command="ls")], use(5, 100, 0, 10)),
+        user_b(3, 400, result("b1")),
+        asst_b(4, 600, "req_b2", [{"type": "text", "text": "done"}], use(5, 100, 0, 10), stop="end_turn")])
+    sb = cc.scan(str(back / "SESSION-ID-BBBB.jsonl"), False, set())
+    vb = [cc.run_view(sb, r) for r in sb["runs"]]
+    r8 = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "cc-stats.py"), "--dir", str(back.parent)], capture_output=True, text=True, timeout=60)
+    minute_lines = [l for l in r8.stdout.splitlines() if "minutes" in l]
+    ok("cc-stats: rows whose timestamps run backwards never give a negative run time (wall or active), in the numbers or in the printed lines",
+       len(vb) == 1 and vb[0]["calls"] == 2 and vb[0]["wall"] == 0.0 and vb[0]["active"] == 0.0 and r8.returncode == 0 and minute_lines
+       and not any(re.search(r"(?<![A-Za-z0-9])-\d", l) for l in minute_lines), (vb, minute_lines))
+
+    # FACTS N46 / N47: the user's own Claude Code usage, as he pasted the first version's output (docs/evidence/cc-stats-20261212.txt)
+    ev = (REPO / "docs" / "evidence" / "cc-stats-20261212.txt").read_text(encoding="utf-8")
+    facts = (REPO / "docs" / "FACTS.md").read_text(encoding="utf-8").splitlines()
+    row46 = next((l for l in facts if l.startswith("| N46 |")), "")
+    row47 = next((l for l in facts if l.startswith("| N47 |")), "")
+    want_ev = ("269 files", "212 sessions with model calls", "612 runs with model calls", "auto 589, default 25, plan 4, acceptEdits 1",
+               "pinew budget-guard SOFT (calls >= 30 or output >= 40.0k): 135 runs (22.1%); by calls 111, by output 101",
+               "pinew budget-guard HARD (calls >= 60 or output >= 80.0k): 64 runs (10.5%); by calls 47, by output 39",
+               "enqueue 896, dequeue 680, remove 216", "queued_command 250", "median 134.0k | p75 196.1k | p90 278.6k | max 839.9k",
+               "compactions: 9 events (auto 5, manual 4) in 6 sessions", "350.0k: 2037 (16.5%)", "2026-09-28 .. 2026-12-10",
+               "MiniMax-M3.1-Flash 5651, deepseek-v4.1-flash 3686, claude-sonnet-5.5 1696")
+    want_46 = ("212 个会话", "612 个运行", "12,343", "589", "135/612 = 22.1%", "64/612 = 10.5%", "134.0k", "216", "250", "456.4k", "16.5%", "76.6%", "n = 212")
+    want_47 = ("enqueue", "queued_command", "remove", "2.1.346", "216", "250", "13 条")
+    ok("FACTS N46 / N47: the stored output of his Claude Code sessions says 212 sessions, 612 runs, auto mode 589 of 619 prompts, 22.1% of runs over the SOFT and 10.5% over the HARD budget-guard limit (135/612, 64/612), peak prompt median 134.0k, 16.5% of calls at 350k or more, 9 compactions, remove 216 / queued_command 250; N46 and N47 quote the same",
+       all(x in ev for x in want_ev) and round(100.0 * 135 / 612, 1) == 22.1 and round(100.0 * 64 / 612, 1) == 10.5
+       and all(x in row46 for x in want_46) and all(x in row47 for x in want_47),
+       ([x for x in want_ev if x not in ev], [x for x in want_46 if x not in row46], [x for x in want_47 if x not in row47]))
 
     # --- a REAL transcript, written by the installed Claude Code against the mock gateway
     claude = shutil.which("claude")
@@ -2074,6 +2121,58 @@ def c_cc_stats(w):
     ok("cc-stats: the summary of that real transcript names the Claude Code version, has no path or prompt text and no unknown-format warning",
        r7.returncode == 0 and "= 1 sessions with model calls" in r7.stdout and (not ver or ver[0] in r7.stdout) and "WARNING" not in r7.stdout
        and not any(x in r7.stdout for x in ("SECRET_REAL_CC_PROMPT", str(w.dir), str(work))), r7.stdout[:300])
+
+    # --- a REAL steering message: typed through the SDK stream while a run is going (that is how the desktop app sends yours). The first version of this
+    #     tool counted only "dequeue" and so read 13 steering messages where the user's own data holds about 216 ("remove" + a queued_command notice).
+    conf2, work2, outp = w.dir / "cc-steer-conf", w.dir / "cc-steer-work", w.dir / "cc-steer-out.jsonl"
+    conf2.mkdir()
+    work2.mkdir()
+    w.set_script([{"tool": "Bash", "arguments": {"command": "sleep 3; echo step%d" % i, "description": "step %d" % i}} for i in range(1, 5)], "all done")
+    try:
+        urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/__reset" % w.port, method="POST"), timeout=5).read()
+    except OSError:
+        pass
+    proc = subprocess.Popen([claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-mode", "bypassPermissions",
+                             "--disallowedTools", "WebFetch,WebSearch", "--model", "claude-sonnet-4-5"],
+                            cwd=str(work2), env=dict(env, CLAUDE_CONFIG_DIR=str(conf2)), stdin=subprocess.PIPE, stdout=open(outp, "w"), stderr=subprocess.DEVNULL, text=True)
+
+    def send(t):
+        proc.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": t}}) + "\n")
+        proc.stdin.flush()
+    sent = False
+    try:
+        send("SECRET_REAL_FIRST do the steps")
+        t0 = time.time()
+        while time.time() - t0 < 60 and not sent:                   # wait until the first tool call is on its way, then type while the model works
+            for f in ((conf2 / "projects").rglob("*.jsonl") if (conf2 / "projects").is_dir() else []):
+                if any(b'"type":"assistant"' in l and b'"type":"tool_use"' in l for l in f.read_bytes().splitlines()):
+                    send("SECRET_REAL_STEER also say hello at the end")
+                    sent = True
+                    break
+            time.sleep(0.2)
+        t1 = time.time()
+        while sent and time.time() - t1 < 90 and '"type":"result"' not in outp.read_text(errors="replace"):
+            time.sleep(0.3)
+    finally:
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    files2 = sorted((conf2 / "projects").rglob("*.jsonl")) if (conf2 / "projects").is_dir() else []
+    if not files2 or not sent:
+        print("SKIP  cc-stats: the installed claude did not start a stream-json run here (%d transcripts, message sent: %s)" % (len(files2), sent))
+        return
+    sc = cc.scan(str(files2[0]), False, set())
+    got = (sc["steer"], sc["queued_cmd"], dict(sc["queue"]).get("remove", 0), sc["prompts"], len(sc["runs"]), [cc.run_view(sc, r)["calls"] for r in sc["runs"]], [cc.run_view(sc, r)["steer"] for r in sc["runs"]])
+    ok("cc-stats: a message typed while a real Claude Code run is going is read as STEERING (1 message taken into the running turn, a queued_command notice, queue 'remove'; not a second prompt; 1 run of 5 calls)",
+       got == (1, 1, 1, 1, 1, [5], [1]), got)
+    r9 = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "cc-stats.py"), "--dir", str(conf2 / "projects")], capture_output=True, text=True, timeout=60)
+    ok("cc-stats: the summary of that run says 1 steering message in 1 run and prints none of the text typed",
+       r9.returncode == 0 and "1 messages in 1 runs (100.0% of runs)" in r9.stdout and "that you steered: 1" in r9.stdout and "SECRET_REAL" not in r9.stdout, r9.stdout[:300])
 
 
 @check("upgrade drill")

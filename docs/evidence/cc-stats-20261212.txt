@@ -1,0 +1,75 @@
+# tools/cc-stats.py (commit 7e4b117, the first version) on the user's machine (WSL reading the Windows side), pasted by him on 2026-12-12 (Sat 17:13 Taipei). Verbatim except that the shell prompt line is left out; FACTS N46.
+# Note: the line "messages queued while the model was working (waited >= 2 s ...): 13 of 647" UNDERCOUNTS steering: it only looked at "dequeue". A message typed while a run is going is written as "enqueue" + a queued_command notice + "remove" (checked on Claude Code 2.1.346 through the SDK stream, which is how the desktop app sends his messages); his "remove 216" and "queued_command 250" are the steering messages. Also "wall minutes min -5558.2" was a bug (rows out of order), fixed in a later commit.
+== Claude Code sessions: 269 files (505.5 MB) = 212 sessions with model calls + 14 subagent transcripts; 2026-09-28 .. 2026-12-10 (UTC); 0 unreadable lines ==
+   Claude Code versions (files): 2.1.308 174, 2.1.119 29, 2.1.295 25, 2.1.299 19, 2.1.304 11; entry points (files): claude-desktop-3p 263, sdk-cli 6
+
+-- per session (212 sessions with model calls) --
+  prompts you typed         min 0 | p25 1 | median 2 | p75 3 | p90 7 | max 16
+  model calls (main thread) min 1 | p25 13 | median 30 | p75 57 | p90 143 | max 726
+  wall minutes              min 0.0 | p25 5.3 | median 31.0 | p75 137.2 | p90 1111.4 | max 25110.3
+  active minutes (gaps <= 5 min) min 0.0 | p25 4.4 | median 10.4 | p75 33.5 | p90 67.1 | max 448.9
+  peak prompt tokens        min 17.7k | p25 84.7k | median 134.0k | p75 196.1k | p90 278.6k | max 839.9k
+  sessions whose peak prompt reached: 50.0k: 185, 100.0k: 145, 150.0k: 85, 200.0k: 49, 350.0k: 14, 500.0k: 8, 1.00M: 0
+  lines added + removed (Claude Code's own counter, 187 sessions) min 0 | p25 0 | median 0 | p75 104 | p90 1096 | max 12872
+
+-- per run (one run = everything the model does for one message you typed; 612 runs with model calls) --
+  model calls               min 1 | p25 3 | median 10 | p75 23 | p90 48 | max 293
+  output tokens             min 3 | p25 4.6k | median 10.3k | p75 23.7k | p90 55.1k | max 624.1k
+  tool calls                min 0 | p25 3 | median 13 | p75 35 | p90 71 | max 336
+  wall minutes              min -5558.2 | p25 1.0 | median 2.7 | p75 8.7 | p90 28.5 | max 962.8
+  pinew budget-guard SOFT (calls >= 30 or output >= 40.0k): 135 runs (22.1%); by calls 111, by output 101
+  pinew budget-guard HARD (calls >= 60 or output >= 80.0k): 64 runs (10.5%); by calls 47, by output 39
+  runs of 10 minutes or more: 136 (30 minutes or more: 60; 60 or more: 24)
+  runs that launched a subagent: 12; that you interrupted: 11; started in plan mode: 4
+  the 5 longest runs (calls / output / minutes / tool calls): 293 / 624.1k / 108.9 / 336; 281 / 239.2k / 70.4 / 284; 229 / 200.0k / 591.7 / 240; 215 / 144.9k / 75.0 / 290; 209 / 110.0k / 27.5 / 221
+
+-- context size and compaction (main thread) --
+  calls whose prompt was at least: 100.0k: 9046 (73.3%), 150.0k: 6419 (52.0%), 200.0k: 4462 (36.2%), 250.0k: 3337 (27.0%), 350.0k: 2037 (16.5%), 500.0k: 992 (8.0%)  (of 12343 calls)
+  compactions: 9 events (auto 5, manual 4) in 6 sessions (2.8% of sessions)
+    tokens before compaction min 203.4k | p25 299.9k | median 456.4k | p75 594.2k | p90 838.4k | max 841.7k
+    prompt of the first call after it (what is left) min 39.2k | p25 56.7k | median 69.7k | p75 87.3k | p90 107.9k | max 112.5k
+
+-- steering, interrupts, plan mode, subagents --
+  messages queued while the model was working (waited >= 2 s before Claude Code took them): 13 of 647 queued messages; median wait 7.5 s, max 201.2 s; queue operations: enqueue 896, dequeue 680, remove 216
+  interrupts (Esc): 14 in 13 sessions (1.8% of runs)
+  plan mode: 4 of your prompts were sent in it; ExitPlanMode calls 4, EnterPlanMode calls 0, plan_mode notices 8; 2 sessions used it
+  permission modes of your prompts: auto 589, default 25, plan 4, acceptEdits 1; mode rows: normal 1730
+  subagents: 17 launches from the main thread (types: Explore 8, general-purpose 7, claude-code-guide 1, Plan 1); 12 distinct subagent runs found in transcripts; 440 subagent calls = 3.4% of all calls
+    subagent prompt size min 12.9k | p25 70.1k | median 105.2k | p75 147.2k | p90 179.6k | max 420.0k
+  slash commands: model 46, compact 4
+  prompts Claude Code sent itself (notices, hooks...): marker 53, task-notification 13; prompt sources of yours: sdk 602, - 17
+
+-- tools (main thread) --
+  Bash                        10038 calls (57.3%),   5.5% came back as an error
+  Read                         2770 calls (15.8%),   0.7% came back as an error
+  Edit                         2009 calls (11.5%),   2.4% came back as an error
+  Grep                          691 calls ( 3.9%),   1.6% came back as an error
+  mcp__ccd_turn__update_plan    659 calls ( 3.8%),  14.4% came back as an error
+  Write                         524 calls ( 3.0%),   0.6% came back as an error
+  mcp__ccd_turn__wrap_up        319 calls ( 1.8%),   6.3% came back as an error
+  WebFetch                       99 calls ( 0.6%),  34.3% came back as an error
+  Glob                           65 calls ( 0.4%),   1.5% came back as an error
+  TaskStop                       51 calls ( 0.3%),   5.9% came back as an error
+  WebSearch                      37 calls ( 0.2%),   0.0% came back as an error
+  mcp__terminal__read_termin     26 calls ( 0.1%),   7.7% came back as an error
+  mcp__ccd_session_mgmt__lis     23 calls ( 0.1%),   0.0% came back as an error
+  Agent                          17 calls ( 0.1%),  29.4% came back as an error
+  mcp__terminal__run_in_term     15 calls ( 0.1%),  93.3% came back as an error
+  (36 more tools)
+  web tools (WebSearch + WebFetch): 136 calls; MCP servers (tool calls): ccd_turn 980, terminal 50, ccd_session_mgmt 50, windows-mcp 23, ccd_view 10, ccd_pr 9, ccd_host 6, ccd_directory 4
+
+-- tokens and cache (main thread) --
+  prompt tokens 2573.30M of which cache read 1970.46M (76.6%); output 16.12M; cache write 2.21M
+  calls where input_tokens looks like the whole prompt (the gateway counts cache reads inside it): 367 of 12343
+  Claude Code's own time counters (187 sessions): model 55.1 h, tools 30.0 h, sessions' wall clock 1551.9 h
+
+-- models, stop reasons, record types --
+  models (calls): MiniMax-M3.1-Flash 5651, deepseek-v4.1-flash 3686, claude-sonnet-5.5 1696, minimax-m4-max 354, minimax-m4 242, QoDuck 236
+  stop reasons (calls): tool_use 11712, end_turn 620, - 7, (other) 3, max_tokens 1; API error rows 76
+  notices attached to prompts: total_tokens_reminder 4407, environment 496, prompt_snapshot 417, queued_command 250, model 249, date 242, skill_listing 222, remote_session_change 210, agent_listing_delta 208, session_context 208, edited_text_file 199, silent_turn_reminder 175
+  record types: assistant 36609, user 22483, api-request 11317, api-request-blob 9616, attachment 8402, custom-title 6617, last-prompt 6576, atis-latch 6436, agent-name 6238, queue-operation 2016, mode 1857, file-history-delta 870, system 735, file-history-snapshot 728, cost-state 504, api-request-shape 207
+
+-- by month (UTC, by the month a session started) --
+  2026-10    98 sessions,   199 runs,   205 prompts
+  2026-11    88 sessions,   326 runs,   325 prompts
+  2026-12    26 sessions,    87 runs,    89 prompts

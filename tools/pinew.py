@@ -963,7 +963,10 @@ def print_status(d):
         say("PROBLEM      : " + p)
     reg, cp = d["registered"]["count"], len(d["copies"])
     if reg == 1 and not cp:
-        zh = "已装好 pinew v%s。" % (d["installed_version"] or d["repo"]["version"])
+        iv, rv = d["installed_version"], d["repo"]["version"]
+        zh = "已装好 pinew v%s。" % (iv or rv)
+        if iv and rv and iv != rv:
+            zh += "（装进 agent 目录的东西——AGENTS.md、设置——自 v%s 起没变，所以安装记录还是 v%s；pi 实际加载的扩展来自仓库，现在是 v%s。）" % (iv, iv, rv)
     elif reg >= 1 and cp:
         zh = "⚠ 包已登记，但旧的 v1 复制品还在，pi 会起不来：跑 install。"
     elif cp:

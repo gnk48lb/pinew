@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.1.1] - 2026-12-13
+
+Tooling patch for v2.1.0: the check that lets the user verify compaction on his own gateway before he turns `compact-at` on, and one sentence in `status`. Nothing that reaches the model changed.
+
+prefix: +0 tokens/request (tools and docs only; `extensions/`, `config/`, `prompts/`, `skills/` untouched, payload fingerprint still 86f2a88a2e4d).
+
+Added
+- `tools/compact-check.py`: a real-gateway check for automatic compaction (FACTS N48), run by the user in WSL (about 120k input tokens, a few cents, a few minutes). It makes a throw-away agent dir under the temp folder (symlinks to the user's `models.json` and `auth.json`, so no key is ever copied or printed; its own `settings.json` with `compaction.modelOverrides["provider/model"] = {reserveTokens: window - 20000, keepRecentTokens: 3000}`), writes four 32 KB files that each start with a code word, and runs `pi -p ... --mode json --no-session --tools read` with no extensions, skills or context files, asking the model to read them one at a time and finally list the four words. pi has to compact once or twice on the way; the verdict is read from pi's own events: PASS (compacted without error, the task finished, all words back in order), PARTIAL (a word is missing from the final answer), FAIL (a compaction error, the run failed, or the prompt went well past the trigger without a compaction), INCONCLUSIVE (the prompt never reached the trigger, or the gateway reports no token usage). It prints the model, the window and the pi version, the tokens before and after each compaction and an estimate of the summary request's price, and a Chinese conclusion that says whether to turn `compact-at 350k` on. Exit code 0 = PASS, 1 = anything else, 2 = could not start. `--dry-run` sends nothing. The user's `~/.pi`, sessions and settings are not touched.
+
+Changed
+- `tools/pinew.py status`: when the install record is older than the repository (an `update` that only changed files pi loads from the repository, such as `extensions/`, leaves the record at the old version), the conclusion now says so ("what was installed into the agent directory has not changed since vX; pi loads the extensions from the repository, now vY"). Before, `status` after a rehearsed update from 94a6732 to v2.1.0 said "pinew v2.0.2 installed", which could be read as a failed update.
+- Tests: `tools/check.py` from 268 to 277 checks: a new group "compact check" (7: `--dry-run` sends nothing; against the mock a PASS run and a PARTIAL run; what the throw-away folder holds, with a fake `sk-selftest` key proving no copy of a key; the verdict rules on synthetic events, including a compaction error, no compaction past the trigger, and a gateway that reports no usage; undeclared model, too small a window, missing `models.json` and a pi that cannot be run all end in exit 2 with a reason; `redact()`), and two in "installer: status" (the conclusion is plain right after an install, and explains itself when the record is older). The group passes on pi 1.5.0, 1.8.0 and 1.9.1.
+- Docs: STATE, README, ROADMAP, `docs/USAGE.md` (section 4: verify first, then turn compaction on), FACTS N48 (the real-gateway check exists now; the unverified list is what it measures).
+
 ## [2.1.0] - 2026-12-13
 
 Long-task release. The user's real heavy use is in Claude Code, not in pi (FACTS N46: 612 runs, 12,343 calls, 2026-09-28 to 2026-12-10): 22.1% of those runs would have passed pinew's old soft budget limit (30 calls) and 10.5% (64 of 612) its hard limit (60 calls), 16.5% of the calls carried a prompt of 350k tokens or more, and he sent about 216 steering messages in the middle of runs. The old budget guard would have nudged one such run in five to "stop exploring" and cut one in ten in half, and pi's own compaction trigger for his 1M-window models (about 1,032,192 tokens) never fires. This version fixes both, without touching what short tasks feel like.

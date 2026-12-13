@@ -2157,6 +2157,102 @@ def c_compaction(w):
     ok("pi + mock: after `compact-at off` the same run is the control again (no compaction)", p2.returncode == 0 and not [x for x in ev2 if "compaction" in str(x.get("type"))] and len(rq2) == 13, (p2.returncode, len(rq2)))
 
 
+@check("compact check")
+def c_compact_check(w):
+    """tools/compact-check.py (the real-gateway check for compaction, FACTS N48): here against the mock. The mock "model" replays its script after a compaction unless the
+    steps are tied to text only the ORIGINAL first message has (pi puts the names of the files read into the summary, so a step tied to a file name would loop)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("compact_check", str(REPO / "tools" / "compact-check.py"))
+    cc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cc)
+    tool = str(REPO / "tools" / "compact-check.py")
+    FAKE = "sk-selftest-compactcheck-0123456789"
+    a = w.agent("cck")
+    m = json.loads((a / "models.json").read_text())
+    for prov in m["providers"].values():
+        prov["apiKey"] = FAKE
+    (a / "models.json").write_text(json.dumps(m))
+    words = cc.make_words("1")
+    steps = [{"tool": "read", "arguments": {"path": "notes_%d.txt" % i}, "say": ("FILE %d: %s" % (i - 1, words[i - 2])) if i > 1 else "Starting.", "when_first_user_contains": "four text files"} for i in range(1, 5)]
+    tmpd = w.dir / "cck-tmp"
+    tmpd.mkdir()
+
+    def run(*args, final=None, keep=False):
+        w.set_script(steps, final if final is not None else ", ".join(words))
+        urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/__reset" % w.port, method="POST"), timeout=5).read()
+        return subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--seed", "1", "--timeout", "90"] + list(args) + (["--keep"] if keep else []), capture_output=True, text=True, timeout=200,
+                              env=dict(os.environ, TMPDIR=str(tmpd)))
+
+    t0 = w.tree(a)
+    before = w.nlines()
+    d = subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--dry-run"], capture_output=True, text=True, timeout=60)
+    ok("compact-check: --dry-run says what it would do, sends nothing (no request reached the gateway), exit 0",
+       d.returncode == 0 and "reserveTokens 180,000" in d.stdout and "Nothing was sent" in d.stdout and w.nlines() == before and FAKE not in d.stdout + d.stderr, (d.returncode, d.stdout[-300:]))
+    r = run()
+    ok("compact-check: against the mock it compacts once, the task finishes, the four code words come back in order: PASS (exit 0), with the numbers and the Chinese conclusion; "
+       "the tool's temp folder is gone (what node itself caches in TMPDIR is not ours), the agent dir is untouched, no key in the output",
+       r.returncode == 0 and "VERDICT PASS: 1 compaction(s) without error" in r.stdout and "compaction 1 (threshold)" in r.stdout and "结论：通过" in r.stdout
+       and ", ".join(words) in r.stdout and not list(tmpd.glob("pinew-compact-check-*")) and w.tree(a) == t0 and FAKE not in r.stdout + r.stderr and "pi 1." in r.stdout and "window 200,000" in r.stdout, (r.returncode, r.stdout[-500:], r.stderr[-300:]))
+    r = run(final=", ".join(words[:1] + words[2:]))
+    ok("compact-check: a final answer without one of the code words is PARTIAL (exit 1) and names the missing word", r.returncode == 1 and "VERDICT PARTIAL" in r.stdout and "lacks " + words[1] in r.stdout and "先别开 compact-at" in r.stdout, (r.returncode, r.stdout[-300:]))
+    r = run(keep=True)
+    kept = sorted(tmpd.glob("pinew-compact-check-*"))
+    inside = {}
+    if kept:
+        base = kept[0]
+        st = json.loads((base / "agent" / "settings.json").read_text())
+        inside = {"settings": st, "models_is_link": (base / "agent" / "models.json").is_symlink() and (base / "agent" / "models.json").resolve() == (a / "models.json").resolve(),
+                  "no_key_anywhere": all(FAKE.encode() not in f.read_bytes() for f in base.rglob("*") if f.is_file() and not f.is_symlink()),
+                  "files": [((base / "work" / ("notes_%d.txt" % i)).read_text().splitlines()[0], (base / "work" / ("notes_%d.txt" % i)).stat().st_size) for i in range(1, 5)]}
+    ok("compact-check: the throw-away folder holds a link to your models.json (no copy of any key), its own settings.json with the override for exactly provider/model "
+       "(reserveTokens = window - 20,000, keepRecentTokens 3,000, default model and provider), and four 32 KB files that start with their code word",
+       bool(kept) and inside["settings"].get("compaction", {}).get("modelOverrides") == {"magpie/MiniMax-M3.1-Flash": {"reserveTokens": 180000, "keepRecentTokens": 3000}}
+       and inside["settings"].get("defaultProvider") == "magpie" and inside["settings"].get("defaultModel") == "MiniMax-M3.1-Flash" and inside["models_is_link"] and inside["no_key_anywhere"]
+       and [x[0] for x in inside["files"]] == ["CODEWORD: " + x for x in words] and all(32000 <= x[1] < 33500 for x in inside["files"]) and "kept: " in r.stdout, (kept, inside))
+    for k in kept:
+        shutil.rmtree(k, ignore_errors=True)
+
+    def ev(kind, **kw):
+        return dict(type=kind, **kw)
+
+    def msg(prompt, stop="stop", text=""):
+        return ev("message_end", message={"role": "assistant", "stopReason": stop, "usage": {"input": prompt, "cacheRead": 0, "cacheWrite": 0, "cost": {"total": 0.001}}, "content": [{"type": "text", "text": text}]})
+
+    good = [msg(9000, "toolUse"), ev("compaction_end", reason="threshold", result={"tokensBefore": 25000, "estimatedTokensAfter": 9000}, aborted=False), msg(12000, "stop", ", ".join(words))]
+    cases = {
+        "pass": (good, 0, "PASS"),
+        "words in the wrong order": ([good[0], good[1], msg(12000, "stop", ", ".join(reversed(words)))], 0, "PARTIAL"),
+        "a word missing": ([good[0], good[1], msg(12000, "stop", ", ".join(words[:3]))], 0, "PARTIAL"),
+        "compaction error": ([good[0], ev("compaction_end", reason="threshold", result=None, aborted=False, errorMessage="Auto-compaction failed: boom"), msg(12000, "stop", ", ".join(words))], 0, "FAIL"),
+        "no compaction although past the trigger": ([msg(9000, "toolUse"), msg(26000, "stop", ", ".join(words))], 0, "FAIL"),
+        "never reached the trigger": ([msg(5000, "toolUse"), msg(9000, "stop", ", ".join(words))], 0, "INCONCLUSIVE"),
+        "the gateway reports no usage": ([msg(0, "toolUse"), msg(0, "stop", ", ".join(words))], 0, "INCONCLUSIVE"),
+        "pi failed before any answer": ([], 1, "FAIL"),
+        "pi failed after compacting": (good, 1, "FAIL"),
+    }
+    got = {k: cc.judge(evs, words, rc)[0] for k, (evs, rc, _) in cases.items()}
+    ok("compact-check: the verdict rules (PASS / PARTIAL for a missing or misplaced word / FAIL for a compaction error, no compaction past the trigger, pi failing / INCONCLUSIVE when the prompt "
+       "never reached the trigger or the gateway reports no usage) on synthetic events", got == {k: v[2] for k, v in cases.items()}, got)
+    bad = {}
+    bad["model"] = subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--model", "magpie/nope"], capture_output=True, text=True, timeout=60)
+    b2 = w.agent("cck-nowin")
+    mj = json.loads((b2 / "models.json").read_text())
+    for prov in mj["providers"].values():
+        for mm in prov["models"]:
+            mm["contextWindow"] = 30000
+        prov["apiKey"] = FAKE
+    (b2 / "models.json").write_text(json.dumps(mj))
+    bad["window"] = subprocess.run([sys.executable, tool, "--agent-dir", str(b2)], capture_output=True, text=True, timeout=60)
+    b3 = w.agent("cck-nomodels")
+    (b3 / "models.json").unlink()
+    bad["nofile"] = subprocess.run([sys.executable, tool, "--agent-dir", str(b3)], capture_output=True, text=True, timeout=60)
+    bad["pi"] = subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--pi", str(w.dir / "no-such-pi")], capture_output=True, text=True, timeout=60)
+    ok("compact-check: a model that is not declared (the declared ones are listed), a window that is too small, a missing models.json and a pi that cannot be run all end with exit 2 and a reason, never a traceback, never a key",
+       all(v.returncode == 2 and "Traceback" not in v.stderr and FAKE not in v.stdout + v.stderr for v in bad.values()) and "magpie/MiniMax-M3.1-Flash" in bad["model"].stdout
+       and "contextWindow" in bad["window"].stdout and "cannot read models.json" in bad["nofile"].stdout and "cannot run" in bad["pi"].stdout, {k: (v.returncode, v.stdout[-160:], v.stderr[-100:]) for k, v in bad.items()})
+    ok("compact-check: redact() masks key-like text (sk-..., Bearer ...) in anything pi said", cc.redact("401 for sk-abcdef0123456789 / Bearer abcdefghijkl1234") == "401 for sk-*** / Bearer ***", cc.redact("401 for sk-abcdef0123456789 / Bearer abcdefghijkl1234"))
+
+
 @check("cc stats")
 def c_cc_stats(w):
     """tools/cc-stats.py: read-only, numbers only, for Claude Code transcripts. First synthetic transcripts with known answers (the record
@@ -3098,6 +3194,16 @@ def c_inst_status(w):
     d = json.loads(out)
     ok("installer/status: after install: no copies, registered once, one transaction", not d["copies"] and d["registered"]["count"] == 1
        and len(d["transactions"]) == 1 and d["transactions"][0]["state"] == "installed")
+    rc, human = w.pinew(a, "status")
+    ok("installer/status: right after an install the conclusion is just `已装好 pinew vX.Y.Z` (no version explanation)", rc == 0 and "结论：已装好 pinew v" in human and "安装记录还是" not in human, human[-200:])
+    # after `update` moved the repo to a newer release the install record can be older (nothing placed in the agent dir changed): say so instead of looking like a failed update
+    sf = a / ".pinew" / "state.json"
+    st = json.loads(sf.read_text())
+    st["version"] = "2.0.2"
+    sf.write_text(json.dumps(st))
+    rc, human = w.pinew(a, "status")
+    ok("installer/status: an install record older than the repo is explained (the files placed in the agent dir did not change; pi loads the extensions from the repo)",
+       rc == 0 and "已装好 pinew v2.0.2。（装进 agent 目录的东西" in human and "所以安装记录还是 v2.0.2；pi 实际加载的扩展来自仓库，现在是 v" in human, human[-300:])
 
 
 def main():

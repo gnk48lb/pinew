@@ -58,7 +58,7 @@
 ## 4. 上下文变长了怎么办
 
 - 不用管：pi 在上下文快满时自己压缩（压缩 = 把旧的部分写成摘要、保留最近的，**不删原始记录**）。但 pi 默认要到“窗口 − 16,384”才压，你的 1M 窗口模型就是约 103 万——基本等于不压。
-- **想让它在 350k 压缩（你在 Claude Code 里用的值）**：`python3 ~/pinew/tools/pinew.py compact-at 350k`（只改你 `settings.json` 里 `compaction.modelOverrides` 那几项，可撤销：`compact-at off`；先看 `compact-at 350k --dry-run`）。任务进行中压缩，压完接着干（沙箱实测，FACTS N48）。**这一条我会先在你的真网关上验证一次再请你开**（花费约 $0.02）。
+- **想让它在 350k 压缩（你在 Claude Code 里用的值）**：`python3 ~/pinew/tools/pinew.py compact-at 350k`（只改你 `settings.json` 里 `compaction.modelOverrides` 那几项，可撤销：`compact-at off`；先看 `compact-at 350k --dry-run`）。任务进行中压缩，压完接着干（沙箱实测，FACTS N48）。**先验证再开**：`python3 ~/pinew/tools/compact-check.py` 在你的真网关上真跑一次（约 12 万输入 token、约 $0.03–0.1、几分钟；不往 `~/.pi` 写任何东西，临时目录里只有指向你 `models.json` 的链接和一份 settings.json，跑完删掉），最后一行“结论”告诉你通过没有；`--dry-run` 只说明、不发请求。通过了再开 `compact-at`。
 - 手动：`/compact 重点保留 X 的决定`；换话题就 `/new`（旧上下文每次请求都要重发，越长越贵）；`/session` 看用量，`/cost` 看本次累计。
 
 ## 5. 命令速查

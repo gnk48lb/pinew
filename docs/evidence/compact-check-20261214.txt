@@ -1,0 +1,22 @@
+# 真机输出：用户在 WSL 里跑 `python3 ~/pinew/tools/pinew.py update && python3 ~/pinew/tools/compact-check.py`
+# 12-14 07:49 台北贴回；pi 1.8.0，网关 magpie，n = 1；两处家目录路径换成了 ~，其余原样。
+moving to v2.1.1 (1da7818)
+
+-> continuing with the new tools/pinew.py ...
+repo : ~/pinew  (v2.1.1)
+agent: ~/.pi/agent
+
+Plan:
+  (nothing to do)
+  untouched: models.json, auth.json, sessions/, and every file that is not listed above (your own extensions, prompts, skills)
+
+Everything is up to date; nothing to do.
+结论：已经是最新，什么都不用做。
+compact-check: pi 1.8.0 · magpie/minimax-code/MiniMax-M3.1-Flash · window 1,048,576 · trigger 20,000 (reserveTokens 1,028,576, keepRecentTokens 3,000) · 1 run on your real gateway
+run: 5 model replies, 11 s, largest prompt 16,966 tokens, cost of the replies $0.0038
+  compaction 1 (threshold): 25,014 -> 8,865 tokens; summary request about $0.0038
+final answer: FILE 4: osprey
+
+yarrow, fescue, juniper, osprey   (expected: yarrow, fescue, juniper, osprey)
+VERDICT PASS: 1 compaction(s) without error, the task finished, all 4 code words came back in order
+结论：通过：pi 在你的网关和模型上会在任务中途自动压缩、压完接着做完、早先的内容没丢。可以请你开 `python3 ~/pinew/tools/pinew.py compact-at 350k`（可撤销）。

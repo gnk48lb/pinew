@@ -1956,6 +1956,180 @@ def c_budget_guard(w):
        (sti, len(rows), first_with(rows, NUDGE_LONG), notes(evs)[-2:], why))
 
 
+@check("compaction")
+def c_compaction(w):
+    """tools/pinew.py compact-at: an opt-in command that lets pi compact once a model's prompt passes a size (compaction.modelOverrides[provider/model].reserveTokens =
+    contextWindow - threshold, FACTS N48). Pi 1.5.0 + the mock: with a 1M window and the override pi compacts in the MIDDLE of a run (reason "threshold") and the run
+    carries on; without it, nothing compacts. The mock "model" picks its step by the number of tool calls in the conversation, so after a compaction a script
+    that is not conditioned would replay itself for ever: the big steps are tied to the original first message (when_first_user_contains)."""
+    FAKE = "sk-selftest-compaction-0123456789"
+    SLASH = "minimax-code/MiniMax-M3.1-Flash"        # the user's model ids contain a slash: the override key is then magpie/minimax-code/MiniMax-M3.1-Flash
+
+    def models_json():
+        return {"providers": {
+            "magpie": {"baseUrl": "http://127.0.0.1:1/v1", "api": "openai-completions", "apiKey": FAKE,
+                       "models": [{"id": SLASH, "contextWindow": 1048576, "maxTokens": 32768}, {"id": "workbuddy-ai/deepseek-v4.1-flash", "contextWindow": 1048576},
+                                  {"id": "small-one", "contextWindow": 200000}, {"id": "edge", "contextWindow": 366000}, {"id": "nowin"}]},
+            "other": {"baseUrl": "http://127.0.0.1:1", "apiKey": FAKE, "models": [{"id": "mid", "contextWindow": 400000}, {"id": "own", "contextWindow": 1000000}]}}}
+
+    def settings0():
+        return {"defaultProvider": "magpie", "defaultModel": SLASH, "defaultThinkingLevel": "low",
+                "compaction": {"reserveTokens": 20000, "modelOverrides": {"other/mid": {"keepRecentTokens": 30000}, "other/own": {"reserveTokens": 900000}}}, "packages": ["x"]}
+
+    def mk(name, settings=None, models=None):
+        a = w.agent(name)
+        (a / "models.json").write_text(json.dumps(models or models_json(), indent=1))
+        (a / "settings.json").write_text(json.dumps(settings or settings0(), indent=2) + "\n")
+        return a
+
+    def sj(a):
+        return json.loads((a / "settings.json").read_text())
+
+    def ov(a):
+        return (sj(a).get("compaction") or {}).get("modelOverrides") or {}
+
+    K1, K2 = "magpie/" + SLASH, "magpie/workbuddy-ai/deepseek-v4.1-flash"
+    a = mk("cmp-a")
+    mj_sha, tree0 = pinew.sha_file(a / "models.json"), w.tree(a)
+    rc, out = w.pinew(a, "compact-at", "350k", "--dry-run")
+    ok("compact-at: --dry-run lists what it would set (the two 1M models -> reserve 698,576, the 400k model -> 50,000), skips the 200k, the 366k and the model without a window, changes nothing",
+       rc == 0 and tree0 == w.tree(a) and "reserveTokens 698,576 (was unset)" in out and "reserveTokens 50,000 (was unset)" in out and out.count("skip:") == 3
+       and "keep: you set reserveTokens 900,000 yourself" in out and "dry-run" in out and FAKE not in out, (rc, out[-700:]))
+    rc, out = w.pinew(a, "compact-at", "350k")
+    cur, rec = sj(a), json.loads((a / ".pinew" / "compact.json").read_text())
+    want0 = settings0()
+    exp = json.loads(json.dumps(want0))
+    exp["compaction"]["modelOverrides"].update({K1: {"reserveTokens": 698576}, K2: {"reserveTokens": 698576}})
+    exp["compaction"]["modelOverrides"]["other/mid"]["reserveTokens"] = 50000
+    ok("compact-at 350k: sets exactly those overrides and nothing else (every other key, the ordinary reserveTokens 20,000, the other/mid keepRecentTokens and the user's own 900,000 survive), "
+       "models.json is untouched, no key in the output, the record and one backup exist",
+       rc == 0 and cur == exp and pinew.sha_file(a / "models.json") == mj_sha and FAKE not in out and sorted(rec["set"]) == sorted([K1, K2, "other/mid"])
+       and rec["threshold"] == 350000 and len(list((a / ".pinew" / "backups").glob("settings-before-compact-*.json"))) >= 1 and "读回" not in out and "settings.json read back and matches" in out, (rc, cur, out[-300:]))
+    rc2, out2 = w.pinew(a, "compact-at", "350k")
+    rc3, out3 = w.pinew(a, "compact-at", "show")
+    ok("compact-at: the same command again has nothing to change; `show` names who set what (pinew / you), the models left at pi's default, and a Chinese conclusion",
+       rc2 == 0 and "Nothing to change" in out2 and "same: already set" in out2 and rc3 == 0 and "(set by pinew)" in out3 and "(set by you)" in out3 and "compacts at 350,000" in out3
+       and "compacts at 180,000" in out3 and "compacts at 346,000" in out3 and "no contextWindow declared" in out3 and "结论：pinew 给 3 个模型设了压缩阈值" in out3 and FAKE not in out3, (out2[-200:], out3[-700:]))
+    rc4, out4 = w.pinew(a, "compact-at", "0.3m")
+    cur = sj(a)
+    ok("compact-at: another size updates only what pinew set (300k: reserve 748,576 / 100,000 / 66,000 for the 366k model), never the user's own value",
+       rc4 == 0 and cur["compaction"]["modelOverrides"][K1]["reserveTokens"] == 748576 and cur["compaction"]["modelOverrides"]["other/mid"] == {"keepRecentTokens": 30000, "reserveTokens": 100000}
+       and cur["compaction"]["modelOverrides"]["magpie/edge"] == {"reserveTokens": 66000} and cur["compaction"]["modelOverrides"]["other/own"] == {"reserveTokens": 900000}
+       and cur["compaction"]["reserveTokens"] == 20000, (rc4, out4[-400:], cur["compaction"]))
+    cur = sj(a)
+    cur["compaction"]["modelOverrides"][K2]["reserveTokens"] = 123456          # the user changes one value after pinew set it
+    (a / "settings.json").write_text(json.dumps(cur, indent=2) + "\n")
+    rc5, out5 = w.pinew(a, "compact-at", "off")
+    after = sj(a)
+    left = json.loads((a / ".pinew" / "compact.json").read_text())["set"] if (a / ".pinew" / "compact.json").exists() else None
+    want_left = json.loads(json.dumps(want0))
+    want_left["compaction"]["modelOverrides"][K2] = {"reserveTokens": 123456}
+    ok("compact-at off: removes what pinew wrote (and the entries that become empty), keeps a value the user changed afterwards and says so, keeps the user's own settings; the record keeps only that one",
+       rc5 == 0 and after == want_left and "keep (you changed reserveTokens to 123,456" in out5 and list((left or {})) == [K2] and "结论：已撤销" in out5 and "有 1 个你后来改过的值留着没动" in out5, (rc5, out5[-500:], after, left))
+    cur = sj(a)
+    cur["compaction"]["modelOverrides"].pop(K2)
+    (a / "settings.json").write_text(json.dumps(cur, indent=2) + "\n")
+    w.pinew(a, "compact-at", "off")
+    rc6, out6 = w.pinew(a, "compact-at", "off")
+    ok("compact-at off with nothing recorded says so and changes nothing; a settings.json that was only ever the user's own is back to exactly what it was (as JSON)",
+       rc6 == 0 and "has not set any compaction trigger" in out6 and sj(a) == want0 and not (a / ".pinew" / "compact.json").exists(), (rc6, out6[-300:], sj(a)))
+
+    errs = {}
+    for label, args in (("small", ["99k"]), ("word", ["banana"]), ("zero", ["0"]), ("neg", ["-5k"])):
+        errs[label] = w.pinew(a, "compact-at", *args)
+    b = mk("cmp-bad", settings={"compaction": 5})
+    errs["shape1"] = w.pinew(b, "compact-at", "350k")
+    b2 = mk("cmp-bad2", settings={"compaction": {"modelOverrides": []}})
+    errs["shape2"] = w.pinew(b2, "compact-at", "350k")
+    b3 = mk("cmp-bad3")
+    (b3 / "settings.json").write_text("{not json")
+    errs["json"] = w.pinew(b3, "compact-at", "350k")
+    b4 = mk("cmp-bad4", settings={"compaction": {"modelOverrides": {K1: 7}}})
+    errs["entry"] = w.pinew(b4, "compact-at", "350k")
+    b5 = w.agent("cmp-nomodels")
+    (b5 / "models.json").unlink()
+    rcn, outn = w.pinew(b5, "compact-at", "350k")
+    ok("compact-at: sizes under 100k, words, 0 and negative numbers are refused with the reason (exit 2); settings.json shapes pi would refuse (compaction not an object, modelOverrides a list, an entry that is a number, "
+       "not JSON) are refused and nothing is written; no models.json = nothing to set (exit 0)",
+       all(errs[k][0] == 2 for k in errs) and "too small" in errs["small"][1] and "cannot read" in errs["word"][1] and "\"compaction\" is not an object" in errs["shape1"][1]
+       and "modelOverrides is not an object" in errs["shape2"][1] and "not valid JSON" in errs["json"][1] and "is not an object" in errs["entry"][1]
+       and (b3 / "settings.json").read_text() == "{not json" and not (b / ".pinew").exists() and rcn == 0 and "No models are declared" in outn, ({k: v[0] for k, v in errs.items()}, outn[-200:]))
+
+    lo = mk("cmp-lowreserve", settings={"defaultProvider": "magpie", "compaction": {"reserveTokens": 1000}})
+    rcl, outl = w.pinew(lo, "compact-at", "350k", "--dry-run")
+    ok("compact-at: a trigger that would leave under 16,384 tokens below a model's window is not set (the user lowered the ordinary reserve to 1,000 here, so pi's own trigger for the 366k model is 365,000), "
+       "the 1M models still are",
+       rcl == 0 and "magpie/edge" in outl and "would leave under 16,384 tokens below the 366,000 window" in outl and outl.count("reserveTokens 698,576 (was unset)") == 2, (rcl, outl[-600:]))
+
+    c = mk("cmp-status")
+    rc1, st1 = w.pinew(c, "status")
+    w.pinew(c, "compact-at", "350k")
+    rc2, st2 = w.pinew(c, "status")
+    rc3, st3 = w.pinew(c, "status", "--json")
+    jd = json.loads(st3)
+    ok("compact-at: `status` hints at it while the big-window models sit at pi's default and says pinew set it afterwards (also in --json); doctor-free, read-only",
+       rc1 == 0 and "compaction   : pi's default (window - 16,384) on 3 model(s) with windows >= 400k" in st1 and "compaction   : pinew set the trigger on 3 model(s)" in st2
+       and jd["compact"] == {"models": 7, "set_by_pinew": 3, "late": 0, "enabled": True}, (st1[-300:], st2[-300:], jd.get("compact")))
+
+    # a real install, then compact-at, then undo of the install: the overrides and the record survive and `off` still works
+    d = mk("cmp-tx")
+    rc, out = w.pinew(d, "install")
+    w.pinew(d, "compact-at", "350k")
+    rc2, out2 = w.pinew(d, "undo")
+    survived = K1 in ov(d) and (d / ".pinew" / "compact.json").exists()
+    rc3, out3 = w.pinew(d, "compact-at", "off")
+    rc4, out4 = w.pinew(d, "install")
+    ok("compact-at: an install, then compact-at, then `undo` (of the install) leaves the overrides and the record alone, `off` still removes them, and a later install does not bring them back or complain",
+       rc == 0 and rc2 == 0 and survived and rc3 == 0 and K1 not in ov(d) and rc4 == 0 and K1 not in ov(d), (rc, rc2, survived, rc3, rc4, out2[-200:], out3[-200:]))
+
+    # ---- pi itself: the key pinew writes is the key pi reads (a model id with a slash), compaction happens in the middle of a run, the run carries on
+    def big_run(agent, n=12):
+        big = "head -c 45000 /dev/zero | tr '\\0' 'a'; echo"
+        steps = [dict(step(big), when_first_user_contains="go-big") for _ in range(n)]
+        w.set_script(steps, "all done")
+        urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/__reset" % w.port, method="POST"), timeout=5).read()
+        before = w.nlines()
+        p = subprocess.run([PI, "-p", "go-big please", "--mode", "json", "--no-session"], cwd=str(w.cwd), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
+                           env=dict(os.environ, PI_CODING_AGENT_DIR=str(agent), PI_OFFLINE="1"))
+        evs = []
+        for line in p.stdout.splitlines():
+            try:
+                evs.append(json.loads(line))
+            except ValueError:
+                pass
+        return p, evs, [r.get("body", r) for r in w.rows_since(before)]
+
+    def mock_agent(name):
+        e = w.agent(name)
+        m = json.loads((e / "models.json").read_text())
+        m["providers"]["magpie"]["models"][0].update(id=SLASH, contextWindow=1000000)
+        (e / "models.json").write_text(json.dumps(m))
+        s = sj(e)
+        s["defaultModel"] = SLASH
+        (e / "settings.json").write_text(json.dumps(s))
+        return e
+
+    e1, e2 = mock_agent("cmp-pi-control"), mock_agent("cmp-pi-100k")
+    rcs, outs = w.pinew(e2, "compact-at", "100k")
+    p0, ev0, rq0 = big_run(e1)
+    p1, ev1, rq1 = big_run(e2)
+    comp0 = [x for x in ev0 if "compaction" in str(x.get("type"))]
+    st1 = [x for x in ev1 if x.get("type") == "compaction_start"]
+    en1 = [x for x in ev1 if x.get("type") == "compaction_end"]
+    res = (en1[0].get("result") or {}) if en1 else {}
+    plain = [r for r in rq1 if not (r.get("tools") or [])]
+    last_text = lambda evs_: next((json.dumps(x["message"].get("content")) for x in reversed(evs_) if x.get("type") == "message_end" and (x.get("message") or {}).get("role") == "assistant"), "")
+    ok("pi + mock, a 1M-window model (id with a slash) and no override: 12 big tool results (about 136k tokens) never compact; 13 requests, the run ends with its final answer",
+       p0.returncode == 0 and not comp0 and len(rq0) == 13 and all((r.get("tools") or []) for r in rq0) and "all done" in last_text(ev0), (p0.returncode, comp0[:1], len(rq0)))
+    ok("pi + mock, the same run after `compact-at 100k`: pi compacts ONCE in the middle of the run (reason threshold, more than 100,000 tokens before, fewer after), asks the model for the summary in one request "
+       "without tools, carries on and ends with its final answer (rc 0)",
+       rcs == 0 and p1.returncode == 0 and len(st1) == 1 and len(en1) == 1 and st1[0].get("reason") == "threshold" and res.get("tokensBefore", 0) > 100000
+       and 0 < (res.get("estimatedTokensAfter") or 0) < 100000 and len(plain) == 1 and "all done" in last_text(ev1) and len(rq1) < len(rq0), (rcs, p1.returncode, len(st1), res.get("tokensBefore"), res.get("estimatedTokensAfter"), len(plain), len(rq1)))
+    w.pinew(e2, "compact-at", "off")
+    p2, ev2, rq2 = big_run(e2)
+    ok("pi + mock: after `compact-at off` the same run is the control again (no compaction)", p2.returncode == 0 and not [x for x in ev2 if "compaction" in str(x.get("type"))] and len(rq2) == 13, (p2.returncode, len(rq2)))
+
+
 @check("cc stats")
 def c_cc_stats(w):
     """tools/cc-stats.py: read-only, numbers only, for Claude Code transcripts. First synthetic transcripts with known answers (the record

@@ -6,11 +6,16 @@
   python3 tools/pinew.py update [--from auto|FILE.tar.gz|DIR] [--to X.Y.Z] [--dry-run]
   python3 tools/pinew.py undo [--all] [--dry-run]    revert the latest transaction (only what pinew itself did)
   python3 tools/pinew.py doctor                 read-only: `pi list` + the commands pi really loads (no model request)
+  python3 tools/pinew.py compact-at 350k|off|show   opt-in: let pi compact the conversation once the prompt passes this size (per model, see below)
 
 Rules inherited from tools/legacy/install_v1.py (rehearsed there with 95 fake-home scenarios + 201 kill points):
 plan first (--dry-run is read-only), journal before acting, atomic writes, read-back verification, never touch
 models.json / auth.json / sessions/ / files that are not ours, never delete a directory in the agent dir
 (it is also the root of pi's managed install), back up everything that is removed or replaced.
+
+`compact-at` is the one command that writes outside the install transactions: it merges `compaction.modelOverrides["provider/model"].reserveTokens`
+into settings.json for the models declared in models.json (reading only their id and contextWindow; keys and URLs are never read out), records what
+it wrote in .pinew/compact.json, and `compact-at off` removes exactly that and nothing else.
 
 What lives where: pi loads extensions/ prompts/ skills/ straight from the package (registered by path in
 settings.json "packages"), so those need no copy. AGENTS.md and settings.json are not package resources: they are
@@ -60,6 +65,9 @@ CARRY = ("bench/arena/configs", "bench/arena/runs")   # local data that lives in
 TMP_PREFIX = ".pinewtmp-"
 MANIFEST = "MANIFEST.json"
 UNDONE = "UNDONE"
+COMPACT_FILE = "compact.json"       # what `compact-at` wrote (kept next to the install state, outside its transactions)
+COMPACT_MIN = 100_000                # below this the prompt right after a compaction (about 45k) is too close to the trigger: it would compact again and again
+PI_RESERVE = 16384                   # pi's own default for compaction.reserveTokens (it compacts at contextWindow - reserve)
 
 
 class Stop(Exception):
@@ -908,6 +916,7 @@ def gather_status(ctx):
     d["transactions"] = [{"time": t["name"], "state": t["man"].get("state"), "undone": t["undone"], "pinew": t["man"].get("pinew"),
                           "ops": len(t["man"].get("ops", []))} for t in transactions(ctx)]
     d["installed_version"] = st.get("version")
+    d["compact"] = compact_summary(ctx)
     d["launchers"] = {n: ("ok" if (ctx.bin_dir / n).is_file() and sha_file(ctx.bin_dir / n) == h else "changed-or-missing")
                       for n, h in (st.get("launchers") or {}).items()}
     return d
@@ -943,6 +952,11 @@ def print_status(d):
         say("settings.json: %-24s %s" % (k, SETTING_WORDS[v]))
     if d.get("launchers"):
         say("launchers    : %s" % ", ".join("%s (%s)" % kv for kv in d["launchers"].items()))
+    c = d.get("compact") or {}
+    if c.get("set_by_pinew"):
+        say("compaction   : pinew set the trigger on %d model(s) (python3 pinew.py compact-at show)" % c["set_by_pinew"])
+    elif c.get("late"):
+        say("compaction   : pi's default (window - 16,384) on %d model(s) with windows >= 400k; `compact-at 350k` compacts earlier (opt-in, undoable)" % c["late"])
     for t in d["transactions"]:
         say("transaction  : %s  pinew %s  %s%s" % (t["time"], t["pinew"], t["state"], "  (undone)" if t["undone"] else ""))
     for p in d["problems"]:
@@ -1284,6 +1298,263 @@ def run_undo(ctx, args):
     return 0
 
 
+# ------------------------------------------------------------------------------------------------ compact-at
+def parse_threshold(text):
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([kKmM]?)\s*", text or "")
+    if not m:
+        raise Stop("compact-at: cannot read %r as a size. Use 350k, 350000, 0.5m, or the words `show` / `off`." % text)
+    n = int(round(float(m.group(1)) * {"": 1, "k": 1000, "m": 1000000}[m.group(2).lower()]))
+    if n < COMPACT_MIN:
+        raise Stop("compact-at: %s is too small. A conversation right after a compaction is about 45k tokens (system prompt, tools, the summary and the last 20k), so below "
+                   "%s pi would compact again and again. Use %s or more." % (fmt_n(n), fmt_n(COMPACT_MIN), fmt_k(COMPACT_MIN)))
+    return n
+
+
+def fmt_n(n):
+    return "{:,}".format(n)
+
+
+def fmt_k(n):
+    return ("%gm" % (n / 1000000.0)) if n >= 1000000 and n % 100000 == 0 else ("%gk" % (n / 1000.0))
+
+
+def model_windows(ctx):
+    """[("provider/id", contextWindow or None)] from <agent>/models.json, in file order. Only ids and windows are read out of it."""
+    f = ctx.agent / "models.json"
+    if not f.is_file():
+        return []
+    obj = parse_json_file(f, "models.json")
+    out, seen = [], set()
+    provs = obj.get("providers")
+    for pname, prov in (provs.items() if isinstance(provs, dict) else []):
+        for m in (prov.get("models") if isinstance(prov, dict) and isinstance(prov.get("models"), list) else []):
+            if not isinstance(m, dict) or not isinstance(m.get("id"), str) or not m["id"]:
+                continue
+            key = "%s/%s" % (pname, m["id"])
+            w = m.get("contextWindow")
+            if isinstance(w, float) and w.is_integer():
+                w = int(w)
+            if key not in seen:
+                seen.add(key)
+                out.append((key, w if isinstance(w, int) and not isinstance(w, bool) and w > 0 else None))
+    return out
+
+
+def compact_record(ctx):
+    f = ctx.state_dir / COMPACT_FILE
+    if f.is_file():
+        try:
+            r = json.loads(f.read_text(encoding="utf-8"))
+            if isinstance(r, dict) and isinstance(r.get("set"), dict):
+                return r
+        except ValueError:
+            pass
+    return {"schema": 1, "set": {}}
+
+
+def compact_settings(ctx):
+    """-> (settings object, compaction.modelOverrides dict or {}, enabled flag). Stops when the shapes are not what pi itself accepts."""
+    if ctx.settings.is_symlink():
+        raise Stop("%s is a symlink; pinew does not touch links, handle it first" % ctx.settings)
+    cur = parse_json_file(ctx.settings, "settings.json") if ctx.settings.is_file() else {}
+    comp = cur.get("compaction")
+    if comp is not None and not isinstance(comp, dict):
+        raise Stop("settings.json: \"compaction\" is not an object; pi would refuse it too. Fix it first.")
+    ov = (comp or {}).get("modelOverrides")
+    if ov is not None and not isinstance(ov, dict):
+        raise Stop("settings.json: compaction.modelOverrides is not an object; pi would refuse it too. Fix it first.")
+    return cur, (ov or {}), (comp or {}).get("enabled") is not False
+
+
+def compact_rows(ctx, threshold):
+    """Read-only: what compact-at <threshold> would do to every model in models.json. Row: key, window, reserve, now (current reserveTokens override), by, action, why."""
+    cur, ov, _ = compact_settings(ctx)
+    rec = compact_record(ctx)["set"]
+    ordinary = ((cur.get("compaction") or {}).get("reserveTokens"))
+    base_reserve = ordinary if isinstance(ordinary, int) and not isinstance(ordinary, bool) and ordinary >= 0 else PI_RESERVE
+    rows = []
+    for key, win in model_windows(ctx):
+        e = ov.get(key)
+        if e is not None and not isinstance(e, dict):
+            raise Stop("settings.json: compaction.modelOverrides[\"%s\"] is not an object; pi would refuse it too. Fix it first." % key)
+        now = (e or {}).get("reserveTokens")
+        row = {"key": key, "window": win, "now": now, "by": None, "reserve": None, "action": None, "why": ""}
+        if isinstance(now, int) and not isinstance(now, bool):
+            row["by"] = "pinew" if (rec.get(key) or {}).get("reserveTokens") == now else "you"
+        if win is None:
+            row.update(action="skip", why="no contextWindow in models.json (pi assumes a small default; its own trigger applies)")
+        else:
+            row["reserve"] = win - threshold
+            trig = win - (now if isinstance(now, int) and not isinstance(now, bool) else base_reserve)
+            if win - base_reserve <= threshold and row["by"] is None:
+                row.update(action="skip", why="pi already compacts at %s (window %s), not later than %s" % (fmt_n(win - base_reserve), fmt_n(win), fmt_n(threshold)))
+            elif row["reserve"] < PI_RESERVE and row["by"] is None:
+                row.update(action="skip", why="a trigger at %s would leave under %s tokens below the %s window (room for the answer and one more tool result)" % (fmt_n(threshold), fmt_n(PI_RESERVE), fmt_n(win)))
+            elif row["by"] == "you":
+                row.update(action="keep", why="you set reserveTokens %s yourself (compacts at %s); left as it is" % (fmt_n(now), fmt_n(trig)))
+            elif row["by"] == "pinew" and now == row["reserve"]:
+                row.update(action="same", why="already set")
+            else:
+                row["action"] = "set"
+        rows.append(row)
+    return rows
+
+
+def show_compact_rows(rows, threshold):
+    w = max([len(r["key"]) for r in rows] + [5])
+    for r in rows:
+        win = fmt_n(r["window"]) if r["window"] else "?"
+        if r["action"] == "set":
+            what = "reserveTokens %s (was %s)" % (fmt_n(r["reserve"]), fmt_n(r["now"]) if r["now"] is not None else "unset")
+            say("  %-*s  window %-10s  -> compacts at %s: %s" % (w, r["key"], win, fmt_n(threshold), what))
+        else:
+            say("  %-*s  window %-10s  %s: %s" % (w, r["key"], win, r["action"], r["why"]))
+
+
+def write_compact(ctx, obj, rec):
+    if ctx.settings.is_file():
+        bk = ctx.state_dir / "backups" / ("settings-before-compact-%s.json" % time.strftime("%Y%m%d-%H%M%S"))
+        if not bk.exists():
+            copy_atomic(ctx.settings, bk)
+    write_atomic(ctx.settings, settings_bytes(obj), like=ctx.settings if ctx.settings.is_file() else None)
+    if rec["set"]:
+        write_atomic(ctx.state_dir / COMPACT_FILE, settings_bytes(rec))
+    elif (ctx.state_dir / COMPACT_FILE).exists():
+        (ctx.state_dir / COMPACT_FILE).unlink()
+    back = parse_json_file(ctx.settings, "settings.json")
+    if back != obj:
+        raise Stop("read-back check FAILED: settings.json is not what pinew wrote. The copy from before is in %s" % (ctx.state_dir / "backups"))
+
+
+def compact_set(ctx, threshold, dry):
+    models = model_windows(ctx)
+    say("agent: %s" % ctx.agent)
+    if not models:
+        say("No models are declared in %s: pi uses its own windows and defaults, nothing to set." % (ctx.agent / "models.json"))
+        say("结论：models.json 里没有模型，没有可设置的东西（pi 自带模型按它自己的默认压缩）。")
+        return 0
+    rows = compact_rows(ctx, threshold)
+    cur, ov, enabled = compact_settings(ctx)
+    say("auto-compaction: when a model's prompt passes %s tokens pi summarises the older part once and the task carries on (pi's default is window - %s)" % (fmt_n(threshold), fmt_n(PI_RESERVE)))
+    show_compact_rows(rows, threshold)
+    if not enabled:
+        say("NOTE: settings.json has compaction.enabled = false, so pi will not compact on its own whatever is set here.")
+    todo = [r for r in rows if r["action"] == "set"]
+    if not todo:
+        same = [r for r in rows if r["action"] in ("same",)]
+        say("\nNothing to change.")
+        say("结论：没有要改的%s。" % ("（%d 个模型已经是这个阈值）" % len(same) if same else ""))
+        return 0
+    if dry:
+        say("\n(--dry-run: nothing was changed. Run again without --dry-run to apply.)")
+        say("结论：这是 --dry-run，什么都没改；上面是会设置的模型，确认后去掉 --dry-run 再跑。")
+        return 0
+    rec = compact_record(ctx)
+    rec.update(schema=1, threshold=threshold)
+    obj = json.loads(json.dumps(cur))
+    for r in todo:
+        e = obj.setdefault("compaction", {}).setdefault("modelOverrides", {}).setdefault(r["key"], {})
+        e["reserveTokens"] = r["reserve"]
+        rec["set"][r["key"]] = {"window": r["window"], "reserveTokens": r["reserve"]}
+    write_compact(ctx, obj, rec)
+    say("\nDone: %d model(s) set, settings.json read back and matches (models.json untouched)." % len(todo))
+    say("结论：已设好 %d 个模型：上下文超过 %s 时 pi 自动压缩一次、然后接着干。撤销：python3 %s compact-at off。重开正在跑的 pi 才生效。" % (len(todo), fmt_k(threshold), SELF))
+    return 0
+
+
+def compact_off(ctx, dry):
+    rec = compact_record(ctx)
+    if not rec["set"]:
+        say("pinew has not set any compaction trigger here (no %s); nothing to remove." % (ctx.state_dir / COMPACT_FILE))
+        say("结论：pinew 没设过压缩阈值，没有要撤销的。")
+        return 0
+    cur, ov, _ = compact_settings(ctx)
+    obj = json.loads(json.dumps(cur))
+    left = {}
+    for key, was in sorted(rec["set"].items()):
+        e = ((obj.get("compaction") or {}).get("modelOverrides") or {}).get(key)
+        if not isinstance(e, dict) or "reserveTokens" not in e:
+            say("  %s: already gone" % key)
+        elif e["reserveTokens"] != was.get("reserveTokens"):
+            say("  %s: keep (you changed reserveTokens to %s after pinew set %s)" % (key, fmt_n(e["reserveTokens"]) if isinstance(e["reserveTokens"], int) else e["reserveTokens"], fmt_n(was.get("reserveTokens") or 0)))
+            left[key] = was
+        else:
+            say("  %s: remove reserveTokens %s" % (key, fmt_n(was["reserveTokens"])))
+            del e["reserveTokens"]
+            if not e:
+                del obj["compaction"]["modelOverrides"][key]
+    comp = obj.get("compaction")
+    if isinstance(comp, dict):
+        if isinstance(comp.get("modelOverrides"), dict) and not comp["modelOverrides"]:
+            del comp["modelOverrides"]
+        if not comp:
+            del obj["compaction"]
+    if dry:
+        say("\n(--dry-run: nothing was changed.)")
+        say("结论：这是 --dry-run，什么都没改。")
+        return 0
+    rec["set"] = left
+    write_compact(ctx, obj, rec)
+    say("\nDone: settings.json read back and matches.")
+    say("结论：已撤销，pi 回到自己的默认压缩点（窗口减 16,384）%s。重开正在跑的 pi 才生效。" % ("；有 %d 个你后来改过的值留着没动" % len(left) if left else ""))
+    return 0
+
+
+def compact_summary(ctx):
+    """For `status`: {"models": n, "set_by_pinew": n, "late": n (windows >= 400k left at pi's default trigger), "enabled": bool}; never raises."""
+    try:
+        models = model_windows(ctx)
+        cur, ov, enabled = compact_settings(ctx)
+    except Stop:
+        return {"models": 0, "set_by_pinew": 0, "late": 0, "enabled": True, "unreadable": True}
+    rec = compact_record(ctx)["set"]
+    out = {"models": len(models), "set_by_pinew": 0, "late": 0, "enabled": enabled}
+    for key, win in models:
+        e = ov.get(key)
+        now = e.get("reserveTokens") if isinstance(e, dict) else None
+        if isinstance(now, int) and not isinstance(now, bool):
+            out["set_by_pinew"] += 1 if (rec.get(key) or {}).get("reserveTokens") == now else 0
+        elif win and win >= 400000:
+            out["late"] += 1
+    return out
+
+
+def compact_show(ctx):
+    models = model_windows(ctx)
+    cur, ov, enabled = compact_settings(ctx)
+    rec = compact_record(ctx)
+    ordinary = (cur.get("compaction") or {}).get("reserveTokens")
+    base = ordinary if isinstance(ordinary, int) and not isinstance(ordinary, bool) and ordinary >= 0 else PI_RESERVE
+    say("agent: %s" % ctx.agent)
+    if not models:
+        say("No models are declared in %s; nothing to show." % (ctx.agent / "models.json"))
+        say("结论：models.json 里没有模型；pi 自带模型按它自己的默认压缩。")
+        return 0
+    n_set = n_late = 0
+    for key, win in models:
+        e = ov.get(key)
+        now = e.get("reserveTokens") if isinstance(e, dict) else None
+        now = now if isinstance(now, int) and not isinstance(now, bool) else None
+        if win is None:
+            say("  %-40s no contextWindow declared" % key)
+            continue
+        reserve = now if now is not None else base
+        by = "" if now is None else ("  (set by pinew)" if (rec["set"].get(key) or {}).get("reserveTokens") == now else "  (set by you)")
+        say(("  %-40s window %-10s compacts at %-10s%s" % (key, fmt_n(win), fmt_n(max(win - reserve, 0)), by)).rstrip())
+        n_set += 1 if by.startswith("  (set by pinew") else 0
+        n_late += 1 if now is None and win >= 400000 else 0
+    if not enabled:
+        say("NOTE: compaction.enabled is false: pi does not compact on its own.")
+    if n_set:
+        zh = "pinew 给 %d 个模型设了压缩阈值（撤销：compact-at off）。" % n_set
+    elif n_late:
+        zh = "%d 个模型窗口很大（>= 400k），pi 默认要到快满才压缩；想早点压缩：compact-at 350k（可撤销）。" % n_late
+    else:
+        zh = "没有窗口特别大的模型，pi 的默认压缩点够用。"
+    say("结论：" + zh)
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="pinew.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("--dest", help="pi agent dir (default: $PI_CODING_AGENT_DIR or ~/.pi/agent)")
@@ -1308,6 +1579,9 @@ def main(argv=None):
     p.add_argument("--all", action="store_true")
     p.add_argument("--dry-run", action="store_true")
     sub.add_parser("doctor", help="read-only: pi list + loaded commands")
+    p = sub.add_parser("compact-at", help="opt-in: auto-compact once the prompt passes this size (350k | 350000 | off | show)")
+    p.add_argument("value", nargs="?", default="show")
+    p.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -1330,6 +1604,13 @@ def main(argv=None):
             return cmd_update(ctx, args)
         if args.cmd == "undo":
             return run_undo(ctx, args)
+        if args.cmd == "compact-at":
+            v = (args.value or "show").strip()
+            if v.lower() == "show":
+                return compact_show(ctx)
+            if v.lower() == "off":
+                return compact_off(ctx, args.dry_run)
+            return compact_set(ctx, parse_threshold(v), args.dry_run)
         if args.cmd == "doctor":
             problems = doctor(ctx)
             say("doctor     : %s" % ("all good" if not problems else "%d problem(s)" % len(problems)))

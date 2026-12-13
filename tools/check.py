@@ -2177,10 +2177,10 @@ def c_compact_check(w):
     tmpd = w.dir / "cck-tmp"
     tmpd.mkdir()
 
-    def run(*args, final=None, keep=False):
+    def run(*args, final=None, keep=False, agent=None):
         w.set_script(steps, final if final is not None else ", ".join(words))
         urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/__reset" % w.port, method="POST"), timeout=5).read()
-        return subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--seed", "1", "--timeout", "90"] + list(args) + (["--keep"] if keep else []), capture_output=True, text=True, timeout=200,
+        return subprocess.run([sys.executable, tool, "--agent-dir", str(agent or a), "--seed", "1", "--timeout", "90"] + list(args) + (["--keep"] if keep else []), capture_output=True, text=True, timeout=200,
                               env=dict(os.environ, TMPDIR=str(tmpd)))
 
     t0 = w.tree(a)
@@ -2209,6 +2209,28 @@ def c_compact_check(w):
        bool(kept) and inside["settings"].get("compaction", {}).get("modelOverrides") == {"magpie/MiniMax-M3.1-Flash": {"reserveTokens": 180000, "keepRecentTokens": 3000}}
        and inside["settings"].get("defaultProvider") == "magpie" and inside["settings"].get("defaultModel") == "MiniMax-M3.1-Flash" and inside["models_is_link"] and inside["no_key_anywhere"]
        and [x[0] for x in inside["files"]] == ["CODEWORD: " + x for x in words] and all(32000 <= x[1] < 33500 for x in inside["files"]) and "kept: " in r.stdout, (kept, inside))
+    for k in kept:
+        shutil.rmtree(k, ignore_errors=True)
+    # the user's gateway declares its model as `minimax-code/MiniMax-M3.1-Flash` under provider `magpie` (FACTS M3): the id itself holds a slash
+    sa = w.agent("cck-slash")
+    mj = json.loads((sa / "models.json").read_text())
+    for prov in mj["providers"].values():
+        prov["apiKey"] = FAKE
+        for mm in prov["models"]:
+            if mm["id"] == "MiniMax-M3.1-Flash":
+                mm["id"] = "minimax-code/MiniMax-M3.1-Flash"
+    (sa / "models.json").write_text(json.dumps(mj))
+    sst = json.loads((sa / "settings.json").read_text())
+    sst["defaultModel"] = "minimax-code/MiniMax-M3.1-Flash"
+    (sa / "settings.json").write_text(json.dumps(sst))
+    r = run(agent=sa, keep=True)
+    kept = sorted(tmpd.glob("pinew-compact-check-*"))
+    slash_settings = json.loads((kept[0] / "agent" / "settings.json").read_text()) if kept else {}
+    ok("compact-check: a model id that holds a slash (your gateway's magpie/minimax-code/MiniMax-M3.1-Flash) works the same: the default comes from settings.json, "
+       "the override key is provider/id, the run passes",
+       r.returncode == 0 and "magpie/minimax-code/MiniMax-M3.1-Flash" in r.stdout and "VERDICT PASS" in r.stdout
+       and slash_settings.get("compaction", {}).get("modelOverrides") == {"magpie/minimax-code/MiniMax-M3.1-Flash": {"reserveTokens": 180000, "keepRecentTokens": 3000}}
+       and slash_settings.get("defaultModel") == "minimax-code/MiniMax-M3.1-Flash" and slash_settings.get("defaultProvider") == "magpie", (r.returncode, r.stdout[:400], slash_settings))
     for k in kept:
         shutil.rmtree(k, ignore_errors=True)
 

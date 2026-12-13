@@ -2125,6 +2125,33 @@ def c_compaction(w):
        "without tools, carries on and ends with its final answer (rc 0)",
        rcs == 0 and p1.returncode == 0 and len(st1) == 1 and len(en1) == 1 and st1[0].get("reason") == "threshold" and res.get("tokensBefore", 0) > 100000
        and 0 < (res.get("estimatedTokensAfter") or 0) < 100000 and len(plain) == 1 and "all done" in last_text(ev1) and len(rq1) < len(rq0), (rcs, p1.returncode, len(st1), res.get("tokensBefore"), res.get("estimatedTokensAfter"), len(plain), len(rq1)))
+    # ---- the two together (pinew installed): a compaction in the middle of a run must NOT reset the run's budget, or a runaway that keeps compacting would never be stopped
+    e3 = mock_agent("cmp-pi-budget")
+    w.pinew(e3, "install")
+    w.pinew(e3, "compact-at", "100k")
+    pb = w.dir / "proj-cmp-budget"
+    (pb / ".pi").mkdir(parents=True)
+    (pb / ".pi" / "budget.json").write_text(json.dumps({"profiles": {"long": {"softTurns": 8, "hardTurns": 16}}}))
+    big = "head -c 45000 /dev/zero | tr '\\0' 'a'; echo"
+    alts = [[dict(step(big), when_first_user_contains="go-big"), dict(step("true"), when_first_user_contains="compacted into the following summary")] for _ in range(60)]
+    w.set_script(alts, "all done")
+    urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/__reset" % w.port, method="POST"), timeout=5).read()
+    before = w.nlines()
+    p3 = subprocess.run([PI, "-p", "go-big please", "--mode", "json", "--no-session"], cwd=str(pb), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
+                        env=dict(os.environ, PI_CODING_AGENT_DIR=str(e3), PI_OFFLINE="1"))
+    rq3 = [r.get("body", r) for r in w.rows_since(before)]
+    ev3 = []
+    for line in p3.stdout.splitlines():
+        try:
+            ev3.append(json.loads(line))
+        except ValueError:
+            pass
+    main3 = [r for r in rq3 if (r.get("tools") or [])]
+    ok("pinew budget + compaction: a run that compacts once at 100k and keeps calling tools is still stopped by the budget at its 16th model call (the tally is not reset by the compaction): "
+       "one summary request, one compaction, the check-in came once, the stop is reported",
+       len([x for x in ev3 if x.get("type") == "compaction_end"]) == 1 and len(main3) == 16 and len(rq3) == 17 and "stopped this run (" in p3.stderr and "16 model calls" in p3.stderr
+       and sum(1 for r in main3 if "[budget-guard] Check-in" in json.dumps(r.get("messages"))) >= 1 and json.dumps(main3[-1].get("messages")).count("Check-in: this task has used") == 1,
+       (p3.returncode, len([x for x in ev3 if x.get("type") == "compaction_end"]), len(main3), len(rq3), p3.stderr[-200:]))
     w.pinew(e2, "compact-at", "off")
     p2, ev2, rq2 = big_run(e2)
     ok("pi + mock: after `compact-at off` the same run is the control again (no compaction)", p2.returncode == 0 and not [x for x in ev2 if "compaction" in str(x.get("type"))] and len(rq2) == 13, (p2.returncode, len(rq2)))

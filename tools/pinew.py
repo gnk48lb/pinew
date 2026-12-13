@@ -1071,36 +1071,41 @@ def safe_extract_tar(src, dest):
 
 
 def stage_source(src):
-    """src: a directory, a .tar.gz or a .zip. Returns (root dir, temp dir to delete or None)."""
+    """src: a directory, a .tar.gz or a .zip. Returns (root dir, temp dir to delete or None). An archive that is refused leaves no temp folder behind."""
     src = Path(src).expanduser()
-    if src.is_dir():
-        root, tmp = src, None
-    elif src.is_file():
-        tmp = Path(tempfile.mkdtemp(prefix="pinew-incoming-"))
-        if src.name.endswith(".zip"):
-            with zipfile.ZipFile(str(src)) as z:
-                z.extractall(str(tmp))
-        else:
-            safe_extract_tar(src, tmp)
-        root = tmp
-        if not (root / "package.json").is_file():
-            kids = [k for k in tmp.iterdir() if k.is_dir() and (k / "package.json").is_file()]
-            if len(kids) != 1:
-                shutil.rmtree(str(tmp), ignore_errors=True)
-                raise Stop("%s does not contain one pinew repository folder" % src)
-            root = kids[0]
-    else:
-        raise Stop("no such file or folder: %s" % src)
-    if not is_pinew_repo(root):
-        raise Stop("%s is not a pinew repository (package.json name must be 'pinew')" % root)
-    for need in ("tools/pinew.py", BASELINE, "config/AGENTS.md", "config/settings.json", "config/presets.json"):
-        if not (root / need).is_file():
-            raise Stop("the new pinew is incomplete: %s is missing" % need)
+    tmp = None
     try:
-        compile((root / "tools" / "pinew.py").read_text(encoding="utf-8"), "pinew.py", "exec")
-    except SyntaxError as e:
-        raise Stop("the new tools/pinew.py does not even parse: %s" % e)
-    return root, tmp
+        if src.is_dir():
+            root = src
+        elif src.is_file():
+            tmp = Path(tempfile.mkdtemp(prefix="pinew-incoming-"))
+            if src.name.endswith(".zip"):
+                with zipfile.ZipFile(str(src)) as z:
+                    z.extractall(str(tmp))
+            else:
+                safe_extract_tar(src, tmp)
+            root = tmp
+            if not (root / "package.json").is_file():
+                kids = [k for k in tmp.iterdir() if k.is_dir() and (k / "package.json").is_file()]
+                if len(kids) != 1:
+                    raise Stop("%s does not contain one pinew repository folder" % src)
+                root = kids[0]
+        else:
+            raise Stop("no such file or folder: %s" % src)
+        if not is_pinew_repo(root):
+            raise Stop("%s is not a pinew repository (package.json name must be 'pinew')" % root)
+        for need in ("tools/pinew.py", BASELINE, "config/AGENTS.md", "config/settings.json", "config/presets.json"):
+            if not (root / need).is_file():
+                raise Stop("the new pinew is incomplete: %s is missing" % need)
+        try:
+            compile((root / "tools" / "pinew.py").read_text(encoding="utf-8"), "pinew.py", "exec")
+        except SyntaxError as e:
+            raise Stop("the new tools/pinew.py does not even parse: %s" % e)
+        return root, tmp
+    except BaseException:
+        if tmp:
+            shutil.rmtree(str(tmp), ignore_errors=True)
+        raise
 
 
 def version_tuple(v):

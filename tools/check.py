@@ -2988,6 +2988,28 @@ def c_inst_update(w):
         tf.addfile(info)
     rc, out = w.pinew(a, "update", "--from", str(bad), repo=inst)
     ok("installer/update: an archive with a path escaping its folder is refused", rc == 2 and "unsafe" in out, out[-300:])
+    # a refused archive must not leave its temp folder behind (one empty pinew-incoming-* per refusal piled up in /tmp before v2.1.2)
+    tdir = w.dir / "tmp-refused"
+    tdir.mkdir()
+    empty = w.dir / "empty.tar.gz"
+    with tarfile.open(str(empty), "w:gz") as tf:
+        info = tarfile.TarInfo("readme.txt")
+        info.size = 0
+        tf.addfile(info)
+    notpinew = w.dir / "notpinew.tar.gz"
+    src = w.dir / "notpinew-src"
+    src.mkdir()
+    (src / "package.json").write_text('{"name": "something-else", "version": "1.0.0"}')
+    with tarfile.open(str(notpinew), "w:gz") as tf:
+        tf.add(str(src), arcname="notpinew")
+    garbage = w.dir / "garbage.tar.gz"
+    garbage.write_bytes(b"this is not an archive")
+    outs = {}
+    for label, f in (("unsafe path", bad), ("no pinew folder", empty), ("not pinew", notpinew), ("not an archive", garbage)):
+        rc, out = w.pinew(a, "update", "--from", str(f), repo=inst, env={"TMPDIR": str(tdir)})
+        outs[label] = (rc, out[-160:])
+    ok("installer/update: every kind of refused archive (unsafe path, no pinew folder, not a pinew repository, not an archive) is refused and leaves no temp folder behind",
+       all(v[0] != 0 for v in outs.values()) and not list(tdir.glob("pinew-incoming-*")), (outs, [x.name for x in tdir.iterdir()]))
 
 
 def git_env():

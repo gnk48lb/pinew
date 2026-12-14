@@ -5,6 +5,7 @@
     python3 tools/check.py             # PASS / FAIL lines; exit code = number of FAILs
     python3 tools/check.py --only installer      # only the checks whose name contains the text
     python3 tools/check.py --update-golden       # accept an INTENDED change of the model-facing request (declare it in CHANGELOG!)
+    python3 tools/check.py --release             # the whole gate + release bookkeeping: the CHANGELOG top entry must name this checkout's payload fingerprint
 
 What it proves (all against pi 1.5.0 + dev/mock_gw.py; the mock is NOT the real gateway, token numbers are 4-chars-per-token
 estimates and only good for comparing two runs of this very check):
@@ -44,6 +45,7 @@ LEVEL_BUDGET = {"low": 2048, "medium": 8192, "high": 16384}   # budget_tokens pi
 RESULTS = []
 FAILED = []   # (name, detail) of every red check, printed again at the very end so that `| tail` can never cut the only red line off
 CHECKS = []
+RELEASE = False   # --release: also check the release bookkeeping (see the hygiene group)
 
 
 def ok(name, cond, detail=""):
@@ -601,6 +603,23 @@ def c_undo(w):
     finally:
         r.close()
 
+    # unattended use (docs/USAGE.md): a print-mode run (pi -p, session kept) is undone later from a resumed session (pi --continue, /undo)
+    R = mkrepo(w, "u-headless")
+    p, rows = w.pi(a, [], prompt="edit a and add made", steps=[step("echo changed > a.txt; echo new > made.txt")], cwd=R, keep_session=True, final="Done.")
+    changed = (R / "a.txt").read_text() == "changed\n" and (R / "made.txt").exists()
+    w.set_script([])
+    rr = Rpc.__new__(Rpc)                                  # Rpc() always passes --no-session; this one must load the session the print-mode run saved
+    rr.p = subprocess.Popen([PI, "--mode", "rpc", "--continue"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=str(R),
+                            env=dict(os.environ, PI_CODING_AGENT_DIR=str(a), PI_OFFLINE="1"))
+    rr.n = 0
+    try:
+        ev = rr.prompt("/undo")
+    finally:
+        rr.close()
+    ok("undo: a print-mode run (pi -p, session saved) can be undone from a resumed session (pi --continue, then /undo): file restored, new file removed",
+       changed and (R / "a.txt").read_text() == "one\n" and not (R / "made.txt").exists() and any("已撤销" in n for n in notes(ev)), (notes(ev), files(R)))
+    shutil.rmtree(str(a / "sessions"), ignore_errors=True)  # pi's own session files are not part of anything a later check compares
+
 
 @check("undo: big repo")
 def c_undo_big(w):
@@ -668,6 +687,27 @@ def c_cost(w):
         ok("cost: PINEW_COST_LINE=off removes the line", not statuses(r.prompt("hi"), "pinew-cost"))
     finally:
         r.close()
+
+    # print mode (pi -p): no status bar, so the totals go to stderr once at the end of the run
+    p, rows = w.pi(a, [], prompt="do two things", steps=[step("echo one"), step("echo two")])
+    evs = []
+    for line in p.stdout.splitlines():
+        try:
+            evs.append(json.loads(line))
+        except ValueError:
+            pass
+    us = [e["message"]["usage"] for e in evs if e.get("type") == "message_end" and (e.get("message") or {}).get("role") == "assistant" and e["message"].get("usage")]
+    cl = [x for x in p.stderr.splitlines() if x.startswith("[cost] ")]
+    m = re.fullmatch(r"\[cost\] (\d+) requests, (\d+s|\d+m\d\ds), cache hit (\d+)%, input ([0-9]+\.[0-9])k, output ([0-9]+\.[0-9])k, cost \$([0-9.]+)", cl[0]) if len(cl) == 1 else None
+    if m and us:
+        pt = sum(u["input"] + u["cacheRead"] + u["cacheWrite"] for u in us)
+        ok("cost (print mode): ONE stderr line at the end carries the request count, cache-hit share, tokens (always one decimal, in k) and cost exactly as pi reported them",
+           int(m.group(1)) == len(us) == 3 and int(m.group(3)) == round(100 * sum(u["cacheRead"] for u in us) / pt) and float(m.group(4)) == round(pt / 1000, 1)
+           and float(m.group(5)) == round(sum(u["output"] for u in us) / 1000, 1) and abs(float(m.group(6)) - sum(u["cost"]["total"] for u in us)) < 5e-5, cl)
+    else:
+        ok("cost (print mode): the stderr line has the documented shape", False, (cl, p.stderr[-300:], len(us)))
+    p, rows = w.pi(a, [], prompt="hi", steps=[], env={"PINEW_COST_LINE": "off"})
+    ok("cost (print mode): PINEW_COST_LINE=off writes nothing to stderr", "[cost]" not in p.stderr, p.stderr[-200:])
 
 
 @check("plan")
@@ -784,6 +824,46 @@ def c_verify(w):
     ok("verify: a command from .pi/verify.json is not run without confirmation (no UI -> needs PINEW_VERIFY_TRUST=1)", not (d / "verify.log").exists() and len(rows) == 2, len(rows))
     p, rows = w.pi(a, ["--verify"], prompt="change", steps=[step("echo changed > state.txt")], cwd=d, env={"PINEW_VERIFY_TRUST": "1"})
     ok("verify: ... with PINEW_VERIFY_TRUST=1 it runs (print mode, --verify flag)", (d / "verify.log").exists() and (d / "verify.log").read_text().count("run") == 1, len(rows))
+
+    # print mode has no UI and pi's notify() does nothing there: every outcome must be on stderr, or "the check failed twice" would be invisible
+    def vlines(p):
+        return [x for x in p.stderr.splitlines() if x.startswith("[verify] ")]
+
+    def jsonfile(d, cmd):
+        (d / ".pi").mkdir()
+        (d / ".pi" / "verify.json").write_text(json.dumps({"cmd": cmd}))
+
+    trust = {"PINEW_VERIFY_TRUST": "1"}
+    d = mk("v7a")
+    jsonfile(d, "echo run >> verify.log; true")
+    p, rows = w.pi(a, ["--verify"], prompt="change", steps=[step("echo changed > state.txt")], cwd=d)
+    vl = vlines(p)
+    ok("verify (print mode): without PINEW_VERIFY_TRUST=1 stderr says at the start, and again when it would have run, that the check will NOT run (a silent skip reads as success)",
+       len(vl) == 2 and "will NOT run" in vl[0] and "PINEW_VERIFY_TRUST=1" in vl[0] and vl[1].startswith("[verify] check NOT RUN") and "PINEW_VERIFY_TRUST=1" in vl[1]
+       and not (d / "verify.log").exists() and len(rows) == 2, vl)
+    d = mk("v7b")
+    jsonfile(d, "echo run >> verify.log; true")
+    p, rows = w.pi(a, ["--verify"], prompt="change", steps=[step("echo changed > state.txt")], cwd=d, env=trust)
+    vl = vlines(p)
+    ok("verify (print mode): a passing check is reported on stderr (on, passed), and costs no extra request",
+       len(vl) == 2 and vl[0] == "[verify] on: will run after file changes: echo run >> verify.log; true" and vl[1] == "[verify] passed: echo run >> verify.log; true" and len(rows) == 2, vl)
+    d = mk("v7c")
+    jsonfile(d, "echo run >> verify.log; echo 'FAILED tests/test_x.py::test_y - AssertionError' >&2; false")
+    p, rows = w.pi(a, ["--verify"], prompt="change", cwd=d, env=trust,
+                   steps=[step("echo broken > state.txt"), dict(step("echo try1 >> state.txt"), when_last_user_contains="pinew verify"), dict(step("echo try2 >> state.txt"), when_last_user_contains="pinew verify")])
+    vl = vlines(p)
+    ok("verify (print mode): a check that never passes is reported round by round, then as STILL FAILING with the last lines of its output",
+       len(vl) == 4 and "failed (exit 1), round 1/2: output handed back" in vl[1] and "failed (exit 1), round 2/2: output handed back" in vl[2]
+       and vl[3].startswith("[verify] STILL FAILING (exit 1) after 2 fix round(s), stopped;") and "Last output: FAILED tests/test_x.py::test_y - AssertionError. Command:" in vl[3]
+       and len(rows) == 6 and (d / "verify.log").read_text().count("run") == 3, vl)
+    d = mk("v7d")
+    jsonfile(d, "echo run >> verify.log; false")
+    p, rows = w.pi(a, ["--verify"], prompt="look", steps=[step("ls")], cwd=d, env=trust)
+    vl = vlines(p)
+    ok("verify (print mode): a message that only read things says nothing beyond the start line; with --verify off there is no [verify] line at all",
+       len(vl) == 1 and vl[0].startswith("[verify] on:") and not (d / "verify.log").exists(), vl)
+    p, rows = w.pi(a, [], prompt="change", steps=[step("echo changed > state.txt")], cwd=d, env=trust)
+    ok("verify (print mode): without --verify stderr has no [verify] line", not vlines(p) and not (d / "verify.log").exists(), vlines(p))
 
     d = mk("v8")
     r = Rpc(a, d)
@@ -2926,6 +3006,11 @@ def c_hygiene(w):
     cl = (REPO / "CHANGELOG.md").read_text()
     m = re.search(r"^## \[(\d+\.\d+\.\d+)\][^\n]*\n(.*?)(?=^## \[|\Z)", cl, re.S | re.M)
     ok("hygiene: CHANGELOG top entry = package.json version (%s) and states `prefix:`" % ver, bool(m) and m.group(1) == ver and "prefix:" in m.group(2))
+    if RELEASE:
+        # v2.1.0 and v2.1.1 were released with a fingerprint written down BEFORE the last edit of config/ (86f2a88a2e4d; the tagged commits say 7fe22fa09b8b): never again
+        sha, parts = _load_module("arena_candidate_release", REPO / "tools" / "arena-candidate.py").fingerprint()
+        ok("hygiene (--release): the CHANGELOG top entry names this checkout's payload fingerprint (%s)" % sha, bool(m) and sha in m.group(2),
+           "computed %s (%s); the entry says: %s" % (sha, parts, re.findall(r"\b[0-9a-f]{12}\b", m.group(2) if m else "")))
     rc, out = subprocess.run([sys.executable, str(REPO / "tools" / "verify-baseline.py")], capture_output=True, text=True).returncode, ""
     ok("hygiene: tools/verify-baseline.py runs (exit 1 is fine: it only lists declared changes)", rc in (0, 1))
 
@@ -3276,6 +3361,23 @@ def c_inst_launchers(w):
     subprocess.run([str(bd / "pq"), "-p", "hi", "--mode", "json", "--no-session"], cwd=str(w.cwd), env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
     rows = w.rows_since(before)
     ok("installer/launchers: running `pq` really starts pi with the quick preset", rows and "QUICK MODE" in sysblob(rows[-1].get("body", rows[-1])))
+    # the documented unattended shape (docs/USAGE.md): PINEW_VERIFY_TRUST=1 pd --verify -p "<task>", then read stderr and the closing report
+    proj = w.dir / "launch-proj"
+    (proj / ".pi").mkdir(parents=True)
+    (proj / ".pi" / "verify.json").write_text(json.dumps({"cmd": "echo run >> verify.log; echo 'FAILED tests/test_a.py::test_b' >&2; grep -q fixed state.txt"}))
+    w.script.write_text(json.dumps({"steps": [step("echo broken > state.txt"), dict(step("echo fixed > state.txt"), when_last_user_contains="pinew verify")], "final": "Done. Changes: state.txt"}))
+    before = w.nlines()
+    task = "目标：修好 state.txt\n做完的标准：grep -q fixed state.txt\n范围：只动 state.txt"      # a long prompt kept in a file: -p "$(cat task.md)"
+    pr = subprocess.run([str(bd / "pd"), "--verify", "-p", task], cwd=str(proj), env=dict(env, PINEW_VERIFY_TRUST="1"), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+    rows = w.rows_since(before)
+    sess_saved = any((a / "sessions").rglob("*.jsonl"))     # no --no-session here: the real shape saves the session, so the review can come later
+    shutil.rmtree(str(a / "sessions"), ignore_errors=True)  # (pi's own file, not part of the install; the undo comparison below must not see it)
+    sl = [x for x in pr.stderr.splitlines() if x.startswith("[verify] ") or x.startswith("[cost] ")]
+    ok("installer/launchers: `PINEW_VERIFY_TRUST=1 pd --verify -p ...` (deep preset, print mode) runs the check, hands the failure back, and reports on stderr; stdout is the closing report",
+       pr.returncode == 0 and len(rows) == 4 and "DEEP MODE" in sysblob(rows[-1].get("body", rows[-1])) and (proj / "state.txt").read_text().strip() == "fixed"
+       and (proj / "verify.log").read_text().count("run") == 2 and pr.stdout.strip() == "Done. Changes: state.txt" and json.dumps(task, ensure_ascii=False)[1:-1] in json.dumps(rows[0].get("body", rows[0])["messages"], ensure_ascii=False)
+       and [x.split(":")[0].split(" (")[0] for x in sl[:3]] == ["[verify] on", "[verify] failed", "[verify] passed"] and sl[-1].startswith("[cost] 4 requests,") and sess_saved,
+       (pr.returncode, len(rows), pr.stdout[-200:], sl, sess_saved))
     rc, out = w.pinew(a, "--bin-dir", str(bd), "status", "--json")
     ok("installer/launchers: status reports them", json.loads(out)["launchers"] == {"pq": "ok", "pd": "ok", "prv": "ok"}, out[-300:])
     rc, out = w.pinew(a, "--bin-dir", str(bd), "install")
@@ -3331,7 +3433,10 @@ def main():
     ap.add_argument("--only", help="run only checks whose name contains this text")
     ap.add_argument("--update-golden", action="store_true")
     ap.add_argument("--keep", action="store_true", help="keep the temp folder")
+    ap.add_argument("--release", action="store_true", help="also check the release bookkeeping (run this before a `Release vX.Y.Z` commit)")
     args = ap.parse_args()
+    global RELEASE
+    RELEASE = args.release
     if not PI:
         print("pi not found: run `. dev/env.sh` first (see dev/README.md)")
         return 99

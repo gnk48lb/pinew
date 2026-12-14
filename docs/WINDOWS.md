@@ -1,4 +1,4 @@
-# 原生 Windows 现状（pinew v2.1.x → 下一版）
+# 原生 Windows 现状（pinew v2.1.2）
 
 最后更新：2026-12-14。**这里写的全是“从代码和文档推出来的”，没有一行在真 Windows 上跑过**——沙箱是 Linux，只能在 Linux 上模拟 Windows 分支。用户（gnk48lb）说“做好之后可能搬回 Windows”，所以先把已知的坑修掉、没测的列清楚；他真要搬时我再一条命令一条命令地带他验证。
 
@@ -7,7 +7,7 @@
 - pi 在原生 Windows 上用 **Git Bash** 跑 bash 工具，所以要装 Git for Windows。pi 自己按“你设的 `shellPath` → Git Bash 的常见位置 → PATH 上 git 带的 Git Bash → PATH 上的 bash”的顺序找（pi 1.8.0 源码 `utils/shell`，并且对外导出 `getShellConfig`）。
 - 因此 pinew 里凡是“让模型执行的命令”都是 bash 语法（`rm -rf`、`&&`、`$(...)`），在 Git Bash 下含义和 WSL / Linux 一样；`safety-gate` 的命令规则不用改。
 
-## 已处理（v2.1.1 之后在 main 上，下次发版带上）
+## 已处理（v2.1.2 起）
 
 - **`/verify` 找不到 `sh`**：它原来写死 `sh -c <命令>`，原生 Windows 的 PATH 上通常没有 `sh`，`/verify` 会直接起不来。现在 Linux / macOS / WSL 一字不变（还是 `sh -c`）；Windows 用 pi 自己找到的 Git Bash，并且照 pi 的方式递命令（pi 新版会把命令放进环境变量 `PI_BASH_COMMAND` 或 stdin，因为 Git Bash 会截断很长或多行的 `-c` 参数）；超时用 `taskkill /T /F` 杀整棵进程树（只杀 bash.exe 的话它的子进程还攥着管道，`/verify` 会一直等）。代码在 `extensions/lib/shell.ts`，`tools/check.py` 的组 “windows readiness” 在 Linux 上用注入的“平台 = Windows”和假的 shell 配置把这几条路都真跑了一遍（9 项）。
 

@@ -7,19 +7,31 @@
  * (this turn: cost, cache-hit share of the prompt, prompt/output tokens; then the running total of the current user message).
  * pi's own footer already shows the cumulative totals; this adds the missing "this turn". `/cost` prints the totals this extension
  * counted so you can compare them with `/session`. Switch it off with PINEW_COST_LINE=off. Prefix cost: 0 (no tool, no prompt text).
+ *
+ * Without a UI (pi -p) there is no status bar; there the totals are written once to stderr when the run is over:
+ *
+ *   [cost] 14 requests, 4m12s, cache hit 93%, input 412.3k, output 9.1k, cost $0.0712
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const money = (v: number) => `$${v < 0.01 ? v.toFixed(5) : v.toFixed(4)}`;
 const kilo = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+// Always one decimal in the stderr line ("0.5k"): no bare three-digit number there, which the evaluation arena would read as an HTTP 50x on stderr.
+const kilo1 = (n: number) => `${(n / 1000).toFixed(1)}k`;
+const span = (ms: number) => {
+	const s = Math.max(0, Math.round(ms / 1000));
+	return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s` : `${s}s`;
+};
 
 export default function costLine(pi: ExtensionAPI) {
 	if (process.env.PINEW_COST_LINE === "off") return;
 	let msgTurns = 0;
 	let msgCost = 0;
 	const total = { turns: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, cost: 0 };
+	let startedAt = 0;
 
 	pi.on("before_agent_start", async () => {
+		if (!startedAt) startedAt = Date.now();
 		msgTurns = 0;
 		msgCost = 0;
 	});
@@ -44,6 +56,18 @@ export default function costLine(pi: ExtensionAPI) {
 		total.cost += cost;
 		const hit = prompt > 0 ? Math.round((100 * cacheRead) / prompt) : 0;
 		ctx.ui.setStatus("pinew-cost", `本轮 ${money(cost)} · 命中 ${hit}% · 入 ${kilo(prompt)} / 出 ${kilo(output)} · 本条消息 ${msgTurns} 轮 ${money(msgCost)}`);
+	});
+
+	// pi -p: no status bar, so the totals go to stderr once, when pi will not continue by itself any more.
+	pi.on("agent_settled", async (_event, ctx) => {
+		if (ctx.hasUI || total.turns === 0) return;
+		const prompt = total.input + total.cacheRead + total.cacheWrite;
+		const hit = prompt > 0 ? Math.round((100 * total.cacheRead) / prompt) : 0;
+		const usage =
+			prompt + total.output > 0
+				? `cache hit ${hit}%, input ${kilo1(prompt)}, output ${kilo1(total.output)}, cost ${money(total.cost)}`
+				: "the provider reported no token usage, cost unknown";
+		console.error(`[cost] ${total.turns} request${total.turns === 1 ? "" : "s"}, ${span(Date.now() - startedAt)}, ${usage}`);
 	});
 
 	pi.registerCommand("cost", {

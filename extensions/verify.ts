@@ -18,6 +18,10 @@
  * Escape always wins. "Changed files" = an edit/write tool call, or a bash command that is not on plan mode's read-only list; a message
  * that only read things is never verified. The command runs with CI=1 (no watch mode), a timeout (default 300 s) and no stdin.
  *
+ * Without a UI (pi -p) pi's notify() does nothing, so the outcome of the check would be invisible and the model's closing report
+ * could read as success after the check had failed twice. There every event is written to stderr instead, one `[verify] ...` line
+ * each (the way budget-guard and safety-gate report): on, passed, failed (round r/n), STILL FAILING, NOT RUN.
+ *
  * Prefix cost: 0 (no tool, no system-prompt text). A failure appends ONE message (the output tail, at most ~4,000 characters) per round.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -63,6 +67,17 @@ function tail(out: string): string {
 	return t.length > MAX_OUTPUT ? `...${t.slice(-MAX_OUTPUT)}` : t;
 }
 
+/** The last few non-empty lines of the output on one line, for the stderr report. */
+function lastLines(out: string, n: number): string {
+	return out.split("\n").map((l) => l.trim()).filter(Boolean).slice(-n).map((l) => l.slice(0, 150)).join(" | ");
+}
+
+/** With a UI: a notification (Chinese). Without one: one English line on stderr, because pi's notify() is a no-op there. */
+function say(ctx: ExtensionContext, level: "info" | "warning" | "error", zh: string, en: string): void {
+	if (ctx.hasUI) ctx.ui.notify(zh, level);
+	else console.error(`[verify] ${en.replace(/\s+/g, " ").slice(0, 500)}`);
+}
+
 export default function verifyExtension(pi: ExtensionAPI) {
 	pi.registerFlag("verify", { description: "Run the project's check after the agent edits files and let it fix failures (see /verify)", type: "boolean", default: false });
 
@@ -79,16 +94,16 @@ export default function verifyExtension(pi: ExtensionAPI) {
 		if (typed) return typed;
 		const f = loadFile(ctx.cwd);
 		if (f.error) {
-			ctx.ui.notify(`验证：${f.error}`, "warning");
+			say(ctx, "warning", `验证：${f.error}`, `check NOT RUN: ${f.error}`);
 			return undefined;
 		}
 		if (!f.cfg) {
-			ctx.ui.notify('验证：还没有验证命令。用 /verify <命令>，或在项目里写 .pi/verify.json：{"cmd":"npm test"}', "warning");
+			say(ctx, "warning", '验证：还没有验证命令。用 /verify <命令>，或在项目里写 .pi/verify.json：{"cmd":"npm test"}', 'check NOT RUN: no check command; write .pi/verify.json, e.g. {"cmd":"npm test"}');
 			return undefined;
 		}
 		if (confirmed === f.cfg.cmd || process.env.PINEW_VERIFY_TRUST === "1") return f.cfg;
 		if (!ctx.hasUI) {
-			ctx.ui.notify("验证：.pi/verify.json 里的命令要先确认，这里没有界面；设 PINEW_VERIFY_TRUST=1，或用 /verify <命令>", "warning");
+			say(ctx, "warning", "验证：.pi/verify.json 里的命令要先确认，这里没有界面；设 PINEW_VERIFY_TRUST=1，或用 /verify <命令>", `check NOT RUN: the command in .pi/verify.json (${f.cfg.cmd}) needs confirmation and there is no UI; set PINEW_VERIFY_TRUST=1`);
 			return undefined;
 		}
 		const yes = await ctx.ui.confirm("运行这个验证命令？", `${f.cfg.cmd}\n\n来自这个项目的 .pi/verify.json。模型改完文件后会自动运行它，失败时把输出交给模型接着修。`);
@@ -110,7 +125,17 @@ export default function verifyExtension(pi: ExtensionAPI) {
 		setStatus(ctx);
 		if (enabled) {
 			const f = loadFile(ctx.cwd);
-			ctx.ui.notify(f.cfg ? `验证已开：改完文件后会跑 ${f.cfg.cmd}（第一次会先问你）` : "验证已开，但还没有命令：/verify <命令> 或写 .pi/verify.json", "info");
+			const trusted = ctx.hasUI || process.env.PINEW_VERIFY_TRUST === "1";
+			say(
+				ctx,
+				"info",
+				f.cfg ? `验证已开：改完文件后会跑 ${f.cfg.cmd}（第一次会先问你）` : "验证已开，但还没有命令：/verify <命令> 或写 .pi/verify.json",
+				f.cfg
+					? trusted
+						? `on: will run after file changes: ${f.cfg.cmd}`
+						: `on, but the command in .pi/verify.json (${f.cfg.cmd}) will NOT run: there is no UI to confirm it; set PINEW_VERIFY_TRUST=1`
+					: `on, but there is no usable check command (${f.error ?? "no .pi/verify.json"})`,
+			);
 		}
 	});
 
@@ -137,20 +162,26 @@ export default function verifyExtension(pi: ExtensionAPI) {
 		const r = await run(cfg.cmd, ctx.cwd, cfg.timeoutSec);
 		setStatus(ctx);
 		if (r.ok) {
-			ctx.ui.notify(`验证通过：${cfg.cmd}`, "info");
+			say(ctx, "info", `验证通过：${cfg.cmd}`, `passed: ${cfg.cmd}`);
 			continuing = false;
 			rounds = 0;
 			edited = false;
 			return;
 		}
+		const why = r.timedOut ? `timed out after ${cfg.timeoutSec}s` : `exit ${r.code}`;
 		if (rounds >= cfg.maxRounds) {
-			ctx.ui.notify(`验证仍然没过（已让模型修了 ${rounds} 轮），停下来了：${cfg.cmd}\n${tail(r.out).split("\n").slice(-6).join("\n")}`, "error");
+			say(
+				ctx,
+				"error",
+				`验证仍然没过（已让模型修了 ${rounds} 轮），停下来了：${cfg.cmd}\n${tail(r.out).split("\n").slice(-6).join("\n")}`,
+				`STILL FAILING (${why}) after ${rounds} fix round(s), stopped; do not trust a "done" in the closing report. Last output: ${lastLines(r.out, 3) || "(none)"}. Command: ${cfg.cmd}`,
+			);
 			continuing = false;
 			return;
 		}
 		rounds += 1;
 		continuing = true;
-		ctx.ui.notify(`验证没过（第 ${rounds}/${cfg.maxRounds} 轮）：已把输出交给模型接着修`, "warning");
+		say(ctx, "warning", `验证没过（第 ${rounds}/${cfg.maxRounds} 轮）：已把输出交给模型接着修`, `failed (${why}), round ${rounds}/${cfg.maxRounds}: output handed back to the model: ${cfg.cmd}`);
 		const content =
 			`[pinew verify] The check command failed${r.timedOut ? ` (timed out after ${cfg.timeoutSec}s)` : ` (exit ${r.code})`}: ${cfg.cmd}\n\n${tail(r.out) || "(no output)"}\n\n` +
 			"Fix the cause. Do not edit test files or test configuration, and do not skip tests, just to make the check pass unless the task asks for it. If you cannot fix it, say so plainly in your report.";

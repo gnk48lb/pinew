@@ -58,7 +58,7 @@
 ## 4. 上下文变长了怎么办
 
 - 不用管：pi 在上下文快满时自己压缩（压缩 = 把旧的部分写成摘要、保留最近的，**不删原始记录**）。但 pi 默认要到“窗口 − 16,384”才压，你的 1M 窗口模型就是约 103 万——基本等于不压。
-- **想让它在 350k 压缩（你在 Claude Code 里用的值）**：`python3 ~/pinew/tools/pinew.py compact-at 350k`（只改你 `settings.json` 里 `compaction.modelOverrides` 那几项，可撤销：`compact-at off`；先看 `compact-at 350k --dry-run`）。任务进行中压缩，压完接着干（沙箱实测 FACTS N48；**你的网关上也测过**：`python3 ~/pinew/tools/compact-check.py`，12-14，pi 1.8.0 + MiniMax-M3.1-Flash，2 万的触发点压了一次、四个暗号一个没丢，11 秒、约 0.8 美分，FACTS N50）。**没测的**：35 万这个规模——一次压缩会发一个约 35 万 token 的摘要请求（按你 `models.json` 里的单价估约 5 美分），网关会不会嫌大、摘要质量如何，要第一次真遇到才知道；遇到卡住或摘要明显丢事，告诉我。想自己再测一遍随时 `python3 ~/pinew/tools/compact-check.py`（约 1 美分、通常不到一分钟；`--dry-run` 只说明、不发请求；`--model 提供方/模型` 测别的模型，比如 `magpie/workbuddy-ai/deepseek-v4.1-flash`）。
+- **想让它在 350k 压缩（你在 Claude Code 里用的值）**：`python3 ~/pinew/tools/pinew.py compact-at 350k`（只改你 `settings.json` 里 `compaction.modelOverrides` 那几项，可撤销：`compact-at off`；先看 `compact-at 350k --dry-run`）。任务进行中压缩，压完接着干（沙箱实测 FACTS N48；**你的网关上也测过**：`python3 ~/pinew/tools/compact-check.py`，12-14，pi 1.8.0 + MiniMax-M3.1-Flash，2 万的触发点压了一次、四个暗号一个没丢，11 秒、约 0.8 美分，FACTS N50）。**没测的**：35 万这个规模——一次压缩会发一个约 35 万 token 的摘要请求（按你 `models.json` 里的单价估约 5 美分），网关会不会嫌大、摘要质量如何，要第一次真遇到才知道；遇到卡住或摘要明显丢事，告诉我。想自己再测一遍随时 `python3 ~/pinew/tools/compact-check.py`（约 1 美分、通常不到一分钟；`--dry-run` 只说明、不发请求；`--model 提供方/模型` 测别的模型，写法和上面的 `magpie/minimax-code/MiniMax-M3.1-Flash` 一样）。**你机器上现在是开着的**（12-14，FACTS N52）：15 个大窗口模型都在 35 万压缩一次，含默认的 MiniMax-M3.1-Flash；窗口 30 万的那个 pi 自己就在 29 万压缩；`compact-at off` 撤掉 pinew 写的这些。
 - 手动：`/compact 重点保留 X 的决定`；换话题就 `/new`（旧上下文每次请求都要重发，越长越贵）；`/session` 看用量，`/cost` 看本次累计。
 
 ## 5. 命令速查

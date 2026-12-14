@@ -795,6 +795,82 @@ def c_verify(w):
     ok("verify: /verify save writes .pi/verify.json", (d / ".pi" / "verify.json").exists() and json.loads((d / ".pi" / "verify.json").read_text())["cmd"] == "echo hi")
 
 
+@check("windows readiness")
+def c_windows_readiness(w):
+    """/verify on native Windows (extensions/lib/shell.ts): the same shell as pi's own bash tool (Git Bash), the command handed over the way pi does it, the whole process tree killed on a timeout.
+    Windows itself cannot be run here, so the Windows branch runs on this machine with an injected platform and a fake shell config that points at this machine's bash."""
+    ver = subprocess.run(["node", "--version"], capture_output=True, text=True).stdout.strip().lstrip("v").split(".")
+    if not ver or not ver[0].isdigit() or (int(ver[0]), int(ver[1]) if len(ver) > 1 and ver[1].isdigit() else 0) < (22, 6):
+        ok("windows readiness: skipped (node %s cannot strip TypeScript types; needs 22.6 or newer)" % ".".join(ver), True, ver)
+        return
+    url = (REPO / "extensions" / "lib" / "shell.ts").as_uri()
+    runner = ': "${PI_BASH_COMMAND?missing}"; eval -- "unset PI_BASH_COMMAND; $PI_BASH_COMMAND"'   # the shape of pi's Windows runner, on this machine's bash
+    harness = w.dir / "win-harness.mjs"
+    harness.write_text("""
+import { planShell, runCommand } from %(url)s;
+const out = {};
+const cfg = (transport, args) => () => ({ shell: "/bin/bash", args, commandTransport: transport });
+const long = "echo start; " + "true; ".repeat(4000) + "echo end";
+// planShell: pure
+out.plan_linux = planShell("echo hi", "linux", () => { throw new Error("must not be asked"); });
+out.plan_darwin = planShell("echo hi", "darwin");
+out.plan_argv = planShell("echo hi", "win32", () => ({ shell: "C:\\\\Program Files\\\\Git\\\\bin\\\\bash.exe", args: ["-c"] }));
+out.plan_env = planShell("echo hi", "win32", cfg("env", ["-c", "RUNNER"]));
+out.plan_env_named = planShell("echo hi", "win32", cfg("env", ["-c", "RUNNER"]), "MY_CMD");
+out.plan_stdin = planShell("echo hi", "win32", cfg("stdin", ["-s"]));
+out.plan_throws = planShell("echo hi", "win32", () => { throw new Error("no bash"); });
+out.plan_none = planShell("echo hi", "win32");
+out.plan_empty = planShell("echo hi", "win32", () => ({ shell: "", args: [] }));
+// runCommand: the Windows branch executed here
+const run = (cmd, platform, resolveShell, extra = {}) => runCommand(cmd, process.cwd(), extra.timeout ?? 20, { platform, resolveShell, ...extra.o });
+out.run_posix = await run("echo posix; exit 3", "linux");
+out.run_argv = await run("echo via-argv", "win32", cfg("argv", ["-c"]));
+out.run_legacy = await run("echo legacy-no-transport", "win32", () => ({ shell: "/bin/bash", args: ["-c"] }));
+out.run_env = await run("printf 'a\\\\nb\\\\n'; echo \\"[${PI_BASH_COMMAND-unset}]\\"", "win32", cfg("env", ["-c", %(runner)s]));
+out.run_env_long = await run(long, "win32", cfg("env", ["-c", %(runner)s]));
+out.run_stdin = await run("echo from-stdin; exit 4", "win32", cfg("stdin", ["-s"]));
+out.run_ansi = await run("printf '\\\\033[31mred\\\\033[0m'", "linux");
+out.run_ci = await run("echo ci=$CI", "linux");
+const t0 = Date.now();
+const killed = [];
+out.run_timeout_win = await run("sleep 30", "win32", cfg("argv", ["-c"]), { timeout: 1, o: { treeKill: (pid) => { killed.push(pid); process.kill(pid, "SIGKILL"); } } });
+out.run_timeout_win_ms = Date.now() - t0;
+out.run_timeout_win_killed = killed.length;
+const t1 = Date.now();
+out.run_timeout_posix = await run("sleep 30", "linux", undefined, { timeout: 1 });
+out.run_timeout_posix_ms = Date.now() - t1;
+out.run_no_shell = await run("echo hi", "win32", () => ({ shell: "/no/such/bash", args: ["-c"] }));
+out.run_resolver_throws = await run("echo fallback-bash", "win32", () => { throw new Error("no bash"); });
+console.log(JSON.stringify(out));
+""" % {"url": json.dumps(url), "runner": json.dumps(runner)})
+    r = subprocess.run(["node", "--experimental-strip-types", "--no-warnings", str(harness)], capture_output=True, text=True, timeout=120, cwd=str(w.dir))
+    try:
+        o = json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception:
+        o = {}
+    ok("windows readiness: the harness ran (TypeScript file imported on this machine, every case answered)", r.returncode == 0 and len(o) == 24, (r.returncode, r.stderr[-400:], r.stdout[-200:]))
+    if not o:
+        return
+    ok("windows readiness: Linux and macOS keep `sh -c <command>` and never ask for the Windows shell (the same call as before the change)",
+       o["plan_linux"] == {"file": "sh", "args": ["-c", "echo hi"], "env": {}} and o["plan_darwin"] == {"file": "sh", "args": ["-c", "echo hi"], "env": {}}, (o["plan_linux"], o["plan_darwin"]))
+    ok("windows readiness: on Windows the shell is whatever pi's getShellConfig() says, and the command goes the way pi says: appended to args (older pi, or argv), in an environment variable (default PI_BASH_COMMAND, or the name pi exports), or on stdin",
+       o["plan_argv"]["file"].endswith("bash.exe") and o["plan_argv"]["args"] == ["-c", "echo hi"] and not o["plan_argv"]["env"]
+       and o["plan_env"] == {"file": "/bin/bash", "args": ["-c", "RUNNER"], "env": {"PI_BASH_COMMAND": "echo hi"}} and o["plan_env_named"]["env"] == {"MY_CMD": "echo hi"}
+       and o["plan_stdin"] == {"file": "/bin/bash", "args": ["-s"], "env": {}, "stdin": "echo hi"}, o)
+    ok("windows readiness: if pi cannot say (it throws, is missing, or answers nonsense) Windows falls back to `bash -c`, never to `sh`",
+       all(o[k] == {"file": "bash", "args": ["-c", "echo hi"], "env": {}} for k in ("plan_throws", "plan_none", "plan_empty")), [o["plan_throws"], o["plan_none"], o["plan_empty"]])
+    ok("windows readiness: executed: the exit code and output come back the same on every route (posix sh, argv, legacy pi without a transport field, stdin), ANSI colours are stripped, CI=1 is set",
+       o["run_posix"] == {"ok": False, "code": 3, "timedOut": False, "out": "posix"} and o["run_argv"]["out"] == "via-argv" and o["run_argv"]["ok"] and o["run_legacy"]["out"] == "legacy-no-transport"
+       and o["run_stdin"] == {"ok": False, "code": 4, "timedOut": False, "out": "from-stdin"} and o["run_ansi"]["out"] == "red" and o["run_ci"]["out"] == "ci=1", o)
+    ok("windows readiness: executed: with the environment-variable hand-over a multi-line command and a 24,000-character command arrive whole, and the variable is gone before the command runs (children do not inherit it)",
+       o["run_env"]["ok"] and o["run_env"]["out"] == "a\nb\n[unset]" and o["run_env_long"]["ok"] and o["run_env_long"]["out"].splitlines() == ["start", "end"], (o["run_env"], o["run_env_long"]["out"][-80:]))
+    ok("windows readiness: executed: on Windows a timeout kills the whole process tree (our own timer, not execFile's), the answer says timed out, and it comes back within about 2 s for a 1 s limit",
+       o["run_timeout_win"]["timedOut"] and not o["run_timeout_win"]["ok"] and o["run_timeout_win_killed"] == 1 and o["run_timeout_win_ms"] < 4000, (o["run_timeout_win"], o["run_timeout_win_ms"], o["run_timeout_win_killed"]))
+    ok("windows readiness: executed: the POSIX timeout is unchanged (execFile's own, back in about 1 s)", o["run_timeout_posix"]["timedOut"] and o["run_timeout_posix_ms"] < 4000, (o["run_timeout_posix"], o["run_timeout_posix_ms"]))
+    ok("windows readiness: executed: a shell that cannot start says so (could not start the shell), and a resolver that throws still runs the command with bash",
+       (not o["run_no_shell"]["ok"]) and "could not start the shell" in o["run_no_shell"]["out"] and o["run_resolver_throws"]["ok"] and o["run_resolver_throws"]["out"] == "fallback-bash", (o["run_no_shell"], o["run_resolver_throws"]))
+
+
 @check("installer: pi 1.6 settings compat")
 def c_inst_compat(w):
     a = w.agent("i-compat")

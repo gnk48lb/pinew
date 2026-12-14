@@ -1,0 +1,23 @@
+# 真机输出：用户在 WSL 里跑 `python3 ~/pinew/tools/pinew.py compact-at 350k`
+# 12-14 12:42 台北贴回；pi 1.8.0 + pinew v2.1.1；两处家目录路径换成了 ~，其余原样（他贴的是输出的后半段，前面的 repo / plan 几行没有贴）。
+agent: ~/.pi/agent
+auto-compaction: when a model's prompt passes 350,000 tokens pi summarises the older part once and the task carries on (pi's default is window - 16,384)
+  magpie/auto/claude-sonnet-5-5                  window 1,000,000   -> compacts at 350,000: reserveTokens 650,000 (was unset)
+  magpie/auto/minimax-m3.1-flash                 window 1,048,576   same: already set
+  magpie/auto/claude-opus-5-5                    window 1,000,000   -> compacts at 350,000: reserveTokens 650,000 (was unset)
+  magpie/auto/zai-glm-5-4                        window 1,048,576   same: already set
+  magpie/auto/zai_glm-5.3-flashx-legal           window 1,048,576   same: already set
+  magpie/kiro/claude-sonnet-5.5                  window 1,000,000   -> compacts at 350,000: reserveTokens 650,000 (was unset)
+  magpie/kiro/claude-opus-5.5                    window 1,000,000   -> compacts at 350,000: reserveTokens 650,000 (was unset)
+  magpie/workbuddy/minimax-m4                    window 1,000,000   same: already set
+  magpie/minimax-code/MiniMax-M3.1-Flash         window 1,048,576   same: already set
+  magpie/minimax-code-global/MiniMax-M3.1-Flash  window 1,048,576   same: already set
+  magpie/autoclaw/zai_glm-5.4                    window 1,048,576   same: already set
+  magpie/autoclaw/zai_glm-5.3-flashx-legal       window 1,048,576   same: already set
+  magpie/autoclaw-cn/zai_glm-5.4                 window 1,048,576   same: already set
+  magpie/autoclaw-cn/zai_glm-5.3-flashx-legal    window 307,200     skip: pi already compacts at 290,816 (window 307,200), not later than 350,000
+  magpie/aws-quick/smart                         window 1,000,000   same: already set
+  magpie/aws-quick/advanced                      window 1,000,000   same: already set
+
+Done: 4 model(s) set, settings.json read back and matches (models.json untouched).
+结论：已设好 4 个模型：上下文超过 350k 时 pi 自动压缩一次、然后接着干。撤销：python3 ~/pinew/tools/pinew.py compact-at off。重开正在跑的 pi 才生效。

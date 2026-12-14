@@ -20,14 +20,14 @@
  *
  * Prefix cost: 0 (no tool, no system-prompt text). A failure appends ONE message (the output tail, at most ~4,000 characters) per round.
  */
-import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import * as piPackage from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { runCommand, type ShellConfigLike } from "./lib/shell.ts";
 import { isSafeCommand } from "./plan-mode/utils.ts";
 
 const MAX_OUTPUT = 4000;
-const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 
 interface Config {
 	cmd: string;
@@ -52,20 +52,10 @@ function loadFile(cwd: string): { cfg?: Config; error?: string } {
 	}
 }
 
+// Linux / macOS / WSL: sh -c, as always. Native Windows: the shell pi's own bash tool uses (Git Bash); see lib/shell.ts.
 function run(cmd: string, cwd: string, timeoutSec: number): Promise<{ ok: boolean; code: number; timedOut: boolean; out: string }> {
-	return new Promise((resolve) => {
-		const child = execFile(
-			"sh",
-			["-c", cmd],
-			{ cwd, timeout: timeoutSec * 1000, maxBuffer: 16 * 1024 * 1024, encoding: "utf8", env: { ...process.env, CI: "1" } },
-			(err, stdout, stderr) => {
-				const e = err as (NodeJS.ErrnoException & { killed?: boolean }) | null;
-				const out = `${stdout ?? ""}${stderr ? `\n${stderr}` : ""}`.replace(ANSI, "").trim();
-				resolve({ ok: !e, code: e ? (typeof e.code === "number" ? e.code : 1) : 0, timedOut: !!e?.killed, out });
-			},
-		);
-		child.stdin?.end();
-	});
+	const api = piPackage as unknown as { getShellConfig?: () => ShellConfigLike; SHELL_COMMAND_ENV_VAR?: string };
+	return runCommand(cmd, cwd, timeoutSec, { resolveShell: () => api.getShellConfig?.(), envVar: api.SHELL_COMMAND_ENV_VAR });
 }
 
 function tail(out: string): string {

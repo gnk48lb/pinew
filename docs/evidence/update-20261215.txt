@@ -1,0 +1,14 @@
+# 真机输出：用户在 WSL 里跑 `python3 ~/pinew/tools/pinew.py update`
+# 12-15 12:44 台北贴回；拉到 v2.1.2（Release 提交 d3416c2；之后的纯文档提交不会被拉，这是设计）；两处家目录路径换成了 ~，其余原样。
+moving to v2.1.2 (d3416c2)
+
+-> continuing with the new tools/pinew.py ...
+repo : ~/pinew  (v2.1.2)
+agent: ~/.pi/agent
+
+Plan:
+  (nothing to do)
+  untouched: models.json, auth.json, sessions/, and every file that is not listed above (your own extensions, prompts, skills)
+
+Everything is up to date; nothing to do.
+结论：已经是最新，什么都不用做。

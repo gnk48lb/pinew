@@ -308,14 +308,9 @@ After completing a step, include a [DONE:n] tag in your response.`,
 		if (todoItems.length === 0) return;
 		persistState();
 
-		// Show plan steps and prompt for next action
-		const todoListText = todoItems.map((t, i) => `${i + 1}. ☐ ${t.text}`).join("\n");
-		const planTodoListMessage = {
-			customType: "plan-todo-list",
-			content: `**Plan Steps (${todoItems.length}):**\n\n${todoListText}`,
-			display: true,
-		};
-
+		// Ask what to do next. The numbered steps are deliberately NOT sent as a message of their own (pinew v2.1.3): queued as a follow-up that
+		// message started a model turn by itself, one wasted request answering a bare list before the real instruction below arrived (seen on
+		// pi 1.5.0, 1.8.0 and 1.9.1). The steps are already in the model's own plan, in the execute message and in the status line / widget.
 		const choice = await ctx.ui.select("计划模式：下一步？", [CHOICE_EXECUTE, CHOICE_STAY, CHOICE_REFINE]);
 
 		if (choice === CHOICE_EXECUTE) {
@@ -336,17 +331,13 @@ ${remainingList}
 
 Start with: ${firstTodoItem.text}
 After completing a step, include a [DONE:n] tag in your response.`;
-			pi.sendMessage(planTodoListMessage, { deliverAs: "followUp" });
 			pi.sendMessage(
 				{ customType: "plan-mode-execute", content: execMessage, display: true },
 				{ triggerTurn: true, deliverAs: "followUp" },
 			);
 		} else if (choice === CHOICE_REFINE) {
 			const refinement = await ctx.ui.editor("怎么改这份计划：", "");
-			if (refinement?.trim()) {
-				pi.sendMessage(planTodoListMessage, { deliverAs: "followUp" });
-				pi.sendUserMessage(refinement.trim(), { deliverAs: "followUp" });
-			}
+			if (refinement?.trim()) pi.sendUserMessage(refinement.trim(), { deliverAs: "followUp" });
 		}
 	});
 

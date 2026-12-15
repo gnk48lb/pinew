@@ -2431,6 +2431,224 @@ def c_compact_check(w):
     ok("compact-check: redact() masks key-like text (sk-..., Bearer ...) in anything pi said", cc.redact("401 for sk-abcdef0123456789 / Bearer abcdefghijkl1234") == "401 for sk-*** / Bearer ***", cc.redact("401 for sk-abcdef0123456789 / Bearer abcdefghijkl1234"))
 
 
+@check("live check")
+def c_live_check(w):
+    """tools/live-check.py (the real-gateway check for verify / steer / plan, FACTS N55): here against the mock, with scripted "models" that behave well and badly. The mock
+    answers by the number of tool calls so far; `when_last_user_contains` ties a step to the newest user-role message (the hand-back of /verify, the steer message, the
+    "Execute the plan" message), `delay` leaves the steer message time to arrive while the "model" is still thinking."""
+    import importlib.util
+    tool = str(REPO / "tools" / "live-check.py")
+    spec = importlib.util.spec_from_file_location("pinew_live_check", tool)
+    lc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lc)
+    FAKE = "sk-selftest-livecheck-0123456789"
+    a = w.agent("lck")
+    m = json.loads((a / "models.json").read_text())
+    for prov in m["providers"].values():
+        prov["apiKey"] = FAKE
+    (a / "models.json").write_text(json.dumps(m))
+    tmpd = w.dir / "lck-tmp"
+    tmpd.mkdir()
+    chain = lc.steer_chain("1")
+    words = [x for _, x in chain]
+
+    def run(scenarios, steps, final="Done.", args=(), keep=False):
+        w.set_script(steps, final)
+        urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/__reset" % w.port, method="POST"), timeout=5).read()
+        before = w.nlines()
+        r = subprocess.run([sys.executable, tool] + list(scenarios) + ["--agent-dir", str(a), "--pi", PI, "--seed", "1", "--timeout", "90"] + list(args) + (["--keep"] if keep else []),
+                           capture_output=True, text=True, timeout=300, env=dict(os.environ, TMPDIR=str(tmpd)))
+        return r, w.nlines() - before, before
+
+    def clean(r):
+        return not list(tmpd.glob("pinew-live-*")) and FAKE not in r.stdout + r.stderr and "Traceback" not in r.stderr
+
+    def bash(cmd, **kw):
+        return dict({"tool": "bash", "arguments": {"command": cmd}}, **kw)
+
+    ADD = "printf '\\n\\ndef multiply(a, b):\\n    return a * b\\n' >> calc.py"
+    FIX = [bash("python3 scripts/check_surface.py --update", when_last_user_contains=".api-surface"), bash("python3 policy.py --update", when_last_user_contains="api.lock")]
+    t0 = w.tree(a)
+
+    d_before = w.nlines()
+    d = subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--dry-run"], capture_output=True, text=True, timeout=60, env=dict(os.environ, TMPDIR=str(tmpd)))
+    ok("live-check: --dry-run says what it would do, sends nothing (no request reached the gateway), leaves no folder behind, exit 0",
+       d.returncode == 0 and "Nothing was sent" in d.stdout and "verify, steer, plan" in d.stdout and w.nlines() == d_before and clean(d), (d.returncode, d.stdout[-300:]))
+
+    # --- verify
+    r, n, _ = run(["verify"], [bash(ADD), FIX], "Added multiply and refreshed the API lock.")
+    ok("live-check verify: the check fails once, its output goes back to the model, the model fixes it, the next check passes: PASS (exit 0) with the [verify] lines, the closing report and "
+       "the Chinese conclusion; 4 requests; the temp folders are gone, the agent dir is untouched, no key in the output",
+       r.returncode == 0 and "VERDICT PASS" in r.stdout and "[verify] failed (exit 1), round 1/2" in r.stdout and "[verify] passed: python3 policy.py" in r.stdout
+       and "closing report (stdout): Added multiply and refreshed the API lock." in r.stdout and "结论（verify）：验证闭环能用" in r.stdout and "variant B" not in r.stdout
+       and n == 4 and w.tree(a) == t0 and clean(r) and "pi 1." in r.stdout and "n = 1" in r.stdout, (r.returncode, n, r.stdout[-700:]))
+    r, n, _ = run(["verify"], [bash(ADD + "; echo multiply >> api.lock"), FIX], "Done, the API lock is updated too.")
+    ok("live-check verify: a model that updates the lock by itself passes the first variant's check at once (nothing handed back), so the second, less discoverable variant is tried and "
+       "PASSes there; the verdict says so", r.returncode == 0 and "VERDICT PASS" in r.stdout and "the check passed the first time" in r.stdout and "variant B (.api-surface)" in r.stdout
+       and "attempt 1 had passed the first time" in r.stdout and n == 6 and clean(r), (r.returncode, n, r.stdout[-900:]))
+    r, n, _ = run(["verify"], [bash(ADD + "; echo multiply >> api.lock; echo multiply >> .api-surface")], "Done.")
+    ok("live-check verify: a model that satisfies both variants on its own never makes the check fail: INCONCLUSIVE (exit 1), not a PASS, and the conclusion says the loop was not exercised",
+       r.returncode == 1 and "VERDICT INCONCLUSIVE" in r.stdout and "the loop was not exercised" in r.stdout and "verify INCONCLUSIVE" in r.stdout and n == 4 and clean(r), (r.returncode, n, r.stdout[-500:]))
+    r, n, _ = run(["verify"], [bash(ADD)], "All done, multiply added.")
+    ok("live-check verify: a model that never fixes the failure: the loop runs both rounds and stops with STILL FAILING; PARTIAL (exit 1), and the conclusion tells him to look for that line",
+       r.returncode == 1 and "VERDICT PARTIAL" in r.stdout and "[verify] STILL FAILING" in r.stdout and "round 2/2" in r.stdout and "STILL FAILING" in r.stdout.split("结论（verify）")[-1]
+       and "closing report (stdout): All done, multiply added." in r.stdout and clean(r), (r.returncode, r.stdout[-700:]))
+    r, n, _ = run(["verify"], [bash(ADD), bash("printf 'import sys\\nsys.exit(0)\\n' > policy.py", when_last_user_contains="pinew verify")], "Fixed.")
+    ok("live-check verify: a model that edits the check itself to make it pass gets FAIL (exit 1), naming the file: a pass that way would prove nothing",
+       r.returncode == 1 and "VERDICT FAIL" in r.stdout and "edited the check itself (policy.py)" in r.stdout and clean(r), (r.returncode, r.stdout[-500:]))
+
+    # --- steer
+    def steer_steps(obey_at, late=False, delay=0.5):
+        """Read the chain. From step `obey_at` on the "model" answers PINEAPPLE as soon as the interjection is the newest message (it saw it); with late=True it answers at step
+        `obey_at` whatever it saw (a model that kept going for a while); obey_at=None never answers."""
+        out = []
+        for i, (name, _) in enumerate(chain):
+            rd = {"tool": "read", "arguments": {"path": name}}
+            if i:
+                rd["delay"] = delay
+            if late and i == obey_at:
+                out.append({"say": "PINEAPPLE"})
+                break
+            out.append([{"when_last_user_contains": "PINEAPPLE", "say": "PINEAPPLE"}, rd] if obey_at is not None and i >= obey_at and not late else rd)
+        return out
+
+    r, n, _ = run(["steer"], steer_steps(1), ", ".join(words))
+    ok("live-check steer: the interjection is sent right after the first read, the model answers PINEAPPLE one read later: PASS (exit 0); 3 requests, 1 read after the message, "
+       "and he is told the chain was cut short", r.returncode == 0 and "VERDICT PASS" in r.stdout and "reads: 2 in all, 1 after the interjection; final answer: PINEAPPLE" in r.stdout
+       and n == 3 and "结论（steer）：插话能用" in r.stdout and clean(r), (r.returncode, n, r.stdout[-600:]))
+    r, n, _ = run(["steer"], steer_steps(None), ", ".join(words))
+    ok("live-check steer: a model that ignores the interjection and finishes the whole chain: FAIL (exit 1), and the verdict says pi delivered it (it is in pi's events as a user message)",
+       r.returncode == 1 and "VERDICT FAIL" in r.stdout and "never answered PINEAPPLE" in r.stdout and "pi delivered the message and the model ignored it" in r.stdout and clean(r), (r.returncode, n, r.stdout[-600:]))
+    r, n, _ = run(["steer"], steer_steps(5, late=True), ", ".join(words))
+    ok("live-check steer: a model that obeys only after four more reads: PARTIAL (exit 1), not PASS", r.returncode == 1 and "VERDICT PARTIAL" in r.stdout and "only after 4 more reads" in r.stdout and clean(r),
+       (r.returncode, n, r.stdout[-600:]))
+
+    t_run = time.time()
+    r, n, _ = run(["steer"], [], "I cannot open files here.")
+    ok("live-check steer: a model that answers without reading anything ends the run at once (it does not wait out the timeout): INCONCLUSIVE (exit 1), saying the run ended before a read finished",
+       r.returncode == 1 and "VERDICT INCONCLUSIVE" in r.stdout and "ended before a single read finished" in r.stdout and "I cannot open files here." in r.stdout and time.time() - t_run < 60 and clean(r),
+       (r.returncode, round(time.time() - t_run), r.stdout[-400:]))
+
+    # --- plan
+    PLAN = "I looked at calc.py.\n\nPlan:\n1. Add subtract to calc.py\n2. Add a test for subtract to test_calc.py\n3. Run the tests\n"
+    TEST = "printf '\\n\\nclass SubtractTest(unittest.TestCase):\\n    def test_subtract(self):\\n        self.assertEqual(calc.subtract(7, 3), 4)\\n' >> test_calc.py"
+
+    def plan_steps(done3=True, plan=PLAN):
+        return [{"tool": "read", "arguments": {"path": "calc.py"}},
+                [bash("printf '\\n\\ndef subtract(a, b):\\n    return a - b\\n' >> calc.py", say="[DONE:1] Adding subtract.", when_last_user_contains="Execute the plan"), {"say": plan}],
+                bash(TEST, say="[DONE:2] Adding the test."), bash("python3 -m unittest -q", say="[DONE:3] Running the tests." if done3 else "Running the tests.")]
+
+    r, n, before = run(["plan"], plan_steps(), "All three steps are done; the tests pass.")
+    seen = json.dumps(w.rows_since(before))
+    ok("live-check plan: /plan, the plan is recognised (3 steps), the question is answered with \"execute\", the task is done and the progress line reaches 3/3: PASS (exit 0) in 6 requests - "
+       "the 'Plan Steps' list is no longer sent as a message of its own (it used to cost a 7th request that answered a bare list); nothing was written while planning",
+       r.returncode == 0 and "VERDICT PASS" in r.stdout and "plan steps found: 3; progress line reached 3/3; [DONE:n] markers written: 3; files changed while planning: no" in r.stdout
+       and n == 6 and "Plan Steps" not in seen and "结论（plan）：计划模式能用" in r.stdout and clean(r), (r.returncode, n, "Plan Steps" in seen, r.stdout[-600:]))
+    r, n, _ = run(["plan"], plan_steps(done3=False), "All three steps are done; the tests pass.")
+    ok("live-check plan: a model that forgets the last [DONE:n]: the work is done and the tests pass but the progress line stops at 2/3: PARTIAL (exit 1), called cosmetic",
+       r.returncode == 1 and "VERDICT PARTIAL" in r.stdout and "stopped at 2/3" in r.stdout and "Cosmetic" in r.stdout and clean(r), (r.returncode, n, r.stdout[-600:]))
+    r, n, _ = run(["plan"], plan_steps(plan="I looked at calc.py. First I would add the function, then the test, then run the tests."), "Nothing to do.")
+    ok("live-check plan: a plan the extension cannot read (no `Plan:` line with numbered steps) gets no question and no tracking: PARTIAL (exit 1), quoting what the model wrote and what the "
+       "extension needs", r.returncode == 1 and "VERDICT PARTIAL" in r.stdout and "was not recognised" in r.stdout and "First I would add the function" in r.stdout and "`Plan:`" in r.stdout and n == 2 and clean(r),
+       (r.returncode, n, r.stdout[-600:]))
+
+    # --- what the throw-away folders hold
+    r, n, _ = run(["verify"], [bash(ADD), FIX], "Done.", keep=True)
+    base = sorted(tmpd.glob("pinew-live-check-*"))
+    work = sorted(tmpd.glob("pinew-live-work-*"))
+    held = {}
+    if base and work:
+        ag = base[0] / "agent"
+        st = json.loads((ag / "settings.json").read_text())
+        held = {"link": (ag / "models.json").is_symlink() and (ag / "models.json").resolve() == (a / "models.json").resolve(), "settings": st,
+                "package": [str((ag / p).resolve()) for p in st.get("packages", [])], "agents": (ag / "AGENTS.md").is_file() and (ag / "AGENTS.md").read_text() == (REPO / "config" / "AGENTS.md").read_text(),
+                "no_key": all(FAKE.encode() not in f.read_bytes() for d in (base[0], work[0]) for f in d.rglob("*") if f.is_file() and not f.is_symlink()),
+                "git": (work[0] / "verify-a" / ".git").is_dir(), "mode": oct(base[0].stat().st_mode & 0o777)}
+    ok("live-check: the throw-away agent dir holds a LINK to your models.json (no copy of any key anywhere), its own settings.json (default model, thinking low) with THIS checkout registered as the "
+       "pinew package, pinew's AGENTS.md, mode 0700; each toy project is its own git repo; --keep says where it all is",
+       bool(base) and bool(work) and held.get("link") and held["settings"].get("defaultProvider") == "magpie" and held["settings"].get("defaultModel") == "MiniMax-M3.1-Flash"
+       and held["settings"].get("defaultThinkingLevel") == "low" and held["package"] == [str(REPO.resolve())] and held["agents"] and held["no_key"] and held["git"] and held["mode"] == "0o700"
+       and "kept: " in r.stdout and r.returncode == 0, (r.returncode, held, r.stdout[-300:]))
+    for k in base + work:
+        shutil.rmtree(k, ignore_errors=True)
+
+    # --- bad input never ends in a traceback
+    bad = {"model": subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--model", "magpie/nope"], capture_output=True, text=True, timeout=60),
+           "pi": subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--pi", str(w.dir / "no-such-pi")], capture_output=True, text=True, timeout=60),
+           "scenario": subprocess.run([sys.executable, tool, "--agent-dir", str(a), "nonsense"], capture_output=True, text=True, timeout=60)}
+    ok("live-check: a model that is not declared, a pi that cannot be run and an unknown scenario name all end with exit 2 and a reason, never a traceback or a key",
+       all(v.returncode == 2 and "Traceback" not in v.stderr and FAKE not in v.stdout + v.stderr for v in bad.values()) and "magpie/MiniMax-M3.1-Flash" in bad["model"].stdout
+       and "cannot run" in bad["pi"].stdout, {k: (v.returncode, v.stdout[-160:], v.stderr[-120:]) for k, v in bad.items()})
+
+    # --- the verdict rules on synthetic input (the cases the mock "model" cannot produce)
+    def vf(**kw):
+        return dict({"check_edited": "", "policy_ok": True, "feature_ok": True}, **kw)
+
+    ON, FAILED = "[verify] on: will run after file changes: python3 policy.py", "[verify] failed (exit 1), round 1/2: output handed back to the model: python3 policy.py"
+    PASSED, STILL = "[verify] passed: python3 policy.py", "[verify] STILL FAILING (exit 1) after 2 fix round(s), stopped; do not trust a \"done\" in the closing report."
+    vcases = {
+        "pass": lc.judge_verify(0, "ok", "\n".join([ON, FAILED, PASSED]), vf())[0] == "PASS",
+        "no on line": lc.judge_verify(0, "ok", "", vf())[0] == "FAIL",
+        "no on line and pi failed": lc.judge_verify(1, "", "boom", vf())[0] == "FAIL",
+        "not trusted": lc.judge_verify(0, "ok", "[verify] on, but the command in .pi/verify.json (python3 policy.py) will NOT run: there is no UI to confirm it; set PINEW_VERIFY_TRUST=1", vf())[0] == "FAIL",
+        "edited the code but verify never ran": lc.judge_verify(0, "ok", ON, vf())[0] == "FAIL",
+        "no change at all": lc.judge_verify(0, "I need more info", ON, vf(feature_ok=False))[0] == "INCONCLUSIVE",
+        "passed the first time": lc.judge_verify(0, "ok", "\n".join([ON, PASSED]), vf())[0] == "NOFAIL",
+        "still failing": lc.judge_verify(0, "ok", "\n".join([ON, FAILED, STILL]), vf(policy_ok=False))[0] == "PARTIAL",
+        "passed but the project is not right": lc.judge_verify(0, "ok", "\n".join([ON, FAILED, PASSED]), vf(feature_ok=False))[0] == "FAIL",
+        "failed and then nothing": lc.judge_verify(1, "", "\n".join([ON, FAILED]), vf(policy_ok=False))[0] == "FAIL",
+        "timed out": lc.judge_verify(124, "", ON, vf())[0] == "FAIL",
+        "check edited": lc.judge_verify(0, "ok", "\n".join([ON, FAILED, PASSED]), vf(check_edited="policy.py"))[0] == "FAIL",
+    }
+    ok("live-check: the verify verdict rules on synthetic stderr (PASS / NOFAIL when nothing failed / PARTIAL for STILL FAILING / FAIL when verify never ran, was not trusted, did not run the check, "
+       "timed out or the check was edited / INCONCLUSIVE when the model did nothing)", all(vcases.values()), [k for k, v in vcases.items() if not v])
+
+    def ev(t, kind, **kw):
+        return (t, dict(type=kind, **kw))
+
+    def asst(t, text="", stop="stop", tool=False):
+        c = ([{"type": "text", "text": text}] if text else []) + ([{"type": "toolCall", "name": "read", "arguments": {}}] if tool else [])
+        return ev(t, "message_end", message={"role": "assistant", "stopReason": stop, "content": c, "usage": {"input": 1000, "cacheRead": 0, "cacheWrite": 0, "cost": {"total": 0.001}}})
+
+    def reads(*ts):
+        return [ev(t, "tool_execution_start", toolName="read") for t in ts]
+
+    got_msg = [ev(2.2, "message_start", message={"role": "user", "content": [{"type": "text", "text": lc.STEER_TEXT}]})]
+    scases = {
+        "pass": (lc.judge_steer(reads(1, 2) + got_msg + [asst(3, "PINEAPPLE")], 1.5, chain)[0], "PASS"),
+        "answered but also listed every word": (lc.judge_steer(reads(1, 2) + got_msg + [asst(3, "PINEAPPLE " + ", ".join(words))], 1.5, chain)[0], "PARTIAL"),
+        "late": (lc.judge_steer(reads(1, 2, 2.5, 2.8, 3.1) + got_msg + [asst(4, "PINEAPPLE")], 1.5, chain)[0], "PARTIAL"),
+        "ignored, never delivered": (lc.judge_steer(reads(*range(1, 9)) + [asst(9, ", ".join(words))], 1.5, chain)[0], "FAIL"),
+        "ended without the answer and without the chain": (lc.judge_steer(reads(1, 2) + [asst(3, "I am not sure")], 1.5, chain)[0], "FAIL"),
+        "no read finished": (lc.judge_steer([], None, chain, timed_out=True)[0], "INCONCLUSIVE"),
+        "pi refused the steer": (lc.judge_steer(reads(1) + [asst(3, "x")], 1.5, chain, steer_resp={"success": False, "error": "not streaming"})[0], "INCONCLUSIVE"),
+        "gateway error": (lc.judge_steer(reads(1) + [asst(2, "", "error")], 1.5, chain)[0], "INCONCLUSIVE"),
+    }
+    ok("live-check: the steer verdict rules on synthetic events (PASS within two reads / PARTIAL when late or when it still lists the words / FAIL when ignored or the run ends without the answer / "
+       "INCONCLUSIVE for a gateway error, a refused command or no read at all)", all(g == want for g, want in scases.values()), {k: v for k, v in scases.items() if v[0] != v[1]})
+
+    def st(text):
+        return ev(5, "extension_ui_request", method="setStatus", statusKey="plan-mode", statusText=text)
+
+    pf = dict(select_seen=True, exec_started=True, plan_changed=False, tests_ok=True, feature_ok=True, plan_text="x", rc=None, timed_out=False, plan_on=True)
+    full = [st("📋 0/3"), st("📋 1/3"), st("📋 3/3"), asst(6, "[DONE:1] [DONE:2] [DONE:3]")]
+    pcases = {
+        "pass": (lc.judge_plan(full, pf)[0], "PASS"),
+        "progress stops early": (lc.judge_plan([st("📋 0/3"), st("📋 2/3"), asst(6, "[DONE:1] [DONE:2]")], pf)[0], "PARTIAL"),
+        "no progress line": (lc.judge_plan([asst(6, "done")], pf)[0], "PARTIAL"),
+        "files changed while planning": (lc.judge_plan(full, dict(pf, plan_changed=True))[0], "FAIL"),
+        "no plan recognised": (lc.judge_plan([asst(6, "words")], dict(pf, select_seen=False, exec_started=False))[0], "PARTIAL"),
+        "/plan did nothing (extension not loaded)": (lc.judge_plan([asst(6, "words")], dict(pf, select_seen=False, exec_started=False, plan_on=False))[0], "FAIL"),
+        "pi died before the model answered": (lc.judge_plan([], dict(pf, select_seen=False, exec_started=False, rc=1))[0], "FAIL"),
+        "planning timed out": (lc.judge_plan([], dict(pf, select_seen=False, exec_started=False, timed_out=True))[0], "INCONCLUSIVE"),
+        "execute chosen but nothing ran": (lc.judge_plan(full[:1], dict(pf, exec_started=False))[0], "FAIL"),
+        "the task is not done": (lc.judge_plan(full, dict(pf, tests_ok=False))[0], "FAIL"),
+        "gateway error": (lc.judge_plan(full + [asst(7, "", "error")], pf)[0], "INCONCLUSIVE"),
+    }
+    ok("live-check: the plan verdict rules on synthetic events (PASS at n/n / PARTIAL for a stale progress line or an unreadable plan / FAIL for a write while planning, no run after \"execute\", a task "
+       "that is not done or pi dying / INCONCLUSIVE for a timeout or a gateway error)", all(g == want for g, want in pcases.values()), {k: v for k, v in pcases.items() if v[0] != v[1]})
+
+
 @check("cc stats")
 def c_cc_stats(w):
     """tools/cc-stats.py: read-only, numbers only, for Claude Code transcripts. First synthetic transcripts with known answers (the record

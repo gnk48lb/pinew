@@ -157,7 +157,7 @@ export function extractTodoItems(message: string): TodoItem[] {
 
 export function extractDoneSteps(message: string): number[] {
 	const steps: number[] = [];
-	for (const match of message.matchAll(/\[DONE:(\d+)\]/gi)) {
+	for (const match of message.matchAll(/\[\s*DONE\s*:\s*(\d+)\s*\]/gi)) { // "[DONE: 3]" counts too (pinew v2.1.4): a model that adds a space did the step
 		const step = Number(match[1]);
 		if (Number.isFinite(step)) steps.push(step);
 	}

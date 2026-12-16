@@ -105,7 +105,7 @@ PINEW_VERIFY_TRUST=1 pd --verify -p "$(cat task.md)"
 
 `/preset`（或 `Ctrl+Shift+U` 轮换）· `/plan` `/todos` · `/verify` · `/undo` · `/budget` · `/cost` · `/delegate`（派一个子 agent 去查东西；默认关，`pi --delegate` 开，每次请求多约 100 token） · `/model`（换模型，会断一次缓存） · `/thinking` 或 `Shift+Tab`（换思考档） · `/new` `/resume` `pi --continue` · 提示模板 `/review` `/commit` `/explain` `/init` · 技能 `/skill:debug` `/skill:refactor`。
 
-**想知道它在你的模型上到底行不行**：`python3 ~/pinew/tools/live-check.py`（验证闭环、插话、计划模式各跑一次，几美分、几分钟，输出每项 PASS / PARTIAL / FAIL；先加 `--dry-run` 看它要做什么，不发请求）；自动压缩用 `python3 ~/pinew/tools/compact-check.py`。
+**想知道它在你的模型上到底行不行**：`python3 ~/pinew/tools/live-check.py`（验证闭环、插话、计划模式各跑一次，输出每项 PASS / PARTIAL / FAIL；实测不到 1 美分、不到一分钟——pi 1.8.0 + MiniMax-M3.1-Flash、真网关、4 次完整运行，每次 16–18 次请求、$0.0030–0.0033，换更贵或更慢的模型会按比例变；先加 `--dry-run` 看它要做什么，不发请求）；自动压缩用 `python3 ~/pinew/tools/compact-check.py`。
 
 ## 6. 出问题时
 
@@ -115,7 +115,7 @@ PINEW_VERIFY_TRUST=1 pd --verify -p "$(cat task.md)"
 
 - **真 TUI 里的手感**：插话 / 追加 / 停的键，我是按 pi 自带文档写的，并在沙箱里用 RPC 测了“插话送达、不重置预算、前缀只追加”；没有人在真终端里按过。第一次长任务时请留意，不对劲就告诉我。
 - **压缩在 35 万这个规模上**：2 万触发点的版本在你的网关上测过、通过了（FACTS N50）；35 万时一次摘要请求约 35 万 token（按单价估约 5 美分），网关会不会嫌大、摘要质量如何，第一次真遇到才知道。现在是开着的（N52）；遇到卡住或摘要明显丢事，告诉我。
-- **计划模式、插话、验证闭环在你实际用的模型上（MiniMax 等）**：会不会按格式写计划、插话后多快改方向、检查失败后会不会凭输出修好——`python3 ~/pinew/tools/live-check.py` 会各跑一次（v2.1.3 起；沙箱里用模拟网关测过，真网关的结果出来之前都算没验证）。`delegate`（子 agent）在 MiniMax 上会不会老实用，还没有这样的检查。
+- **计划模式、插话、验证闭环在你实际用的模型上（MiniMax 等）**：会不会按格式写计划、插话后多快改方向、检查失败后会不会凭输出修好——`python3 ~/pinew/tools/live-check.py` 会各跑一次（v2.1.3 起）。**真网关上 4 次完整运行的结果（12-15，pi 1.8.0 · MiniMax-M3.1-Flash，FACTS N56）**：验证闭环 4/4、插话 4/4 通过；计划模式 2 次通过、2 次模型漏标最后一步的 `[DONE:n]`（v2.1.4 起漏标时会提醒一次，还不标就关掉进度跟踪并提示）；验证闭环 4/4 的收尾报告只提了最后那处修复、没提主要改动的文件（v2.1.4 起回传消息里加了一句要求，效果要再跑一次才知道）——所以走开用法读完收尾报告后，改动清单以 `git diff --stat` 为准。只有一个模型、一个 pi 版本的数据。`delegate`（子 agent）在 MiniMax 上会不会老实用，还没有这样的检查。
 - **哪个模型更适合你的项目**：编码质量很大程度由模型决定，pinew 改不了；目前没有数据说哪个更好。我打算后面用你的项目做一个小的对比方法，到时再请你点头。
 - **搬回 Windows**：pi 在 Windows 原生用 Git Bash。`/verify` 已改成用 pi 自己的那个 shell（在沙箱里模拟 Windows 的做法测过，随下一个版本到你那里）；启动脚本、安装器、其余扩展都没在原生 Windows 上测过，清单和风险排序在 `docs/WINDOWS.md`。WSL 里一切照旧。要搬之前我先做一次体检。
 - **GUI（alma + herdr）**：没试过；只读过它们的文档（FACTS N51），没读源码。要用之前我先读源码再说。

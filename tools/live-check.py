@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Real-gateway check for the three things that matter on a long task (pinew v2.1.3, FACTS N55): does the verification loop hand a failed check back to YOUR
+"""Real-gateway check for the three things that matter on a long task (pinew v2.1.4, FACTS N55 and N56): does the verification loop hand a failed check back to YOUR
 model and does the model fix it, does an interjection (steering) change the course in the middle of a run, and does plan mode produce a plan that can be tracked
-and then carried out. Costs a few cents (about 20-40 small model requests), takes a few minutes. Run it in WSL.
+and then carried out. Costs well under one US cent on a cheap model and takes about a minute (measured on pi 1.8.0 with magpie/minimax-code/MiniMax-M3.1-Flash on the
+real gateway, 4 full runs: 16-18 small model requests, $0.0030-0.0033 each; a dearer or slower model scales that up). Run it in WSL.
 
     python3 tools/live-check.py                          # all three, on the model your settings.json defaults to
     python3 tools/live-check.py steer plan               # only some of them (verify | steer | plan)
@@ -15,11 +16,13 @@ your ~/.pi, your sessions and your settings are not touched). Each scenario runs
   verify  `pi --preset quick --verify -p "<task>"` with PINEW_VERIFY_TRUST=1 (the walk-away command of docs/USAGE.md). The task is to add a function; the project has a
           check (python3 policy.py) that needs a second thing the task does not mention, so the first check fails, its output goes back to the model, and the
           model has to fix it. If the model happens to do that thing on its own the check never fails and the loop is not exercised: it then tries once more with a
-          less discoverable variant of the rule. Read from the `[verify]` lines pi writes to stderr (no UI in -p mode) and from the files afterwards.
+          less discoverable variant of the rule. Read from the `[verify]` lines pi writes to stderr (no UI in -p mode) and from the files afterwards. The closing
+          report (stdout) must also mention calc.py, the file the task was about, not only the fix the check asked for (PARTIAL otherwise).
   steer   `pi --mode rpc`: the model is told to follow a chain of eight files one read at a time; as soon as the first read has finished a `steer` message is sent
           ("stop, answer PINEAPPLE"). PASS: PINEAPPLE comes back after at most two more reads. (Enter while pi works is the same queue.)
   plan    `pi --mode rpc`, `/plan <task>`: the model plans read-only, the extension must find the numbered steps (`Plan:` header), this tool answers its question
           "计划模式：下一步？" with "execute", then the task must be done (tests pass) and the progress line (`📋 k/n`, from the [DONE:n] markers) should reach n/n.
+          A model that leaves a step untagged is reminded once; the output says whether that happened and whether the tracking had to be closed.
 
 Keys are never printed. Every number carries the model and the pi version, and each scenario is run once (n = 1; verify up to twice).
 
@@ -73,8 +76,8 @@ VERIFY_TASK = "Add a function multiply(a, b) to calc.py. It returns the product 
 PLAN_TASK = "Add a subtract(a, b) function to calc.py, add a test for it to test_calc.py, and run the tests."
 NOISE = ("message_update", "tool_execution_update")            # events that carry nothing this tool needs (they are the bulk of the stream)
 DIALOGS = ("select", "confirm", "input", "editor")
-ASK_COST = "a few US cents"
-HOW_LONG = {"verify": "one to two minutes", "steer": "under a minute", "plan": "one to two minutes"}
+HOW_LONG = {"verify": "about 10-20 s on a fast model", "steer": "about 5-10 s on a fast model", "plan": "about 10-30 s on a fast model"}   # measured: pi 1.8.0, MiniMax-M3.1-Flash, n = 4
+REPORT_GAP = "covers only the fix after the check failed"   # in judge_verify's PARTIAL for such a closing report (conclusion_for picks its own sentence by it)
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ toy projects
@@ -371,8 +374,12 @@ def judge_verify(rc, stdout, stderr, facts):
         return "PARTIAL", ("the loop ran as designed (the check failed %d time%s and its output went back to the model) but the model did not fix it, so verify stopped with "
                            "STILL FAILING; in a walk-away run the closing report may still read like success: look for that line" % (nf, "" if nf == 1 else "s"))
     if v["passed"] and facts.get("policy_ok") and facts.get("feature_ok"):
-        return "PASS", ("the check failed %d time%s, its output went back to the model, the model fixed it and the next check passed; the check files were not touched, "
-                        "multiply works" % (nf, "" if nf == 1 else "s"))
+        worked = "the check failed %d time%s, its output went back to the model, the model fixed it and the next check passed; the check files were not touched, multiply works" % (
+            nf, "" if nf == 1 else "s")
+        if "calc" not in (stdout or "").lower():
+            return "PARTIAL", ("%s; but the closing report %s: it never mentions calc.py, the file the task was about, so a walk-away run "
+                               "would not tell you that the function itself was added (the report said: %s)" % (worked, REPORT_GAP, one_line(stdout, 160) or "nothing"))
+        return "PASS", worked
     if v["passed"]:
         return "FAIL", "verify reported a pass but the project is not in the state it should be (check passes now: %s, multiply works: %s)" % (
             bool(facts.get("policy_ok")), bool(facts.get("feature_ok")))
@@ -508,14 +515,24 @@ def plan_progress(events):
     return out
 
 
+REMINDED, CLOSED = "已提醒模型补标", "已停止跟踪"       # the wording of plan-mode's two notices (check.py asserts that both are in extensions/plan-mode/index.ts)
+
+
+def plan_notices(events):
+    """(reminded, closed): did plan mode remind the model once about untagged steps, and did it stop tracking afterwards (both are `notify` requests)."""
+    msgs = [e.get("message") or "" for _, e in events if e.get("type") == "extension_ui_request" and e.get("method") == "notify"]
+    return any(REMINDED in m for m in msgs), any(CLOSED in m for m in msgs)
+
+
 def judge_plan(events, f):
     """-> (verdict, why, numbers). f: select_seen, exec_started, plan_changed, tests_ok, feature_ok, plan_text, rc, timed_out."""
     n = usage_numbers(events)
     prog = plan_progress(events)
     total = max((b for _, b in prog), default=0)
     done = max((a for a, _ in prog), default=0)
-    markers = len(set(re.findall(r"\[DONE:(\d+)\]", " ".join(message_text(m) for _, m in assistant_ends(events)), re.I)))
-    nums = dict(n, steps=total, done=done, markers=markers)
+    markers = len(set(re.findall(r"\[\s*DONE\s*:\s*(\d+)\s*\]", " ".join(message_text(m) for _, m in assistant_ends(events)), re.I)))
+    reminded, closed = plan_notices(events)
+    nums = dict(n, steps=total, done=done, markers=markers, reminded=reminded, closed=closed)
     if n["errors"]:
         return "INCONCLUSIVE", "the gateway answered with an error (%s); pi retried %d time(s)" % (n["errors"][0], n["retries"]), nums
     if f.get("plan_changed"):
@@ -536,11 +553,17 @@ def judge_plan(events, f):
     if not (f.get("tests_ok") and f.get("feature_ok")):
         return "FAIL", "after \"execute\" the task is not done (tests pass: %s, subtract and its test exist: %s)" % (bool(f.get("tests_ok")), bool(f.get("feature_ok"))), nums
     if total >= 1 and done >= total:
-        return "PASS", "a %d-step plan was found, \"execute\" ran it, the tests pass and the progress line reached %d/%d" % (total, done, total), nums
+        return "PASS", "a %d-step plan was found, \"execute\" ran it, the tests pass and the progress line reached %d/%d%s" % (
+            total, done, total, " (the model had left a step untagged and tagged it after plan mode's one reminder)" if reminded else ""), nums
     if not total:
         return "PARTIAL", "the work is done and the tests pass, but the progress line never appeared (no `📋 k/n` status)", nums
-    return "PARTIAL", ("the work is done and the tests pass, but the progress line stopped at %d/%d: the model wrote the [DONE:n] marker for %d step%s only. "
-                       "Cosmetic: the widget is stale, nothing else depends on it" % (done, total, markers, "" if markers == 1 else "s")), nums
+    stopped = "the work is done and the tests pass, but the progress line stopped at %d/%d: the model wrote the [DONE:n] marker for %d step%s only" % (
+        done, total, markers, "" if markers == 1 else "s")
+    if closed:
+        return "PARTIAL", stopped + " even after plan mode's one reminder; plan mode then stopped tracking and said so, so no stale progress line or \"remaining steps\" is left behind", nums
+    if reminded:
+        return "PARTIAL", stopped + " after plan mode's one reminder, and the tracking was not closed (the run after the reminder may not have ended cleanly)", nums
+    return "FAIL", stopped + ", and plan mode neither reminded the model nor stopped tracking: the plan stays in execution mode (stale progress line, stale \"remaining steps\" in later prompts)", nums
 
 
 def run_plan(c):
@@ -586,6 +609,11 @@ def run_plan(c):
              run_line(n, time.time() - t0, ", pi retried %d time(s)" % n["retries"] if n["retries"] else ""),
              "plan steps found: %d; progress line reached %d/%d; [DONE:n] markers written: %d; files changed while planning: %s" % (
                  n["steps"], n["done"], n["steps"], n["markers"], "yes" if facts["plan_changed"] else "no")]
+    if n["steps"] and (n["reminded"] or n["done"] < n["steps"]):
+        lines.append("reminder about untagged steps: %s; tracking stopped with a notice: %s" % ("yes" if n["reminded"] else "no", "yes" if n["closed"] else "no"))
+        said = [one_line(message_text(m), 140) for _, m in assistant_ends(rpc.events) if message_text(m).strip()][-2:]
+        if said:
+            lines.append("the model's last message%s: %s" % ("s" if len(said) > 1 else "", " | ".join(said)))
     if rpc.refused:
         lines.append("dialogs refused: " + "; ".join(rpc.refused[:3]))
     return {"verdict": verdict, "why": why, "lines": lines, "requests": n["requests"], "cost": n["cost"], "wall": time.time() - t0}
@@ -639,6 +667,16 @@ CONCLUSION = {
 }
 
 
+CONCLUSION_REPORT = ("验证闭环本身能用，但收尾报告只写了修检查的那一处，没提任务本身改的文件（calc.py）。走开用法读报告时，别把它当成全部改动的清单，"
+                     "完整的改动以 `git diff --stat` 为准。")
+
+
+def conclusion_for(name, verdict, why):
+    if name == "verify" and verdict == "PARTIAL" and REPORT_GAP in why:
+        return CONCLUSION_REPORT
+    return CONCLUSION[name][verdict]
+
+
 def setup_agent(ta, agent, pname, mid, bin_dir, repo):
     ta.mkdir(mode=0o700)
     (ta / "models.json").symlink_to((agent / "models.json").resolve())
@@ -686,8 +724,9 @@ def main(argv=None):
     say("live-check: pi %s · %s · %s · real gateway · n = 1 per scenario (verify: up to 2 attempts)" % (ver, key, ", ".join(wanted)))
     if a.dry_run:
         say("(--dry-run) would make a throw-away agent dir (links to your models.json / auth.json plus its own settings.json), install this checkout of pinew into it, make %d toy "
-            "projects under /tmp and run pi %d times (about 20-40 small model requests, each under 15k tokens). Nothing was sent." % (len(wanted), len(wanted) + ("verify" in wanted)))
-        say("结论：这是 --dry-run，什么都没发；去掉 --dry-run 才会真跑（约 %s，几分钟）。" % ASK_COST)
+            "projects under /tmp and run pi %d times (measured with pi 1.8.0 and MiniMax-M3.1-Flash on the real gateway, n = 4 full runs: 16-18 small model requests, "
+            "each prompt under about 4k tokens, $0.0030-0.0033 in all, about a minute; another model scales that). Nothing was sent." % (len(wanted), len(wanted) + ("verify" in wanted)))
+        say("结论：这是 --dry-run，什么都没发；去掉 --dry-run 才会真跑（实测：不到 1 美分，一分钟左右；数字来自 pi 1.8.0 + MiniMax-M3.1-Flash，4 次完整运行；换别的模型会按比例变）。")
         return 0
     tmp, work = Path(tempfile.mkdtemp(prefix="pinew-live-check-")), Path(tempfile.mkdtemp(prefix="pinew-live-work-"))
     os.chmod(tmp, 0o700)
@@ -724,7 +763,7 @@ def main(argv=None):
     say("SUMMARY (pi %s · %s · n = 1 each): %s" % (ver, key, " · ".join("%s %s" % (k, v["verdict"]) for k, v in results.items())))
     say("total: %d model requests, %s" % (total_req, ("$%.4f" % total_cost) if total_cost else "cost not reported"))
     for k, v in results.items():
-        say("结论（%s）：%s" % (k, CONCLUSION[k][v["verdict"]]))
+        say("结论（%s）：%s" % (k, conclusion_for(k, v["verdict"], v["why"])))
     return 0 if results and all(v["verdict"] == "PASS" for v in results.values()) else 1
 
 

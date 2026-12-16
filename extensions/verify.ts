@@ -184,7 +184,8 @@ export default function verifyExtension(pi: ExtensionAPI) {
 		say(ctx, "warning", `验证没过（第 ${rounds}/${cfg.maxRounds} 轮）：已把输出交给模型接着修`, `failed (${why}), round ${rounds}/${cfg.maxRounds}: output handed back to the model: ${cfg.cmd}`);
 		const content =
 			`[pinew verify] The check command failed${r.timedOut ? ` (timed out after ${cfg.timeoutSec}s)` : ` (exit ${r.code})`}: ${cfg.cmd}\n\n${tail(r.out) || "(no output)"}\n\n` +
-			"Fix the cause. Do not edit test files or test configuration, and do not skip tests, just to make the check pass unless the task asks for it. If you cannot fix it, say so plainly in your report.";
+			"Fix the cause. Do not edit test files or test configuration, and do not skip tests, just to make the check pass unless the task asks for it. If you cannot fix it, say so plainly in your report. " +
+			"Your closing report must still cover everything you changed for the original task (every file), not only this fix.";
 		return { entries: [...event.entries, { type: "custom_message", customType: "pinew-verify", content, display: false }], continue: true };
 	});
 

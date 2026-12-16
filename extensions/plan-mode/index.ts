@@ -21,6 +21,11 @@
  * Prefix: no tool and no system-prompt text. While plan mode is on, ONE short message is appended before each user prompt
  * (append-only); switching plan mode on/off mid-session changes the tool table, which costs one cache miss (FACTS B5); `pi --plan`
  * starts in plan mode, so the tools are right from the first request.
+ * Tags (v2.1.4): the model must write [DONE:n] for every step, and the LAST one is the tag it forgets (2 of 4 real plans, pi 1.8.0 / MiniMax-M3.1-Flash,
+ * FACTS N56). A plan with an untagged step used to stay in execution mode for good: a stale `📋 k/n` line, and "[EXECUTING PLAN] Remaining steps" injected
+ * into every later prompt. So the wording now asks for the last tag in so many words, and `agent_before_settle` (the hook verify.ts uses) asks ONCE for the
+ * missing tags when a run ends cleanly with steps untagged; if they are still missing after that, tracking is closed with a notice. Escape or an error
+ * keeps the state (the user carries on), and the extra request is only ever spent on a plan that would otherwise be stuck.
  */
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
@@ -38,6 +43,20 @@ const PLAN_MANAGED_TOOLS = new Set<string>([...PLAN_MODE_TOOLS, ...NORMAL_MODE_T
 const CHOICE_EXECUTE = "执行计划（跟踪进度）";
 const CHOICE_STAY = "留在计划模式";
 const CHOICE_REFINE = "修改计划";
+
+// What the model is told about the tags (English, model-facing). Used by the execute message and by the context added to later prompts.
+const DONE_RULE =
+	"After you finish a step, write its tag, for example [DONE:2], in the same message. " +
+	"Tag every step, the last one too: if your closing message covers steps you have not tagged yet, end it with their tags.";
+
+// The one reminder sent when a run ends cleanly with steps still untagged. Custom-message text (model-facing, English).
+function nudgeText(open: TodoItem[]): string {
+	return (
+		`[pinew plan] No [DONE:n] tag yet for:\n${open.map((t) => `${t.step}. ${t.text}`).join("\n")}\n` +
+		`If they are finished, reply with just their tags (for example [DONE:${open[0]?.step ?? 1}]). ` +
+		"If one is not finished, continue with it, or say what is blocking you."
+	);
+}
 
 interface PlanModeState {
 	enabled: boolean;
@@ -63,6 +82,7 @@ export default function planModeExtension(pi: ExtensionAPI): void {
 	let planModeEnabled = false;
 	let executionMode = false;
 	let todoItems: TodoItem[] = [];
+	let nudged = false; // the one reminder about untagged steps has been sent for this execution
 	let toolsBeforePlanMode: string[] | undefined;
 
 	pi.registerFlag("plan", {
@@ -140,6 +160,7 @@ export default function planModeExtension(pi: ExtensionAPI): void {
 	function togglePlanMode(ctx: ExtensionContext): void {
 		planModeEnabled = !planModeEnabled;
 		executionMode = false;
+		nudged = false;
 		todoItems = [];
 
 		if (planModeEnabled) {
@@ -151,6 +172,21 @@ export default function planModeExtension(pi: ExtensionAPI): void {
 		}
 		updateStatus(ctx);
 		persistState();
+	}
+
+	// Stop tracking a plan whose steps are done (or abandoned) but not all tagged: no stale status line, no stale "remaining steps" in later prompts.
+	function closeUnfinishedPlan(ctx: ExtensionContext, open: TodoItem[]): void {
+		const total = todoItems.length;
+		executionMode = false;
+		nudged = false;
+		todoItems = [];
+		updateStatus(ctx);
+		persistState();
+		ctx.ui.notify(
+			`计划进度已停止跟踪：${total} 步里有 ${open.length} 步（第 ${open.map((t) => t.step).join("、")} 步）模型没标 [DONE:n]，提醒过一次也没标。` +
+				`如果它们其实没做完，直接说"接着做第 ${open[0]?.step ?? 1} 步"。`,
+			"warning",
+		);
 	}
 
 	pi.registerCommand("plan", {
@@ -257,7 +293,7 @@ Remaining steps:
 ${todoList}
 
 Execute each step in order.
-After completing a step, include a [DONE:n] tag in your response.`,
+${DONE_RULE}`,
 					display: false,
 				},
 			};
@@ -276,6 +312,21 @@ After completing a step, include a [DONE:n] tag in your response.`,
 		persistState();
 	});
 
+	// The last actionable boundary of a run (the hook verify.ts uses; pi skips it after Escape). A run that ends cleanly while plan steps are still untagged gets ONE
+	// reminder (appended to the same conversation, one more request); if the steps are still untagged when it ends again, tracking is closed with a notice.
+	pi.on("agent_before_settle", async (event, ctx) => {
+		if (!executionMode || todoItems.length === 0) return;
+		if (event.outcome !== "completed") return; // aborted or failed: keep the state, the user carries on
+		const open = todoItems.filter((t) => !t.completed);
+		if (open.length === 0) return; // agent_end closes a finished plan
+		if (!nudged) {
+			nudged = true;
+			ctx.ui.notify(`计划里还有 ${open.length} 步没标 [DONE:n]（第 ${open.map((t) => t.step).join("、")} 步）：已提醒模型补标一次。`, "info");
+			return { entries: [...event.entries, { type: "custom_message", customType: "plan-mode-nudge", content: nudgeText(open), display: true }], continue: true };
+		}
+		closeUnfinishedPlan(ctx, open);
+	});
+
 	// Handle plan completion and plan mode UI
 	pi.on("agent_end", async (event, ctx) => {
 		// Check if execution is complete
@@ -287,6 +338,7 @@ After completing a step, include a [DONE:n] tag in your response.`,
 					{ triggerTurn: false },
 				);
 				executionMode = false;
+				nudged = false;
 				todoItems = [];
 				updateStatus(ctx);
 				persistState(); // Save cleared state so resume doesn't restore old execution mode
@@ -319,6 +371,7 @@ After completing a step, include a [DONE:n] tag in your response.`,
 
 			planModeEnabled = false;
 			executionMode = true;
+			nudged = false;
 			restoreNormalModeTools();
 			updateStatus(ctx);
 			persistState();
@@ -330,7 +383,7 @@ Remaining steps:
 ${remainingList}
 
 Start with: ${firstTodoItem.text}
-After completing a step, include a [DONE:n] tag in your response.`;
+${DONE_RULE}`;
 			pi.sendMessage(
 				{ customType: "plan-mode-execute", content: execMessage, display: true },
 				{ triggerTurn: true, deliverAs: "followUp" },

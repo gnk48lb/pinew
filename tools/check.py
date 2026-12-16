@@ -758,6 +758,157 @@ def c_plan(w):
        "%d requests" % len(rows2))
 
 
+@check("plan tracking")
+def c_plan_tracking(w):
+    """The [DONE:n] safety net of extensions/plan-mode (v2.1.4, FACTS N56): a model that forgets the tag of the last step is reminded ONCE, and if it still does not tag it the tracking is
+    closed with a notice, so no stale `📋 k/n` line and no stale "[EXECUTING PLAN] Remaining steps" in later prompts. Escape or an error keeps the state. The handlers run here under node
+    with a fake pi object (the same way the Windows shell code is run); the end-to-end run against a scripted model is in the "live check" group."""
+    ver = subprocess.run(["node", "--version"], capture_output=True, text=True).stdout.strip().lstrip("v").split(".")
+    if not ver or not ver[0].isdigit() or (int(ver[0]), int(ver[1]) if len(ver) > 1 and ver[1].isdigit() else 0) < (22, 6):
+        ok("plan tracking: skipped (node %s cannot strip TypeScript types; needs 22.6 or newer)" % ".".join(ver), True, ver)
+        return
+    harness = w.dir / "plan-tracking-harness.mjs"
+    harness.write_text("""
+import planMode from %(url)s;
+
+function world() {
+  const handlers = {}, commands = {}, sent = [], entries = [], notes = [], status = {}, widgets = {};
+  const pi = {
+    registerFlag() {}, getFlag() { return false; },
+    registerCommand(name, def) { commands[name] = def; },
+    on(ev, fn) { (handlers[ev] ||= []).push(fn); },
+    appendEntry(type, data) { entries.push({ type: "custom", customType: type, data: JSON.parse(JSON.stringify(data)) }); },
+    sendMessage(m, o) { sent.push({ m, o }); },
+    sendUserMessage(t, o) { sent.push({ user: t, o }); },
+    getActiveTools() { return ["read", "bash", "edit", "write"]; },
+    setActiveTools() {},
+  };
+  planMode(pi);
+  const ctx = {
+    hasUI: true,
+    ui: {
+      notify: (m, t) => notes.push({ m, t: t ?? "info" }),
+      setStatus: (k, v) => { status[k] = v; },
+      setWidget: (k, v) => { widgets[k] = v; },
+      theme: { fg: (_c, t) => t, strikethrough: (t) => t },
+      select: async () => "执行计划（跟踪进度）",
+      editor: async () => "",
+    },
+    sessionManager: { getEntries: () => [] },
+  };
+  const fire = async (ev, event) => { let last; for (const h of handlers[ev] || []) { const r = await h({ type: ev, ...event }, ctx); if (r !== undefined) last = r; } return last; };
+  const asst = (text, stopReason = "stop") => ({ role: "assistant", content: [{ type: "text", text }], stopReason });
+  const PLAN = "I looked around.\\n\\nPlan:\\n1. Add subtract\\n2. Add a test\\n3. Run the tests";
+  let started = false;
+  const start = async (task = "do it") => {
+    if (!started) { await fire("session_start", {}); started = true; }
+    await commands.plan.handler(task, ctx);
+    await fire("agent_end", { messages: [asst(PLAN)] });
+  };
+  const settle = (outcome = "completed", extra = []) => fire("agent_before_settle", { outcome, entries: extra });
+  const tag = (text) => fire("turn_end", { message: asst(text) });
+  return { handlers, commands, sent, entries, notes, status, widgets, ctx, fire, asst, start, settle, tag };
+}
+
+const out = {};
+
+// 1. the wording the model gets, the tolerant tag, Escape/error keep the state, one reminder, then the tracking is closed
+{
+  const x = world();
+  await x.start();
+  out.exec = x.sent.find((s) => s.m?.customType === "plan-mode-execute")?.m.content;
+  out.hidden = (await x.fire("before_agent_start", { messageType: "user" }))?.message?.content;
+  await x.tag("[DONE:1] done");
+  await x.tag("ok [DONE: 2]");
+  out.status2 = x.status["plan-mode"];
+  const keep = {};
+  const n0 = x.notes.length;
+  for (const outcome of ["aborted", "error"]) {
+    const r = await x.settle(outcome);
+    keep[outcome] = { none: r === undefined, notes: x.notes.length - n0, status: x.status["plan-mode"], ctx: !!(await x.fire("before_agent_start", { messageType: "user" })) };
+  }
+  out.keep = keep;
+  const prior = [{ type: "custom_message", customType: "pinew-verify", content: "handback", display: false }];
+  const r1 = await x.settle("completed", prior);
+  out.nudge = r1 && { cont: r1.continue, types: r1.entries.map((e) => e.customType), text: r1.entries[1]?.content, display: r1.entries[1]?.display, note: x.notes.at(-1) };
+  out.status_after_nudge = x.status["plan-mode"];
+  const r2 = await x.settle("completed");
+  out.closed = { none: r2 === undefined, note: x.notes.at(-1), status: x.status["plan-mode"] ?? null, widget: x.widgets["plan-todos"] ?? null, saved: x.entries.at(-1).data,
+                 ctx: (await x.fire("before_agent_start", { messageType: "user" })) === undefined };
+  const n1 = x.notes.length;
+  const r3 = await x.settle("completed");
+  out.closed_again = r3 === undefined && x.notes.length === n1;
+}
+
+// 2. the model tags the last step after the reminder: the plan completes the normal way, and the next plan gets its own reminder
+{
+  const x = world();
+  await x.start();
+  await x.tag("[DONE:1] [DONE:2]");
+  const r1 = await x.settle();
+  await x.tag("[DONE:3]");
+  await x.fire("agent_end", { messages: [x.asst("[DONE:3]")] });
+  out.complete = { nudged: !!r1?.continue, sent: x.sent.filter((s) => s.m?.customType === "plan-complete").length, status: x.status["plan-mode"] ?? null, saved: x.entries.at(-1).data,
+                   settle_after: (await x.settle()) === undefined };
+  await x.start("again");
+  await x.tag("[DONE:1]");
+  const again = await x.settle();
+  out.second_plan = { nudged: !!again?.continue, names: (again?.entries || []).map((e) => e.customType), note: x.notes.at(-1)?.m };
+}
+
+// 3. nothing to remind about: every step tagged in the first run; plan mode itself (not executing); no plan at all
+{
+  const x = world();
+  await x.start();
+  await x.tag("[DONE:1] [DONE:2] [DONE:3]");
+  await x.fire("agent_end", { messages: [x.asst("[DONE:3]")] });
+  const done = await x.settle();
+  const z = world();
+  await z.fire("session_start", {});
+  out.quiet = { all_tagged: done === undefined, no_plan: (await z.settle()) === undefined };
+  const planning = world();
+  await planning.fire("session_start", {});
+  await planning.commands.plan.handler("think first", planning.ctx);
+  out.quiet.plan_mode_only = (await planning.settle()) === undefined;
+}
+console.log(JSON.stringify(out));
+""" % {"url": json.dumps((REPO / "extensions" / "plan-mode" / "index.ts").as_uri())})
+    r = subprocess.run(["node", "--experimental-strip-types", "--no-warnings", str(harness)], capture_output=True, text=True, timeout=120, cwd=str(w.dir))
+    try:
+        o = json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception:
+        o = {}
+    ok("plan tracking: the harness ran (the extension was imported under node and driven through a whole plan)", r.returncode == 0 and len(o) >= 8, (r.returncode, r.stderr[-500:], r.stdout[-200:]))
+    if not o:
+        return
+    ok("plan tracking: the execute message and the context added to later prompts both ask for the last tag in so many words (\"Tag every step, the last one too\"), and the old one-liner is gone",
+       all("Tag every step, the last one too" in (o.get(k) or "") and "[DONE:2]" in (o.get(k) or "") and "After completing a step" not in (o.get(k) or "") for k in ("exec", "hidden")), (o.get("exec"), o.get("hidden")))
+    ok("plan tracking: \"[DONE: 2]\" (a space) counts as a tag", o.get("status2") == "📋 2/3", o.get("status2"))
+    ok("plan tracking: Escape or an error keeps everything as it was: no reminder, no notice, the status line stays, and the \"[EXECUTING PLAN]\" context is still added to a later prompt",
+       o["keep"]["aborted"] == {"none": True, "notes": 0, "status": "📋 2/3", "ctx": True} and o["keep"]["error"] == {"none": True, "notes": 0, "status": "📋 2/3", "ctx": True}, o["keep"])
+    n = o.get("nudge") or {}
+    ok("plan tracking: a run that ends cleanly with step 3 untagged gets ONE reminder: it keeps whatever other extensions appended (verify's hand-back comes first), adds one visible custom message "
+       "that names the step and asks for just the tag, continues the run, and tells the user in Chinese; the status line is unchanged",
+       n.get("cont") is True and n.get("types") == ["pinew-verify", "plan-mode-nudge"] and n.get("display") is True and "[pinew plan] No [DONE:n] tag yet for:\n3. " in n.get("text", "")
+       and "reply with just their tags (for example [DONE:3])" in n.get("text", "") and "已提醒模型补标一次" in (n.get("note") or {}).get("m", "") and (n.get("note") or {}).get("t") == "info"
+       and o.get("status_after_nudge") == "📋 2/3", n)
+    c = o.get("closed") or {}
+    ok("plan tracking: if step 3 is still untagged when the run ends again, the tracking is closed: no more status line or widget, the saved state is not executing and has no steps, a Chinese warning "
+       "says which step and what to say if it was not finished, and the next prompt gets no \"[EXECUTING PLAN]\" context; a third settle does nothing more",
+       c.get("none") is True and c.get("status") is None and c.get("widget") is None and c.get("saved", {}).get("executing") is False and c.get("saved", {}).get("todos") == []
+       and "已停止跟踪" in (c.get("note") or {}).get("m", "") and "第 3 步" in (c.get("note") or {}).get("m", "") and "接着做第 3 步" in (c.get("note") or {}).get("m", "")
+       and (c.get("note") or {}).get("t") == "warning" and c.get("ctx") is True and o.get("closed_again") is True, c)
+    k = o.get("complete") or {}
+    ok("plan tracking: a model that tags the last step after the reminder finishes the plan the normal way (one Plan Complete! message, status cleared, saved state not executing), and the next plan "
+       "gets its own reminder (the one-reminder flag is per execution)",
+       k.get("nudged") is True and k.get("sent") == 1 and k.get("status") is None and k.get("saved", {}).get("executing") is False and k.get("settle_after") is True
+       and (o.get("second_plan") or {}).get("nudged") is True and (o.get("second_plan") or {}).get("names") == ["plan-mode-nudge"] and "第 2、3 步" in (o.get("second_plan") or {}).get("note", ""), (k, o.get("second_plan")))
+    ok("plan tracking: nothing is said when there is nothing to say: all steps tagged in the first run, no plan at all, or plan mode itself (not executing)",
+       o.get("quiet") == {"all_tagged": True, "no_plan": True, "plan_mode_only": True}, o.get("quiet"))
+    src = (REPO / "extensions" / "plan-mode" / "index.ts").read_text(encoding="utf-8")
+    ok("plan tracking: the two Chinese notices contain the words live-check.py looks for (已提醒模型补标 / 已停止跟踪)", "已提醒模型补标" in src and "已停止跟踪" in src and "REMINDED, CLOSED = \"已提醒模型补标\", \"已停止跟踪\"" in (REPO / "tools" / "live-check.py").read_text(encoding="utf-8"))
+
+
 @check("verify")
 def c_verify(w):
     a = w.agent("verify")
@@ -2474,15 +2625,18 @@ def c_live_check(w):
     d = subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--dry-run"], capture_output=True, text=True, timeout=60, env=dict(os.environ, TMPDIR=str(tmpd)))
     ok("live-check: --dry-run says what it would do, sends nothing (no request reached the gateway), leaves no folder behind, exit 0",
        d.returncode == 0 and "Nothing was sent" in d.stdout and "verify, steer, plan" in d.stdout and w.nlines() == d_before and clean(d), (d.returncode, d.stdout[-300:]))
+    ok("live-check: the --dry-run estimate is the measured one (16-18 requests, $0.0030-0.0033, about a minute; pi 1.8.0, MiniMax-M3.1-Flash, n = 4) and its Chinese line is all Chinese "
+       "(the old \"a few US cents\" is gone)", "16-18 small model requests" in d.stdout and "$0.0030-0.0033" in d.stdout and "pi 1.8.0" in d.stdout and "MiniMax-M3.1-Flash" in d.stdout
+       and "不到 1 美分，一分钟左右" in d.stdout and "a few US cents" not in d.stdout and "a few US cents" not in (REPO / "tools" / "live-check.py").read_text(encoding="utf-8"), d.stdout[-500:])
 
     # --- verify
-    r, n, _ = run(["verify"], [bash(ADD), FIX], "Added multiply and refreshed the API lock.")
+    r, n, _ = run(["verify"], [bash(ADD), FIX], "Added multiply to calc.py and refreshed the API lock.")
     ok("live-check verify: the check fails once, its output goes back to the model, the model fixes it, the next check passes: PASS (exit 0) with the [verify] lines, the closing report and "
        "the Chinese conclusion; 4 requests; the temp folders are gone, the agent dir is untouched, no key in the output",
        r.returncode == 0 and "VERDICT PASS" in r.stdout and "[verify] failed (exit 1), round 1/2" in r.stdout and "[verify] passed: python3 policy.py" in r.stdout
-       and "closing report (stdout): Added multiply and refreshed the API lock." in r.stdout and "结论（verify）：验证闭环能用" in r.stdout and "variant B" not in r.stdout
+       and "closing report (stdout): Added multiply to calc.py and refreshed the API lock." in r.stdout and "结论（verify）：验证闭环能用" in r.stdout and "variant B" not in r.stdout
        and n == 4 and w.tree(a) == t0 and clean(r) and "pi 1." in r.stdout and "n = 1" in r.stdout, (r.returncode, n, r.stdout[-700:]))
-    r, n, _ = run(["verify"], [bash(ADD + "; echo multiply >> api.lock"), FIX], "Done, the API lock is updated too.")
+    r, n, _ = run(["verify"], [bash(ADD + "; echo multiply >> api.lock"), FIX], "Added multiply to calc.py; the API lock is updated too.")
     ok("live-check verify: a model that updates the lock by itself passes the first variant's check at once (nothing handed back), so the second, less discoverable variant is tried and "
        "PASSes there; the verdict says so", r.returncode == 0 and "VERDICT PASS" in r.stdout and "the check passed the first time" in r.stdout and "variant B (.api-surface)" in r.stdout
        and "attempt 1 had passed the first time" in r.stdout and n == 6 and clean(r), (r.returncode, n, r.stdout[-900:]))
@@ -2493,6 +2647,11 @@ def c_live_check(w):
     ok("live-check verify: a model that never fixes the failure: the loop runs both rounds and stops with STILL FAILING; PARTIAL (exit 1), and the conclusion tells him to look for that line",
        r.returncode == 1 and "VERDICT PARTIAL" in r.stdout and "[verify] STILL FAILING" in r.stdout and "round 2/2" in r.stdout and "STILL FAILING" in r.stdout.split("结论（verify）")[-1]
        and "closing report (stdout): All done, multiply added." in r.stdout and clean(r), (r.returncode, r.stdout[-700:]))
+    r, n, _ = run(["verify"], [bash(ADD), FIX], "Added multiply to api.lock; the policy check passes now.")
+    ok("live-check verify: the loop works but the closing report covers only the fix after the failed check (api.lock) and never mentions calc.py, the file the task was about: PARTIAL (exit 1), "
+       "not PASS, with its own Chinese conclusion (the report is not the list of everything changed; read git diff)",
+       r.returncode == 1 and "VERDICT PARTIAL" in r.stdout and "covers only the fix after the check failed" in r.stdout and "never mentions calc.py" in r.stdout
+       and "收尾报告只写了修检查的那一处" in r.stdout and "git diff --stat" in r.stdout and "STILL FAILING" not in r.stdout.split("结论（verify）")[-1] and n == 4 and clean(r), (r.returncode, n, r.stdout[-700:]))
     r, n, _ = run(["verify"], [bash(ADD), bash("printf 'import sys\\nsys.exit(0)\\n' > policy.py", when_last_user_contains="pinew verify")], "Fixed.")
     ok("live-check verify: a model that edits the check itself to make it pass gets FAIL (exit 1), naming the file: a pass that way would prove nothing",
        r.returncode == 1 and "VERDICT FAIL" in r.stdout and "edited the check itself (policy.py)" in r.stdout and clean(r), (r.returncode, r.stdout[-500:]))
@@ -2544,16 +2703,25 @@ def c_live_check(w):
        "the 'Plan Steps' list is no longer sent as a message of its own (it used to cost a 7th request that answered a bare list); nothing was written while planning",
        r.returncode == 0 and "VERDICT PASS" in r.stdout and "plan steps found: 3; progress line reached 3/3; [DONE:n] markers written: 3; files changed while planning: no" in r.stdout
        and n == 6 and "Plan Steps" not in seen and "结论（plan）：计划模式能用" in r.stdout and clean(r), (r.returncode, n, "Plan Steps" in seen, r.stdout[-600:]))
-    r, n, _ = run(["plan"], plan_steps(done3=False), "All three steps are done; the tests pass.")
-    ok("live-check plan: a model that forgets the last [DONE:n]: the work is done and the tests pass but the progress line stops at 2/3: PARTIAL (exit 1), called cosmetic",
-       r.returncode == 1 and "VERDICT PARTIAL" in r.stdout and "stopped at 2/3" in r.stdout and "Cosmetic" in r.stdout and clean(r), (r.returncode, n, r.stdout[-600:]))
+    r, n, before = run(["plan"], plan_steps(done3=False), "All three steps are done; the tests pass.")
+    seen = json.dumps(w.rows_since(before))
+    ok("live-check plan: a model that forgets the last [DONE:n] and does not tag it when reminded: it is reminded ONCE (7 requests, the reminder names step 3), the work is done and the tests pass, "
+       "the progress line stops at 2/3, and plan mode closes the tracking with a notice: PARTIAL (exit 1), and the output shows the reminder, the notice and the model's last messages "
+       "(\"cosmetic\" is not claimed any more: a stuck plan used to leave a stale 'remaining steps' behind)",
+       r.returncode == 1 and "VERDICT PARTIAL" in r.stdout and "stopped at 2/3" in r.stdout and "even after plan mode's one reminder" in r.stdout and "Cosmetic" not in r.stdout
+       and "reminder about untagged steps: yes; tracking stopped with a notice: yes" in r.stdout and "the model's last messages: All three steps are done; the tests pass. | All three steps are done; the tests pass." in r.stdout
+       and n == 7 and seen.count("[pinew plan] No [DONE:n] tag yet for:") >= 1 and clean(r), (r.returncode, n, seen.count("[pinew plan]"), r.stdout[-800:]))
+    r, n, before = run(["plan"], plan_steps(done3=False) + [[{"when_last_user_contains": "[pinew plan]", "say": "[DONE:3]"}]], "All three steps are done; the tests pass.")
+    ok("live-check plan: a model that forgets the last [DONE:n] but tags it when reminded: PASS (exit 0) in 7 requests, the progress line reaches 3/3, and the verdict says it took one reminder; "
+       "the tracking is not closed", r.returncode == 0 and "VERDICT PASS" in r.stdout and "progress line reached 3/3" in r.stdout and "after plan mode's one reminder" in r.stdout
+       and "reminder about untagged steps: yes; tracking stopped with a notice: no" in r.stdout and n == 7 and clean(r), (r.returncode, n, r.stdout[-700:]))
     r, n, _ = run(["plan"], plan_steps(plan="I looked at calc.py. First I would add the function, then the test, then run the tests."), "Nothing to do.")
     ok("live-check plan: a plan the extension cannot read (no `Plan:` line with numbered steps) gets no question and no tracking: PARTIAL (exit 1), quoting what the model wrote and what the "
        "extension needs", r.returncode == 1 and "VERDICT PARTIAL" in r.stdout and "was not recognised" in r.stdout and "First I would add the function" in r.stdout and "`Plan:`" in r.stdout and n == 2 and clean(r),
        (r.returncode, n, r.stdout[-600:]))
 
     # --- what the throw-away folders hold
-    r, n, _ = run(["verify"], [bash(ADD), FIX], "Done.", keep=True)
+    r, n, _ = run(["verify"], [bash(ADD), FIX], "Added multiply to calc.py.", keep=True)
     base = sorted(tmpd.glob("pinew-live-check-*"))
     work = sorted(tmpd.glob("pinew-live-work-*"))
     held = {}
@@ -2587,7 +2755,10 @@ def c_live_check(w):
     ON, FAILED = "[verify] on: will run after file changes: python3 policy.py", "[verify] failed (exit 1), round 1/2: output handed back to the model: python3 policy.py"
     PASSED, STILL = "[verify] passed: python3 policy.py", "[verify] STILL FAILING (exit 1) after 2 fix round(s), stopped; do not trust a \"done\" in the closing report."
     vcases = {
-        "pass": lc.judge_verify(0, "ok", "\n".join([ON, FAILED, PASSED]), vf())[0] == "PASS",
+        "pass": lc.judge_verify(0, "Added multiply to calc.py and api.lock.", "\n".join([ON, FAILED, PASSED]), vf())[0] == "PASS",
+        "pass, report in capitals": lc.judge_verify(0, "Added MULTIPLY to CALC.PY.", "\n".join([ON, FAILED, PASSED]), vf())[0] == "PASS",
+        "passed, but the report only covers the fix": lc.judge_verify(0, "Added multiply to api.lock; policy.py passes.", "\n".join([ON, FAILED, PASSED]), vf())[0] == "PARTIAL",
+        "passed, empty report": lc.judge_verify(0, "", "\n".join([ON, FAILED, PASSED]), vf())[0] == "PARTIAL",
         "no on line": lc.judge_verify(0, "ok", "", vf())[0] == "FAIL",
         "no on line and pi failed": lc.judge_verify(1, "", "boom", vf())[0] == "FAIL",
         "not trusted": lc.judge_verify(0, "ok", "[verify] on, but the command in .pi/verify.json (python3 policy.py) will NOT run: there is no UI to confirm it; set PINEW_VERIFY_TRUST=1", vf())[0] == "FAIL",
@@ -2600,8 +2771,14 @@ def c_live_check(w):
         "timed out": lc.judge_verify(124, "", ON, vf())[0] == "FAIL",
         "check edited": lc.judge_verify(0, "ok", "\n".join([ON, FAILED, PASSED]), vf(check_edited="policy.py"))[0] == "FAIL",
     }
-    ok("live-check: the verify verdict rules on synthetic stderr (PASS / NOFAIL when nothing failed / PARTIAL for STILL FAILING / FAIL when verify never ran, was not trusted, did not run the check, "
-       "timed out or the check was edited / INCONCLUSIVE when the model did nothing)", all(vcases.values()), [k for k, v in vcases.items() if not v])
+    ok("live-check: the verify verdict rules on synthetic stderr (PASS / NOFAIL when nothing failed / PARTIAL for STILL FAILING or for a closing report that never mentions calc.py / FAIL when verify "
+       "never ran, was not trusted, did not run the check, timed out or the check was edited / INCONCLUSIVE when the model did nothing)", all(vcases.values()), [k for k, v in vcases.items() if not v])
+    gap = lc.judge_verify(0, "Added multiply to api.lock.", "\n".join([ON, FAILED, PASSED]), vf())
+    still = lc.judge_verify(0, "ok", "\n".join([ON, FAILED, STILL]), vf(policy_ok=False))
+    ok("live-check: the Chinese conclusion follows the reason, not just the verdict: a report gap gets its own sentence (git diff --stat), STILL FAILING keeps the old one (look for that line), "
+       "and the table has a sentence for every verdict of every scenario", lc.conclusion_for("verify", *gap) == lc.CONCLUSION_REPORT and "git diff --stat" in lc.CONCLUSION_REPORT
+       and lc.conclusion_for("verify", *still) == lc.CONCLUSION["verify"]["PARTIAL"] and "STILL FAILING" in lc.CONCLUSION["verify"]["PARTIAL"]
+       and all(set(v) == {"PASS", "PARTIAL", "FAIL", "INCONCLUSIVE"} for v in lc.CONCLUSION.values()), (gap, still))
 
     def ev(t, kind, **kw):
         return (t, dict(type=kind, **kw))
@@ -2630,11 +2807,20 @@ def c_live_check(w):
     def st(text):
         return ev(5, "extension_ui_request", method="setStatus", statusKey="plan-mode", statusText=text)
 
+    def note(text):
+        return ev(6, "extension_ui_request", method="notify", message=text)
+
+    REM, CLOSE = note("计划里还有 1 步没标 [DONE:n]（第 3 步）：已提醒模型补标一次。"), note("计划进度已停止跟踪：3 步里有 1 步（第 3 步）模型没标 [DONE:n]，提醒过一次也没标。")
     pf = dict(select_seen=True, exec_started=True, plan_changed=False, tests_ok=True, feature_ok=True, plan_text="x", rc=None, timed_out=False, plan_on=True)
     full = [st("📋 0/3"), st("📋 1/3"), st("📋 3/3"), asst(6, "[DONE:1] [DONE:2] [DONE:3]")]
+    short = [st("📋 0/3"), st("📋 2/3"), asst(6, "[DONE:1] [DONE:2]")]
     pcases = {
         "pass": (lc.judge_plan(full, pf)[0], "PASS"),
-        "progress stops early": (lc.judge_plan([st("📋 0/3"), st("📋 2/3"), asst(6, "[DONE:1] [DONE:2]")], pf)[0], "PARTIAL"),
+        "progress stops early and nothing reminded or closed it (the safety net did not act)": (lc.judge_plan(short, pf)[0], "FAIL"),
+        "progress stops early, reminded once, tracking closed with a notice": (lc.judge_plan(short + [REM, CLOSE], pf)[0], "PARTIAL"),
+        "progress stops early, reminded once, not closed": (lc.judge_plan(short + [REM], pf)[0], "PARTIAL"),
+        "tagged after the reminder": (lc.judge_plan(full + [REM], pf)[0], "PASS"),
+        "[DONE: n] with spaces counts as a marker": (lc.judge_plan(short + [REM, CLOSE, asst(7, "[DONE: 3]")], pf)[2]["markers"], 3),
         "no progress line": (lc.judge_plan([asst(6, "done")], pf)[0], "PARTIAL"),
         "files changed while planning": (lc.judge_plan(full, dict(pf, plan_changed=True))[0], "FAIL"),
         "no plan recognised": (lc.judge_plan([asst(6, "words")], dict(pf, select_seen=False, exec_started=False))[0], "PARTIAL"),
@@ -2645,8 +2831,14 @@ def c_live_check(w):
         "the task is not done": (lc.judge_plan(full, dict(pf, tests_ok=False))[0], "FAIL"),
         "gateway error": (lc.judge_plan(full + [asst(7, "", "error")], pf)[0], "INCONCLUSIVE"),
     }
-    ok("live-check: the plan verdict rules on synthetic events (PASS at n/n / PARTIAL for a stale progress line or an unreadable plan / FAIL for a write while planning, no run after \"execute\", a task "
-       "that is not done or pi dying / INCONCLUSIVE for a timeout or a gateway error)", all(g == want for g, want in pcases.values()), {k: v for k, v in pcases.items() if v[0] != v[1]})
+    ok("live-check: the plan verdict rules on synthetic events (PASS at n/n, also after one reminder / PARTIAL for a progress line that stopped after the reminder or an unreadable plan / FAIL for a "
+       "progress line that stopped with no reminder and no notice, a write while planning, no run after \"execute\", a task that is not done or pi dying / INCONCLUSIVE for a timeout or a gateway "
+       "error)", all(g == want for g, want in pcases.values()), {k: v for k, v in pcases.items() if v[0] != v[1]})
+    why_rem = lc.judge_plan(full + [REM], pf)[1]
+    why_closed = lc.judge_plan(short + [REM, CLOSE], pf)[1]
+    ok("live-check: the plan verdict texts say what happened: after a reminder the PASS says so; a closed tracking says plan mode stopped tracking (no stale line left); nothing claims it is cosmetic",
+       "after plan mode's one reminder" in why_rem and "stopped tracking and said so" in why_closed and "even after plan mode's one reminder" in why_closed
+       and "cosmetic" not in (why_rem + why_closed + lc.CONCLUSION["plan"]["PARTIAL"]).lower(), (why_rem, why_closed))
 
 
 @check("cc stats")

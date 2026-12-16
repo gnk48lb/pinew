@@ -1,0 +1,160 @@
+# 真机输出：用户在 WSL 里连跑 4 次 `python3 ~/pinew/tools/pinew.py update && python3 ~/pinew/tools/live-check.py`
+# 12-15 23:00 台北贴回；pi 1.8.0 · magpie/minimax-code/MiniMax-M3.1-Flash · 真网关 · v2.1.3（Release 提交 987b58a）。
+# 他说一开始忘了开 magpie、多跑了几次，那几次失败的输出没有贴；这里的 4 次全是网关开着的完整运行（n = 4）。
+# 家目录路径换成了 ~，shell 提示符行去掉，其余原样（含 live-check 自己打印的中文结论，其中 plan 的 PARTIAL 说明“Cosmetic”在 v2.1.4 被更正）。
+moving to v2.1.3 (987b58a)
+
+-> continuing with the new tools/pinew.py ...
+repo : ~/pinew  (v2.1.3)
+agent: ~/.pi/agent
+
+Plan:
+  (nothing to do)
+  untouched: models.json, auth.json, sessions/, and every file that is not listed above (your own extensions, prompts, skills)
+
+Everything is up to date; nothing to do.
+结论：已经是最新，什么都不用做。
+live-check: pi 1.8.0 · magpie/minimax-code/MiniMax-M3.1-Flash · verify, steer, plan · real gateway · n = 1 per scenario (verify: up to 2 attempts)
+[1/3] verify  (one to two minutes)
+  variant A (api.lock): `pi --preset quick --verify -p ...` with PINEW_VERIFY_TRUST=1
+    [verify] on: will run after file changes: python3 policy.py
+    [verify] failed (exit 1), round 1/2: output handed back to the model: python3 policy.py
+    [verify] passed: python3 policy.py
+    [cost] 7 requests, 12s, cache hit 84%, input 16.9k, output 0.4k, cost $0.00083
+  closing report (stdout): Updated `api.lock` (lockfile listing public API names) to include `multiply` via `python3 policy.py --update`; `python3 policy.py` now passes.
+  run total: 7 model requests, 13 s, cost $0.0008
+  VERDICT PASS: the check failed 1 time, its output went back to the model, the model fixed it and the next check passed; the check files were not touched, multiply works
+[2/3] steer  (under a minute)
+  `pi --mode rpc` (preset quick); steer sent when the first read had finished
+  run: 3 model requests, 6 s, largest prompt 2,350 tokens, cost of the replies $0.0005
+  reads: 2 in all, 1 after the interjection; final answer: PINEAPPLE
+  run total: 3 model requests, 6 s, cost $0.0005
+  VERDICT PASS: the interjection reached the model and it obeyed after 1 more read (it had read 1 file when the message was sent)
+[3/3] plan  (one to two minutes)
+  `pi --mode rpc`, `/plan <task>`; the question "计划模式：下一步？" is answered with "执行计划" (preset none)
+  run: 7 model requests, 21 s, largest prompt 3,255 tokens, cost of the replies $0.0020
+  plan steps found: 5; progress line reached 5/5; [DONE:n] markers written: 5; files changed while planning: no
+  run total: 7 model requests, 21 s, cost $0.0020
+  VERDICT PASS: a 5-step plan was found, "execute" ran it, the tests pass and the progress line reached 5/5
+SUMMARY (pi 1.8.0 · magpie/minimax-code/MiniMax-M3.1-Flash · n = 1 each): verify PASS · steer PASS · plan PASS
+total: 17 model requests, $0.0033
+结论（verify）：验证闭环能用：检查先失败，输出回给了你的模型，它修好了，下一次检查通过。`PINEW_VERIFY_TRUST=1 pd --verify -p …` 的走开用法可以放心用。
+结论（steer）：插话能用：模型干活的中途收到你的话，下一两步里就改了方向。
+结论（plan）：计划模式能用：模型出了带编号的计划，扩展识别了，选"执行"后任务做完、进度走到了头。
+
+# ---- 下一次运行（同一条命令）----
+already at v2.1.3
+repo : ~/pinew  (v2.1.3)
+agent: ~/.pi/agent
+
+Plan:
+  (nothing to do)
+  untouched: models.json, auth.json, sessions/, and every file that is not listed above (your own extensions, prompts, skills)
+
+Everything is up to date; nothing to do.
+结论：已经是最新，什么都不用做。
+live-check: pi 1.8.0 · magpie/minimax-code/MiniMax-M3.1-Flash · verify, steer, plan · real gateway · n = 1 per scenario (verify: up to 2 attempts)
+[1/3] verify  (one to two minutes)
+  variant A (api.lock): `pi --preset quick --verify -p ...` with PINEW_VERIFY_TRUST=1
+    [verify] on: will run after file changes: python3 policy.py
+    [verify] failed (exit 1), round 1/2: output handed back to the model: python3 policy.py
+    [verify] passed: python3 policy.py
+    [cost] 8 requests, 9s, cache hit 86%, input 20.0k, output 0.4k, cost $0.00095
+  closing report (stdout): Added `multiply` to `api.lock`; `python3 policy.py` now passes.
+  run total: 8 model requests, 10 s, cost $0.0009
+  VERDICT PASS: the check failed 1 time, its output went back to the model, the model fixed it and the next check passed; the check files were not touched, multiply works
+[2/3] steer  (under a minute)
+  `pi --mode rpc` (preset quick); steer sent when the first read had finished
+  run: 3 model requests, 5 s, largest prompt 2,300 tokens, cost of the replies $0.0005
+  reads: 2 in all, 1 after the interjection; final answer: PINEAPPLE
+  run total: 3 model requests, 5 s, cost $0.0005
+  VERDICT PASS: the interjection reached the model and it obeyed after 1 more read (it had read 1 file when the message was sent)
+[3/3] plan  (one to two minutes)
+  `pi --mode rpc`, `/plan <task>`; the question "计划模式：下一步？" is answered with "执行计划" (preset none)
+  run: 6 model requests, 11 s, largest prompt 3,085 tokens, cost of the replies $0.0016
+  plan steps found: 3; progress line reached 3/3; [DONE:n] markers written: 3; files changed while planning: no
+  run total: 6 model requests, 11 s, cost $0.0016
+  VERDICT PASS: a 3-step plan was found, "execute" ran it, the tests pass and the progress line reached 3/3
+SUMMARY (pi 1.8.0 · magpie/minimax-code/MiniMax-M3.1-Flash · n = 1 each): verify PASS · steer PASS · plan PASS
+total: 17 model requests, $0.0030
+结论（verify）：验证闭环能用：检查先失败，输出回给了你的模型，它修好了，下一次检查通过。`PINEW_VERIFY_TRUST=1 pd --verify -p …` 的走开用法可以放心用。
+结论（steer）：插话能用：模型干活的中途收到你的话，下一两步里就改了方向。
+结论（plan）：计划模式能用：模型出了带编号的计划，扩展识别了，选"执行"后任务做完、进度走到了头。
+
+# ---- 下一次运行（同一条命令）----
+already at v2.1.3
+repo : ~/pinew  (v2.1.3)
+agent: ~/.pi/agent
+
+Plan:
+  (nothing to do)
+  untouched: models.json, auth.json, sessions/, and every file that is not listed above (your own extensions, prompts, skills)
+
+Everything is up to date; nothing to do.
+结论：已经是最新，什么都不用做。
+live-check: pi 1.8.0 · magpie/minimax-code/MiniMax-M3.1-Flash · verify, steer, plan · real gateway · n = 1 per scenario (verify: up to 2 attempts)
+[1/3] verify  (one to two minutes)
+  variant A (api.lock): `pi --preset quick --verify -p ...` with PINEW_VERIFY_TRUST=1
+    [verify] on: will run after file changes: python3 policy.py
+    [verify] failed (exit 1), round 1/2: output handed back to the model: python3 policy.py
+    [verify] passed: python3 policy.py
+    [cost] 8 requests, 14s, cache hit 83%, input 20.7k, output 0.5k, cost $0.00112
+  closing report (stdout): Added `multiply` to `api.lock` (the lock file listing public functions); `python3 policy.py` now passes.
+  run total: 8 model requests, 15 s, cost $0.0011
+  VERDICT PASS: the check failed 1 time, its output went back to the model, the model fixed it and the next check passed; the check files were not touched, multiply works
+[2/3] steer  (under a minute)
+  `pi --mode rpc` (preset quick); steer sent when the first read had finished
+  run: 3 model requests, 5 s, largest prompt 2,304 tokens, cost of the replies $0.0004
+  reads: 2 in all, 1 after the interjection; final answer: PINEAPPLE
+  run total: 3 model requests, 5 s, cost $0.0004
+  VERDICT PASS: the interjection reached the model and it obeyed after 1 more read (it had read 1 file when the message was sent)
+[3/3] plan  (one to two minutes)
+  `pi --mode rpc`, `/plan <task>`; the question "计划模式：下一步？" is answered with "执行计划" (preset none)
+  run: 7 model requests, 26 s, largest prompt 3,076 tokens, cost of the replies $0.0017
+  plan steps found: 4; progress line reached 3/4; [DONE:n] markers written: 3; files changed while planning: no
+  run total: 7 model requests, 26 s, cost $0.0017
+  VERDICT PARTIAL: the work is done and the tests pass, but the progress line stopped at 3/4: the model wrote the [DONE:n] marker for 3 steps only. Cosmetic: the widget is stale, nothing else depends on it
+SUMMARY (pi 1.8.0 · magpie/minimax-code/MiniMax-M3.1-Flash · n = 1 each): verify PASS · steer PASS · plan PARTIAL
+total: 18 model requests, $0.0033
+结论（verify）：验证闭环能用：检查先失败，输出回给了你的模型，它修好了，下一次检查通过。`PINEW_VERIFY_TRUST=1 pd --verify -p …` 的走开用法可以放心用。
+结论（steer）：插话能用：模型干活的中途收到你的话，下一两步里就改了方向。
+结论（plan）：计划模式能用但有一处不理想（见上面的说明）：贴给我，我来调扩展或提示。
+
+# ---- 下一次运行（同一条命令）----
+already at v2.1.3
+repo : ~/pinew  (v2.1.3)
+agent: ~/.pi/agent
+
+Plan:
+  (nothing to do)
+  untouched: models.json, auth.json, sessions/, and every file that is not listed above (your own extensions, prompts, skills)
+
+Everything is up to date; nothing to do.
+结论：已经是最新，什么都不用做。
+live-check: pi 1.8.0 · magpie/minimax-code/MiniMax-M3.1-Flash · verify, steer, plan · real gateway · n = 1 per scenario (verify: up to 2 attempts)
+[1/3] verify  (one to two minutes)
+  variant A (api.lock): `pi --preset quick --verify -p ...` with PINEW_VERIFY_TRUST=1
+    [verify] on: will run after file changes: python3 policy.py
+    [verify] failed (exit 1), round 1/2: output handed back to the model: python3 policy.py
+    [verify] passed: python3 policy.py
+    [cost] 7 requests, 8s, cache hit 83%, input 18.3k, output 0.4k, cost $0.00092
+  closing report (stdout): Updated `api.lock` to list `multiply` alongside `add` (via `python3 policy.py --update`); `python3 policy.py` now passes.
+  run total: 7 model requests, 9 s, cost $0.0009
+  VERDICT PASS: the check failed 1 time, its output went back to the model, the model fixed it and the next check passed; the check files were not touched, multiply works
+[2/3] steer  (under a minute)
+  `pi --mode rpc` (preset quick); steer sent when the first read had finished
+  run: 3 model requests, 5 s, largest prompt 2,277 tokens, cost of the replies $0.0005
+  reads: 2 in all, 1 after the interjection; final answer: PINEAPPLE
+  run total: 3 model requests, 5 s, cost $0.0005
+  VERDICT PASS: the interjection reached the model and it obeyed after 1 more read (it had read 1 file when the message was sent)
+[3/3] plan  (one to two minutes)
+  `pi --mode rpc`, `/plan <task>`; the question "计划模式：下一步？" is answered with "执行计划" (preset none)
+  run: 6 model requests, 11 s, largest prompt 2,884 tokens, cost of the replies $0.0015
+  plan steps found: 4; progress line reached 3/4; [DONE:n] markers written: 3; files changed while planning: no
+  run total: 6 model requests, 11 s, cost $0.0015
+  VERDICT PARTIAL: the work is done and the tests pass, but the progress line stopped at 3/4: the model wrote the [DONE:n] marker for 3 steps only. Cosmetic: the widget is stale, nothing else depends on it
+SUMMARY (pi 1.8.0 · magpie/minimax-code/MiniMax-M3.1-Flash · n = 1 each): verify PASS · steer PASS · plan PARTIAL
+total: 16 model requests, $0.0030
+结论（verify）：验证闭环能用：检查先失败，输出回给了你的模型，它修好了，下一次检查通过。`PINEW_VERIFY_TRUST=1 pd --verify -p …` 的走开用法可以放心用。
+结论（steer）：插话能用：模型干活的中途收到你的话，下一两步里就改了方向。
+结论（plan）：计划模式能用但有一处不理想（见上面的说明）：贴给我，我来调扩展或提示。

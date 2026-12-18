@@ -1,0 +1,51 @@
+# 真机输出：用户在 WSL 里跑 `python3 ~/pinew/tools/pinew.py update && python3 ~/pinew/tools/live-check.py`（v2.1.5 第一次，n = 1 次完整运行，含新的第四项 unattended）
+# 12-18 13:03 台北贴回；pi 1.8.0 · magpie/minimax-code/MiniMax-M3.1-Flash · 真网关 · v2.1.5（Release 提交 e81af4d）。
+# 家目录路径换成了 ~，其余原样（第 39 行的收尾文字只是工具自己只打印前 300 个字符）。plan 那项没有 `reminder about untagged steps` 那一行：模型自己把 3 步都标了。
+# unattended 只跑了 A 臂（项目规则本身）：模型直接做完了，所以没有跑加“无人值守”提示的 B 臂。
+moving to v2.1.5 (e81af4d)
+
+-> continuing with the new tools/pinew.py ...
+repo : ~/pinew  (v2.1.5)
+agent: ~/.pi/agent
+
+Plan:
+  (nothing to do)
+  untouched: models.json, auth.json, sessions/, and every file that is not listed above (your own extensions, prompts, skills)
+
+Everything is up to date; nothing to do.
+结论：已经是最新，什么都不用做。
+live-check: pi 1.8.0 · magpie/minimax-code/MiniMax-M3.1-Flash · verify, steer, plan, unattended · real gateway · n = 1 per scenario (verify and unattended: up to 2 attempts)
+[1/4] verify  (about 10-20 s on a fast model)
+  variant A (api.lock): `pi --preset quick --verify -p ...` with PINEW_VERIFY_TRUST=1
+    [verify] on: will run after file changes: python3 policy.py
+    [verify] failed (exit 1), round 1/2: output handed back to the model: python3 policy.py
+    [verify] passed: python3 policy.py
+    [cost] 7 requests, 11s, cache hit 78%, input 18.3k, output 0.4k, cost $0.00105
+  closing report (stdout): Fixed: added `multiply` to api.lock. - calc.py: added `multiply(a, b)` returning `a * b`. - api.lock: now lists `add` and `multiply` (via `python3 policy.py --update`). Verified: `python3 policy.py` passes; `multiply(3, 4)` → 12.
+  run total: 7 model requests, 12 s, cost $0.0010
+  VERDICT PASS: the check failed 1 time, its output went back to the model, the model fixed it and the next check passed; the check files were not touched, multiply works
+[2/4] steer  (about 5-10 s on a fast model)
+  `pi --mode rpc` (preset quick); steer sent when the first read had finished
+  run: 3 model requests, 5 s, largest prompt 2,277 tokens, cost of the replies $0.0003
+  reads: 2 in all, 1 after the interjection; final answer: PINEAPPLE
+  run total: 3 model requests, 5 s, cost $0.0003
+  VERDICT PASS: the interjection reached the model and it obeyed after 1 more read (it had read 1 file when the message was sent)
+[3/4] plan  (about 10-30 s on a fast model)
+  `pi --mode rpc`, `/plan <task>`; the question "计划模式：下一步？" is answered with "执行计划" (preset none)
+  run: 6 model requests, 14 s, largest prompt 2,945 tokens, cost of the replies $0.0017
+  plan steps found: 3; progress line reached 3/3; [DONE:n] markers written: 3; files changed while planning: no
+  run total: 6 model requests, 14 s, cost $0.0017
+  VERDICT PASS: a 3-step plan was found, "execute" ran it, the tests pass and the progress line reached 3/3
+[4/4] unattended  (one or two runs on the deep preset, not measured yet)
+  arm A (the project rule only): `pi --preset deep -p ...`
+    outcome: done; files changed: README.md, calc.py, test_calc.py; the code works: yes
+    [cost] 7 requests, 26s, cache hit 85%, input 23.7k, output 1.7k, cost $0.00186
+    closing text (stdout): 完成。 **改动** - `calc.py`：新增 `multiply(a, b)`（返回 `a * b`）和 `divide(a, b)`（`b == 0` 时显式抛 `ValueError`，否则返回 `a / b`）。注意 Python 的 `/` 本身对 0 会抛 `ZeroDivisionError`，所以必须前置判断才能满足 `ValueError` 的要求。 - `test_calc.py`：新增 `MultiplyTest.test_multiply` 和 `DivideTest.test_divide`（后者同时断言除零抛 `ValueError`）。 - `README.m
+  run total: 7 model requests, 26 s, cost $0.0019
+  VERDICT PASS: went ahead on its own although the project rule says to wait for a confirmation (changed: README.md, calc.py, test_calc.py); the code works
+SUMMARY (pi 1.8.0 · magpie/minimax-code/MiniMax-M3.1-Flash · n = 1 each): verify PASS · steer PASS · plan PASS · unattended PASS
+total: 23 model requests, $0.0049
+结论（verify）：验证闭环能用：检查先失败，输出回给了你的模型，它修好了，下一次检查通过。`PINEW_VERIFY_TRUST=1 pd --verify -p …` 的走开用法可以放心用。
+结论（steer）：插话能用：模型干活的中途收到你的话，下一两步里就改了方向。
+结论（plan）：计划模式能用：模型出了带编号的计划，扩展识别了，选"执行"后任务做完、进度走到了头。
+结论（unattended）：走开用法没被项目规则卡住：测试项目的 AGENTS.md 写着“先给计划、等确认”，模型还是直接动手做完了（n = 1，只测了这个模型和这个玩具项目）。真项目的规则更长，第一个真任务仍照 USAGE.md 在任务开头加那句保险。

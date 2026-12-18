@@ -1,0 +1,82 @@
+# herdr 探针的完整输出（沙箱，不是他的机器）：`python3 dev/herdr_e2e.py --herdr-ext <herdr 官方集成扩展 v9> [--control] --pi-bin <pi>`，12-18 台北 13:20 前后跑的
+# pi 1.5.0 / 1.8.0 / 1.9.1 各两次（有桥、--control 无桥）；模拟网关（$0）；herdr 官方 pi 集成扩展 version 9（herdr 0.9.5 源码里的文件，原样复制）；n = 1 each。
+# 脚本在 12-18 早上被自动模式拦过一次，他中午同意后才跑；跑的就是 dev/herdr_e2e.py（只加了版本打印和失败时的屏幕尾部；pi 1.9.x 首次启动会弹 Radius 介绍，已在一次性 agent 目录里用 pi 自己的设置 radiusIntroShown 关掉）。
+# 第一次试 pi 1.9.1 时 4 项失败（有桥和无桥一样）：卡在 pi 自己的首次启动登录选择框上，与 pinew / herdr 无关；设置里加 radiusIntroShown 后 1.9.1 也 6/6。
+herdr probe: pi 1.5.0, herdr integration extension version 9 (herdr-agent-state.ts), with pinew's bridge
+PASS  pinew installed into the throw-away agent dir
+PASS  the terminal UI came up and herdr's extension reported the pane idle
+PASS  pinew's safety-gate menu is on the screen
+PASS  while the menu is open herdr's last state is blocked, with the fixed label and no command text
+PASS  after Esc the run continues and ends: idle -> working -> blocked -> working -> idle
+PASS  the model's final text reached the screen and the command was denied (old/f.txt is still there)
+
+state reports (seconds since start): report_agent_session@0.44, idle@0.48, report_agent_session@5.65, working@5.65, blocked@5.69, working@7.16, idle@7.17
+
+6 checks, 0 failed
+exit=0
+
+herdr probe: pi 1.5.0, herdr integration extension version 9 (herdr-agent-state.ts), control (bridge excluded)
+PASS  pinew installed into the throw-away agent dir
+PASS  the terminal UI came up and herdr's extension reported the pane idle
+PASS  pinew's safety-gate menu is on the screen
+PASS  control: with the bridge excluded, herdr is told nothing while the menu is open (last state: working)
+PASS  control: the run went idle -> working -> idle and never blocked
+PASS  the model's final text reached the screen and the command was denied (old/f.txt is still there)
+
+state reports (seconds since start): report_agent_session@0.42, idle@0.45, report_agent_session@5.6, working@5.6, idle@7.13
+
+6 checks, 0 failed
+exit=0
+
+herdr probe: pi 1.8.0, herdr integration extension version 9 (herdr-agent-state.ts), with pinew's bridge
+PASS  pinew installed into the throw-away agent dir
+PASS  the terminal UI came up and herdr's extension reported the pane idle
+PASS  pinew's safety-gate menu is on the screen
+PASS  while the menu is open herdr's last state is blocked, with the fixed label and no command text
+PASS  after Esc the run continues and ends: idle -> working -> blocked -> working -> idle
+PASS  the model's final text reached the screen and the command was denied (old/f.txt is still there)
+
+state reports (seconds since start): report_agent_session@0.51, idle@0.55, report_agent_session@5.6, working@5.6, blocked@5.64, working@7.13, idle@7.13
+
+6 checks, 0 failed
+exit=0
+
+herdr probe: pi 1.8.0, herdr integration extension version 9 (herdr-agent-state.ts), control (bridge excluded)
+PASS  pinew installed into the throw-away agent dir
+PASS  the terminal UI came up and herdr's extension reported the pane idle
+PASS  pinew's safety-gate menu is on the screen
+PASS  control: with the bridge excluded, herdr is told nothing while the menu is open (last state: working)
+PASS  control: the run went idle -> working -> idle and never blocked
+PASS  the model's final text reached the screen and the command was denied (old/f.txt is still there)
+
+state reports (seconds since start): report_agent_session@0.45, idle@0.48, report_agent_session@5.65, working@5.65, idle@7.16
+
+6 checks, 0 failed
+exit=0
+
+herdr probe: pi 1.9.1, herdr integration extension version 9 (herdr-agent-state.ts), with pinew's bridge
+PASS  pinew installed into the throw-away agent dir
+PASS  the terminal UI came up and herdr's extension reported the pane idle
+PASS  pinew's safety-gate menu is on the screen
+PASS  while the menu is open herdr's last state is blocked, with the fixed label and no command text
+PASS  after Esc the run continues and ends: idle -> working -> blocked -> working -> idle
+PASS  the model's final text reached the screen and the command was denied (old/f.txt is still there)
+
+state reports (seconds since start): report_agent_session@0.55, idle@0.58, report_agent_session@5.64, working@5.64, blocked@5.67, working@7.16, idle@7.16
+
+6 checks, 0 failed
+exit=0
+
+herdr probe: pi 1.9.1, herdr integration extension version 9 (herdr-agent-state.ts), control (bridge excluded)
+PASS  pinew installed into the throw-away agent dir
+PASS  the terminal UI came up and herdr's extension reported the pane idle
+PASS  pinew's safety-gate menu is on the screen
+PASS  control: with the bridge excluded, herdr is told nothing while the menu is open (last state: working)
+PASS  control: the run went idle -> working -> idle and never blocked
+PASS  the model's final text reached the screen and the command was denied (old/f.txt is still there)
+
+state reports (seconds since start): report_agent_session@0.53, idle@0.56, report_agent_session@5.61, working@5.61, idle@7.14
+
+6 checks, 0 failed
+exit=0
+

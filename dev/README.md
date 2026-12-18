@@ -27,6 +27,7 @@ pi install "$PWD" && python3 dev/rpc_commands.py       # 应列出 /preset、5 �
 | `rpc_commands.py` | 用 RPC `get_commands` 列出 pi 实际加载的命令/模板/技能及其来源路径。**不发模型请求，免费**；每次装/迁移后跑一次，重复加载或缺文件一眼可见 |
 | `seed-check.sh` | 2026-11-22 手工做过的 12 项检查的脚本化：包加载、安全带、预设、双装崩溃复现、基线哈希。**已并入 `tools/check.py`（v1.1.0），这个脚本现在只是它的包装**（`bash dev/seed-check.sh` = `python3 tools/check.py`） |
 | `env.sh.example` | 沙箱环境变量模板（`dev/env.sh` 已被 `.gitignore`） |
+| `herdr_e2e.py` | **可选探针，不在 `check.py` 里**（v2.1.5 起）：在伪终端里起真的 pi 终端界面 + pinew + herdr 官方的 pi 集成扩展（第三方，不入库，要自己从 herdr 仓库取）+ 假 herdr socket，看 pinew 的菜单有没有让 herdr 收到 `blocked`（有桥 / `--control` 无桥各一次）。只在临时目录里干活、只杀自己起的 pi；用前先读它的文档字符串。结果见 FACTS N59、N60（pi 1.5.0 / 1.8.0 / 1.9.1 各 6/6）。herdr 改了它的 pi 集成后再跑一遍 |
 
 ## 3. 复现“双装崩溃”（HANDOFF §5.1）
 

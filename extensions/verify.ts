@@ -21,6 +21,8 @@
  * Without a UI (pi -p) pi's notify() does nothing, so the outcome of the check would be invisible and the model's closing report
  * could read as success after the check had failed twice. There every event is written to stderr instead, one `[verify] ...` line
  * each (the way budget-guard and safety-gate report): on, passed, failed (round r/n), STILL FAILING, NOT RUN.
+ * A check that cannot even start (exit 126 / 127: a tool such as uv is missing) is reported as NOT RUN too: it is an environment problem, so it is not handed to the
+ * model and no fix round is spent on it.
  *
  * Prefix cost: 0 (no tool, no system-prompt text). A failure appends ONE message (the output tail, at most ~4,000 characters) per round.
  */
@@ -159,7 +161,22 @@ export default function verifyExtension(pi: ExtensionAPI) {
 		const cfg = await resolveConfig(ctx);
 		if (!cfg) return;
 		setStatus(ctx, `verify:运行中 ${cfg.cmd.slice(0, 28)}`);
-		const r = await run(cfg.cmd, ctx.cwd, cfg.timeoutSec);
+		// A full test suite can take minutes: show that the check is alive (the elapsed time in the status line; without an interface one stderr line a minute), so nobody presses Ctrl-C on a run that is working.
+		const started = Date.now();
+		const beatMs = Number(process.env.PINEW_VERIFY_BEAT_MS) > 0 ? Number(process.env.PINEW_VERIFY_BEAT_MS) : 10_000; // the env var is for the tests
+		let ticks = 0;
+		const beat = setInterval(() => {
+			ticks++;
+			const s = Math.round((Date.now() - started) / 1000);
+			if (ctx.hasUI) setStatus(ctx, `verify:运行中 ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} ${cfg.cmd.slice(0, 22)}`);
+			else if (ticks % 6 === 0) say(ctx, "info", "", `still running (${s} s): ${cfg.cmd}`);
+		}, beatMs);
+		let r: Awaited<ReturnType<typeof run>>;
+		try {
+			r = await run(cfg.cmd, ctx.cwd, cfg.timeoutSec);
+		} finally {
+			clearInterval(beat);
+		}
 		setStatus(ctx);
 		if (r.ok) {
 			say(ctx, "info", `验证通过：${cfg.cmd}`, `passed: ${cfg.cmd}`);
@@ -169,6 +186,18 @@ export default function verifyExtension(pi: ExtensionAPI) {
 			return;
 		}
 		const why = r.timedOut ? `timed out after ${cfg.timeoutSec}s` : `exit ${r.code}`;
+		// 127 = command not found, 126 = found but not executable: the check itself could not start (a tool such as uv is missing, a PATH problem). Editing code cannot fix that,
+		// so it is not handed to the model (it would spend its fix rounds on it and then write a closing report about a check that never ran): say what happened and stop.
+		if (!r.timedOut && (r.code === 126 || r.code === 127)) {
+			say(
+				ctx,
+				"error",
+				`验证没跑起来（exit ${r.code}：命令或工具找不到、或不能执行）：${cfg.cmd}\n${tail(r.out).split("\n").slice(-4).join("\n")}\n这不是代码的问题，没有让模型去修。先在这台机器上装好或修好这条命令，再用 /verify run 试一次。`,
+				`check NOT RUN: the command could not be started (exit ${r.code}: a tool is missing or not executable), so it was NOT handed to the model; install or fix it, then run the check by hand. Last output: ${lastLines(r.out, 3) || "(none)"}. Command: ${cfg.cmd}`,
+			);
+			continuing = false;
+			return;
+		}
 		if (rounds >= cfg.maxRounds) {
 			say(
 				ctx,

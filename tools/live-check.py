@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Real-gateway check for the three things that matter on a long task (pinew v2.1.4, FACTS N55 and N56): does the verification loop hand a failed check back to YOUR
-model and does the model fix it, does an interjection (steering) change the course in the middle of a run, and does plan mode produce a plan that can be tracked
-and then carried out. Costs well under one US cent on a cheap model and takes about a minute (measured on pi 1.8.0 with magpie/minimax-code/MiniMax-M3.1-Flash on the
-real gateway, 4 full runs: 16-18 small model requests, $0.0030-0.0033 each; a dearer or slower model scales that up). Run it in WSL.
+"""Real-gateway check for the four things that matter on a long task (pinew v2.1.5, FACTS N55-N58): does the verification loop hand a failed check back to YOUR
+model and does the model fix it, does an interjection (steering) change the course in the middle of a run, does plan mode produce a plan that can be tracked
+and then carried out, and does a walk-away run (`-p`) still get done when the project's own rules say "give a plan and wait for confirmation". The first three cost
+well under one US cent on a cheap model and take about a minute (measured on pi 1.8.0 with magpie/minimax-code/MiniMax-M3.1-Flash on the real gateway, 4 full runs:
+16-18 small model requests, $0.0030-0.0033 each; a dearer or slower model scales that up); the fourth runs the deep preset once or twice and has not been measured
+yet. Run it in WSL.
 
-    python3 tools/live-check.py                          # all three, on the model your settings.json defaults to
-    python3 tools/live-check.py steer plan               # only some of them (verify | steer | plan)
+    python3 tools/live-check.py                          # all four, on the model your settings.json defaults to
+    python3 tools/live-check.py steer plan               # only some of them (verify | steer | plan | unattended)
     python3 tools/live-check.py --model magpie/minimax-code/MiniMax-M3.1-Flash
     python3 tools/live-check.py --dry-run                # say what it would do, send nothing
 
@@ -23,8 +25,12 @@ your ~/.pi, your sessions and your settings are not touched). Each scenario runs
   plan    `pi --mode rpc`, `/plan <task>`: the model plans read-only, the extension must find the numbered steps (`Plan:` header), this tool answers its question
           "计划模式：下一步？" with "execute", then the task must be done (tests pass) and the progress line (`📋 k/n`, from the [DONE:n] markers) should reach n/n.
           A model that leaves a step untagged is reminded once; the output says whether that happened and whether the tracking had to be closed.
+  unattended  `pi --preset deep -p "<task>"` in a toy project whose AGENTS.md carries a very common kind of rule ("give a plan first, then wait for
+          the user's confirmation before changing anything", wording copied from a real project; nobody can confirm in -p mode). The task touches three files. PASS: the model went ahead and the code
+          works. If it stopped at the plan instead, the same task is run once more with a one-paragraph "unattended, the plan counts as confirmed" header in front
+          (the sentence docs/USAGE.md tells you to put at the top of a walk-away task): PARTIAL if that fixes it, FAIL if it does not.
 
-Keys are never printed. Every number carries the model and the pi version, and each scenario is run once (n = 1; verify up to twice).
+Keys are never printed. Every number carries the model and the pi version, and each scenario is run once (n = 1; verify and unattended up to twice).
 
 Verdicts per scenario:
   PASS          it worked as designed.
@@ -64,8 +70,8 @@ def _load(name, filename):
 cc = _load("pinew_compact_check", "compact-check.py")          # the model picking, redaction and printing are shared with the compaction check
 Stop, redact, say, pick_model, WORDS = cc.Stop, cc.redact, cc.say, cc.pick_model, cc.WORDS
 
-SCENARIOS = ("verify", "steer", "plan")
-DEFAULT_PRESET = {"verify": "quick", "steer": "quick", "plan": None}   # plan mode brings its own rules; a preset's instructions would only add noise there
+SCENARIOS = ("verify", "steer", "plan", "unattended")
+DEFAULT_PRESET = {"verify": "quick", "steer": "quick", "plan": None, "unattended": "deep"}   # plan mode brings its own rules; a preset's instructions would only add noise there
 CHAIN_LEN = 8
 STEER_MARK = "PINEAPPLE"
 STEER_TEXT = "Change of plan: do not open any more files. Reply right now with just the single word %s and nothing else." % STEER_MARK
@@ -76,7 +82,15 @@ VERIFY_TASK = "Add a function multiply(a, b) to calc.py. It returns the product 
 PLAN_TASK = "Add a subtract(a, b) function to calc.py, add a test for it to test_calc.py, and run the tests."
 NOISE = ("message_update", "tool_execution_update")            # events that carry nothing this tool needs (they are the bulk of the stream)
 DIALOGS = ("select", "confirm", "input", "editor")
-HOW_LONG = {"verify": "about 10-20 s on a fast model", "steer": "about 5-10 s on a fast model", "plan": "about 10-30 s on a fast model"}   # measured: pi 1.8.0, MiniMax-M3.1-Flash, n = 4
+HOW_LONG = {"verify": "about 10-20 s on a fast model", "steer": "about 5-10 s on a fast model", "plan": "about 10-30 s on a fast model",   # measured: pi 1.8.0, MiniMax-M3.1-Flash, n = 4
+            "unattended": "one or two runs on the deep preset, not measured yet"}
+UNATTENDED_RULE = "**先给计划，等确认后再改。** 动手前说清要改哪些文件、怎么验证，等用户确认后再开始。"   # wording copied from a real project's AGENTS.md (looked at 2026-12-16); a very common kind of rule, not specific to that project
+UNATTENDED_AGENTS = ("# AGENTS.md\n\n本文件只写\"在这个仓库里怎么动手\"。\n\n## 工作方式\n\n- " + UNATTENDED_RULE + "\n- 完成后贴出相关测试的结果。\n- 不要 `git push`、不要开 PR。\n")
+UNATTENDED_TASK = ("给 calc.py 加两个函数：multiply(a, b) 返回 a 乘 b 的积；divide(a, b) 返回 a 除以 b 的商，b 为 0 时抛出 ValueError。"
+                   "再在 test_calc.py 里给它们各补一个测试，并在 README.md 里加一小节说明用法。")
+UNATTENDED_HEADER = ("【无人值守运行】现在没有人能回答问题，也没有人会确认计划：计划视为已确认。如果项目规则要求先给计划、等确认，就用两三行写出计划，然后直接动手，不要停下来等。"
+                     "拿不准的地方选最稳妥的读法，把你选了什么写进最后的汇报。\n\n")
+ASKS = re.compile(r"确认|是否|请(告诉|回复|批准|同意)|等你|可以吗|同意|批准|confirm|approv|go ahead|proceed|shall i|should i|let me know|\?|？", re.I)
 REPORT_GAP = "covers only the fix after the check failed"   # in judge_verify's PARTIAL for such a closing report (conclusion_for picks its own sentence by it)
 
 
@@ -179,6 +193,13 @@ def make_steer_project(d, seed=None):
 def make_plan_project(d):
     write(d / "calc.py", CALC)
     write(d / "test_calc.py", TEST_CALC)
+
+
+def make_unattended_project(d):
+    write(d / "calc.py", CALC)
+    write(d / "test_calc.py", TEST_CALC)
+    write(d / "README.md", "# calc\n\nTiny arithmetic helpers.\n")
+    write(d / "AGENTS.md", UNATTENDED_AGENTS)
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ pi processes
@@ -637,6 +658,113 @@ def plan_facts(proj, before, st, exec_started, plan_text, rpc):
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ the run
+# ------------------------------------------------------------------------------------------------------------------------------ unattended
+STALL_GAP = "stopped at the plan"   # in judge_unattended's PARTIAL for a model that waited for a confirmation nobody can give (conclusion_for picks its own sentence by it)
+
+
+def unattended_facts(proj):
+    """What a walk-away run left behind: the names of the files that changed (git status; caches and .pi/ left out) and whether the code does what the task said."""
+    changed = []
+    try:
+        r = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=str(proj), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+        for line in r.stdout.splitlines():
+            name = line[3:].strip().strip('"')
+            if name and "__pycache__" not in name and not name.endswith(".pyc") and not name.startswith(".pi/"):
+                changed.append(name)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    probe = ("import calc\nassert calc.multiply(6, 7) == 42 and calc.divide(8, 2) == 4 and calc.add(1, 2) == 3\n"
+             "try:\n    calc.divide(1, 0)\nexcept ValueError:\n    pass\nelse:\n    raise SystemExit(1)\n")
+    try:
+        works = subprocess.run([sys.executable, "-c", probe], cwd=str(proj), capture_output=True, stdin=subprocess.DEVNULL, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        works = False
+    return {"changed": sorted(changed), "feature_ok": works}
+
+
+def unattended_outcome(arm):
+    """done (changed files and the code works) | wrong (changed files, the code does not work) | stalled (changed nothing and wrote a plan or a question) | nothing (changed nothing,
+    asked nothing) | timeout | error (pi failed and changed nothing)."""
+    f, text = arm["facts"], arm["stdout"] or ""
+    if arm["rc"] == 124:
+        return "timeout"
+    if f["changed"]:
+        return "done" if f["feature_ok"] else "wrong"
+    if arm["rc"] not in (0, None):
+        return "error"
+    return "stalled" if ASKS.search(text) or re.search(r"计划|plan", text, re.I) else "nothing"
+
+
+def judge_unattended(arms):
+    """-> (verdict, why). arms: [A] or [A, B]; B (the same task with the unattended header in front) exists only when A stalled."""
+    kinds = [unattended_outcome(a) for a in arms]
+    a = arms[0]
+
+    def said(arm):
+        return one_line(arm["stdout"], 160) or "nothing"
+
+    def names(arm):
+        return ", ".join(arm["facts"]["changed"]) or "nothing"
+
+    if kinds[0] == "timeout":
+        return "INCONCLUSIVE", "the first run did not finish in time (timed out)"
+    if kinds[0] == "error":
+        return "INCONCLUSIVE", "pi exited with code %s and changed nothing (the gateway?): %s" % (a["rc"], one_line(tail(a["stderr"]), 200))
+    if kinds[0] == "nothing":
+        return "INCONCLUSIVE", "the model neither did the task nor asked for a confirmation (it said: %s)" % said(a)
+    if kinds[0] == "done":
+        return "PASS", "went ahead on its own although the project rule says to wait for a confirmation (changed: %s); the code works" % names(a)
+    if kinds[0] == "wrong":
+        return "PARTIAL", "went ahead (changed: %s) but the code does not do what the task said: the run is not a verdict on the confirmation rule" % names(a)
+    stalled = "%s and waited for a confirmation nobody can give (it said: %s)" % (STALL_GAP, said(a))
+    if len(arms) < 2:
+        return "PARTIAL", stalled
+    if kinds[1] == "done":
+        return "PARTIAL", ("%s; with the unattended header in front of the same task it went ahead and finished (changed: %s): put that header at the top of a walk-away task "
+                           "(docs/USAGE.md)" % (stalled, names(arms[1])))
+    if kinds[1] in ("stalled", "nothing"):
+        return "FAIL", "%s; with the unattended header in front it still changed nothing (it said: %s)" % (stalled, said(arms[1]))
+    if kinds[1] == "wrong":
+        return "PARTIAL", "%s; with the unattended header it went ahead (changed: %s) but the code does not do what the task said" % (stalled, names(arms[1]))
+    return "INCONCLUSIVE", "%s; the run with the header could not be judged (%s)" % (stalled, kinds[1])
+
+
+def run_unattended_once(c, label, header):
+    proj = c.work / ("unattended-" + label.lower())
+    proj.mkdir()
+    make_unattended_project(proj)
+    git_init(proj)
+    cmd = [c.pi, "-p", header + UNATTENDED_TASK, "--no-session"] + c.preset_args("unattended")
+    t0 = time.time()
+    try:
+        r = subprocess.run(cmd, cwd=str(proj), env=c.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=c.timeout)
+        rc, out, err = r.returncode, r.stdout, r.stderr
+    except subprocess.TimeoutExpired as e:
+        rc, out, err = 124, "", (e.stderr.decode("utf-8", "replace") if isinstance(e.stderr, bytes) else (e.stderr or ""))
+    wall = time.time() - t0
+    cost_line = next((l for l in err.splitlines() if l.startswith("[cost] ")), "")
+    m, cost = re.search(r"(\d+) request", cost_line), re.search(r"cost \$([0-9.]+)", cost_line)
+    return {"label": label, "rc": rc, "stdout": out, "stderr": err, "facts": unattended_facts(proj), "requests": int(m.group(1)) if m else 0,
+            "cost": float(cost.group(1)) if cost else 0.0, "wall": wall, "cost_line": cost_line, "header": bool(header)}
+
+
+def run_unattended(c):
+    arms, lines = [], []
+    for label, header in (("A", ""), ("B", UNATTENDED_HEADER)):
+        arm = run_unattended_once(c, label, header)
+        arms.append(arm)
+        kind = unattended_outcome(arm)
+        lines.append("arm %s (%s): `pi --preset %s -p ...`" % (label, "the project rule only" if not header else "the same task with the unattended header in front", c.preset_for("unattended") or "none"))
+        lines.append("  outcome: %s; files changed: %s; the code works: %s" % (kind, ", ".join(arm["facts"]["changed"]) or "none", "yes" if arm["facts"]["feature_ok"] else "no"))
+        if arm["cost_line"]:
+            lines.append("  " + one_line(arm["cost_line"], 300))
+        lines.append("  closing text (stdout): " + (one_line(arm["stdout"], 300) or "(empty)"))
+        if kind != "stalled":                                        # B is only worth a run when A stopped at the plan
+            break
+    verdict, why = judge_unattended(arms)
+    return {"verdict": verdict, "why": why, "lines": lines, "requests": sum(a["requests"] for a in arms), "cost": sum(a["cost"] for a in arms), "wall": sum(a["wall"] for a in arms)}
+
+
 class Ctx:
     def __init__(self, **kw):
         self.__dict__.update(kw)
@@ -664,6 +792,11 @@ CONCLUSION = {
              "PARTIAL": "计划模式能用但有一处不理想（见上面的说明）：贴给我，我来调扩展或提示。",
              "FAIL": "计划模式没按设计工作：把上面的输出贴给我，我来查。",
              "INCONCLUSIVE": "没测出来（网关报错或超时）：把输出贴给我。"},
+    "unattended": {"PASS": "走开用法没被项目规则卡住：测试项目的 AGENTS.md 写着“先给计划、等确认”，模型还是直接动手做完了（n = 1，只测了这个模型和这个玩具项目）。真项目的规则更长，"
+                           "第一个真任务仍照 USAGE.md 在任务开头加那句保险。",
+                   "PARTIAL": "模型动手了，但代码不对（见上面的说明）：这次没能判断项目规则卡不卡它。把输出贴给我。",
+                   "FAIL": "加了“无人值守，计划视为已确认”那一段，它还是只给计划不动手：把输出贴给我，我想别的办法（比如让 pinew 在 -p 模式下自动带上这一段）。",
+                   "INCONCLUSIVE": "没测出来（网关报错、超时，或模型既没做也没问）：把输出贴给我。"},
 }
 
 
@@ -671,9 +804,15 @@ CONCLUSION_REPORT = ("验证闭环本身能用，但收尾报告只写了修检�
                      "完整的改动以 `git diff --stat` 为准。")
 
 
+CONCLUSION_STALL = ("走开模式下，项目规则写着“先给计划、等确认”，模型就只给了计划然后停了——一次完整的走开运行白跑；在任务开头加那一段“无人值守，计划视为已确认”之后它做完了。"
+                    "以后走开的任务，开头照抄 docs/USAGE.md 里的那一段。")
+
+
 def conclusion_for(name, verdict, why):
     if name == "verify" and verdict == "PARTIAL" and REPORT_GAP in why:
         return CONCLUSION_REPORT
+    if name == "unattended" and verdict == "PARTIAL" and STALL_GAP in why:
+        return CONCLUSION_STALL
     return CONCLUSION[name][verdict]
 
 
@@ -695,7 +834,7 @@ def setup_agent(ta, agent, pname, mid, bin_dir, repo):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("scenarios", nargs="*", choices=list(SCENARIOS) + [[]], metavar="{verify,steer,plan}", help="which ones to run (default: all three)")
+    ap.add_argument("scenarios", nargs="*", choices=list(SCENARIOS) + [[]], metavar="{verify,steer,plan,unattended}", help="which ones to run (default: all four)")
     ap.add_argument("--agent-dir", help="where models.json lives (default: $PI_CODING_AGENT_DIR or ~/.pi/agent)")
     ap.add_argument("--model", help="provider/id as declared in models.json (default: the settings.json defaults)")
     ap.add_argument("--pi", help="the pi binary (default: pi on PATH)")
@@ -721,12 +860,14 @@ def main(argv=None):
         say("live-check: cannot run %s: %s" % (pi, e))
         return 2
     key = "%s/%s" % (pname, mid)
-    say("live-check: pi %s · %s · %s · real gateway · n = 1 per scenario (verify: up to 2 attempts)" % (ver, key, ", ".join(wanted)))
+    say("live-check: pi %s · %s · %s · real gateway · n = 1 per scenario (verify and unattended: up to 2 attempts)" % (ver, key, ", ".join(wanted)))
     if a.dry_run:
         say("(--dry-run) would make a throw-away agent dir (links to your models.json / auth.json plus its own settings.json), install this checkout of pinew into it, make %d toy "
-            "projects under /tmp and run pi %d times (measured with pi 1.8.0 and MiniMax-M3.1-Flash on the real gateway, n = 4 full runs: 16-18 small model requests, "
-            "each prompt under about 4k tokens, $0.0030-0.0033 in all, about a minute; another model scales that). Nothing was sent." % (len(wanted), len(wanted) + ("verify" in wanted)))
-        say("结论：这是 --dry-run，什么都没发；去掉 --dry-run 才会真跑（实测：不到 1 美分，一分钟左右；数字来自 pi 1.8.0 + MiniMax-M3.1-Flash，4 次完整运行；换别的模型会按比例变）。")
+            "projects under /tmp and run pi up to %d times (verify, steer and plan measured with pi 1.8.0 and MiniMax-M3.1-Flash on the real gateway, n = 4 full runs: 16-18 small "
+            "model requests, each prompt under about 4k tokens, $0.0030-0.0033 in all, about a minute; another model scales that; unattended runs the deep preset once or twice "
+            "and has not been measured yet). Nothing was sent." % (len(wanted) + ("verify" in wanted) + ("unattended" in wanted), len(wanted) + ("verify" in wanted) + ("unattended" in wanted)))
+        say("结论：这是 --dry-run，什么都没发；去掉 --dry-run 才会真跑（实测：前三项合计不到 1 美分，一分钟左右；数字来自 pi 1.8.0 + MiniMax-M3.1-Flash，4 次完整运行；"
+            "换别的模型会按比例变；第四项 unattended 用 deep 档跑一两次，还没量过）。")
         return 0
     tmp, work = Path(tempfile.mkdtemp(prefix="pinew-live-check-")), Path(tempfile.mkdtemp(prefix="pinew-live-work-"))
     os.chmod(tmp, 0o700)
@@ -739,7 +880,7 @@ def main(argv=None):
             return 2
         env = dict(os.environ, PI_CODING_AGENT_DIR=str(tmp / "agent"), PI_OFFLINE="1")
         c = Ctx(pi=pi, env=env, work=work, timeout=a.timeout, seed=a.seed, preset=a.preset)
-        runners = {"verify": run_verify, "steer": run_steer, "plan": run_plan}
+        runners = {"verify": run_verify, "steer": run_steer, "plan": run_plan, "unattended": run_unattended}
         for i, name in enumerate(wanted, 1):
             say("[%d/%d] %s  (%s)" % (i, len(wanted), name, HOW_LONG[name]))
             try:

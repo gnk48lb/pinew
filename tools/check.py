@@ -1016,6 +1016,68 @@ def c_verify(w):
     p, rows = w.pi(a, [], prompt="change", steps=[step("echo changed > state.txt")], cwd=d, env=trust)
     ok("verify (print mode): without --verify stderr has no [verify] line", not vlines(p) and not (d / "verify.log").exists(), vlines(p))
 
+    # a check that cannot even start (a tool is missing: uv, npm...) is an environment problem: not handed to the model, no fix round spent on it
+    d = mk("v7e")
+    jsonfile(d, "pinew-no-such-tool-xyz --run-the-tests")
+    p, rows = w.pi(a, ["--verify"], prompt="change", steps=[step("echo changed > state.txt")], cwd=d, env=trust)
+    vl = vlines(p)
+    ok("verify (print mode): a check command that is not found (exit 127) is reported as NOT RUN with the reason and the last output, is NOT handed to the model (2 requests, no 'failed' line, "
+       "no hand-back message), and says it is not a code problem",
+       len(vl) == 2 and vl[1].startswith("[verify] check NOT RUN: the command could not be started (exit 127") and "was NOT handed to the model" in vl[1] and "pinew-no-such-tool-xyz" in vl[1]
+       and not any("failed (" in x for x in vl) and len(rows) == 2 and "[pinew verify]" not in json.dumps(rows[-1]["messages"][-1]), (vl, len(rows)))
+    d = mk("v7f")
+    (d / "notexec.sh").write_text("#!/bin/sh\nexit 0\n")
+    (d / "notexec.sh").chmod(0o644)
+    jsonfile(d, "./notexec.sh")
+    p, rows = w.pi(a, ["--verify"], prompt="change", steps=[step("echo changed > state.txt")], cwd=d, env=trust)
+    vl = vlines(p)
+    ok("verify (print mode): a check file that is not executable (exit 126) is the same: NOT RUN, not handed to the model",
+       len(vl) == 2 and "check NOT RUN: the command could not be started (exit 126" in vl[1] and len(rows) == 2, (vl, len(rows)))
+    d = mk("v7g")
+    (d / "check.sh").write_text("#!/bin/sh\nexit 1\n")
+    (d / "check.sh").chmod(0o755)
+    jsonfile(d, "./check.sh")
+    p, rows = w.pi(a, ["--verify"], prompt="change", cwd=d, env=trust,
+                   steps=[step("echo changed > state.txt"), dict(step("rm check.sh"), when_last_user_contains="pinew verify")])
+    vl = vlines(p)
+    ok("verify (print mode): an ordinary failure is still handed back (round 1/2), and when the model's \"fix\" makes the command unstartable (it deleted the script: exit 127) the next check is "
+       "NOT RUN and no second round is spent (4 requests)",
+       len(vl) == 3 and "failed (exit 1), round 1/2: output handed back" in vl[1] and "check NOT RUN: the command could not be started (exit 127" in vl[2] and len(rows) == 4, (vl, len(rows)))
+    d = mk("v7h")
+    r = Rpc(a, d)
+    try:
+        r.prompt("/verify pinew-no-such-tool-xyz")        # typed by the user, so trusted: a command from .pi/verify.json would open a confirm dialog that this harness never answers
+        w.set_script([step("echo changed > state.txt")])
+        before = w.nlines()
+        ev = r.prompt("change")
+        rows = [x.get("body", x) for x in w.rows_since(before)]
+    finally:
+        r.close()
+    nn = " ".join(notes(ev))
+    ok("verify (with a UI): the same in the interface: a notice in Chinese that the check did not start (exit 127) and that it is not a code problem, nothing handed to the model (2 requests)",
+       "验证没跑起来（exit 127" in nn and "这不是代码的问题，没有让模型去修" in nn and len(rows) == 2, (nn[:300], len(rows)))
+
+    # a full test suite takes minutes: the check must look alive (PINEW_VERIFY_BEAT_MS shortens the beat for the tests; the real one is 10 s, and a stderr line once a minute without a UI)
+    beat = {"PINEW_VERIFY_BEAT_MS": "100"}
+    d = mk("v7i")
+    jsonfile(d, "sleep 2; true")
+    p, rows = w.pi(a, ["--verify"], prompt="change", steps=[step("echo changed > state.txt")], cwd=d, env=dict(trust, **beat))
+    vl = vlines(p)
+    beats = [x for x in vl if x.startswith("[verify] still running (")]
+    ok("verify (print mode): a check that takes a while says so on stderr (`still running (N s): <command>`), then still ends with `passed`, and costs no extra request",
+       len(beats) >= 2 and "sleep 2; true" in beats[0] and vl[-1] == "[verify] passed: sleep 2; true" and len(rows) == 2, (vl, len(rows)))
+    d = mk("v7j")
+    r = Rpc(a, d, env=beat)
+    try:
+        r.prompt("/verify sleep 2")
+        w.set_script([step("echo changed > state.txt")])
+        ev = r.prompt("change")
+    finally:
+        r.close()
+    sts = statuses(ev, "pinew-verify")
+    ok("verify (with a UI): the status line shows the elapsed time while the check runs (verify:运行中 0:01 ...) and goes back to verify:on afterwards",
+       any(re.match(r"verify:运行中 0:0\d sleep 2", x) for x in sts) and sts[-1] == "verify:on", sts[-6:])
+
     d = mk("v8")
     r = Rpc(a, d)
     try:
@@ -1024,6 +1086,142 @@ def c_verify(w):
     finally:
         r.close()
     ok("verify: /verify save writes .pi/verify.json", (d / ".pi" / "verify.json").exists() and json.loads((d / ".pi" / "verify.json").read_text())["cmd"] == "echo hi")
+
+
+@check("herdr bridge")
+def c_herdr_bridge(w):
+    """extensions/herdr-blocked.ts (FACTS N59): inside a herdr pane, pi's ui_prompt_start / ui_prompt_end become herdr's `herdr:blocked` event
+    (the only way herdr's own pi extension learns that pi is waiting for a person); anywhere else the file registers nothing. The listener here is a
+    stand-in that records what arrives on pi.events; the real herdr extension has to be tried inside herdr (FACTS N59 says what was and was not)."""
+    a = w.agent("herdr")
+    w.pinew(a, "install")
+    (a / "extensions").mkdir(exist_ok=True)
+    (a / "extensions" / "herdr-listener.ts").write_text(
+        'import { appendFileSync } from "node:fs";\n'
+        "export default function (pi) {\n"
+        '\tpi.events.on("herdr:blocked", (d) => appendFileSync(process.env.PINEW_TEST_EVENTS, JSON.stringify(d) + "\\n"));\n'
+        "}\n")
+
+    def answered(r, m, answer, timeout=60):
+        """Send one prompt and answer every dialog the extensions open (select / confirm / input / editor). Returns the events until the message
+        (or slash command) is done."""
+        r._send({"type": "prompt", "message": m})
+        slash, started, evs, deadline = m.startswith("/"), False, [], time.time() + timeout
+        while time.time() < deadline:
+            line = r.p.stdout.readline()
+            if not line:
+                break
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            evs.append(ev)
+            t = ev.get("type")
+            if t == "extension_ui_request" and ev.get("method") in ("select", "confirm", "input", "editor"):
+                r.p.stdin.write(json.dumps(dict(answer(ev), type="extension_ui_response", id=ev["id"])) + "\n")
+                r.p.stdin.flush()
+            if t == "agent_start":
+                started = True
+            if (slash and t == "response") or (not slash and started and t == "agent_settled"):
+                break
+        return evs
+
+    def blocked_events(f):
+        return [json.loads(x) for x in f.read_text().splitlines() if x.strip()] if f.exists() else []
+
+    def session(name, msgs, steps, answers, herdr=True, pane=True, prepare=None):
+        d = w.dir / name
+        d.mkdir()
+        (d / "old").mkdir()
+        (d / "old" / "f.txt").write_text("keep")
+        (d / "old2").mkdir()
+        (d / "old2" / "f.txt").write_text("keep")
+        if prepare:
+            prepare(d)
+        evfile = w.dir / (name + "-events.jsonl")
+        env = {"PINEW_TEST_EVENTS": str(evfile), "HERDR_ENV": "1" if herdr else "", "HERDR_PANE_ID": "w1:p1" if pane else ""}
+        w.set_script(steps)
+        it = iter(answers)
+        r = Rpc(a, d, env=env)
+        try:
+            evs = []
+            for m in msgs:
+                evs += answered(r, m, lambda req: next(it, {"cancelled": True}))
+        finally:
+            r.close()
+        return d, blocked_events(evfile), evs
+
+    pair = lambda kind: [{"active": True, "label": "Input required (%s)" % kind}, {"active": False}]
+
+    d, evs_b, evs = session("hb1", ["delete the old dir"], [step("rm -rf old")], [{"value": "Deny"}])
+    ok("herdr bridge: in a herdr pane, the safety-gate menu sends blocked and clears it when you answer; the label holds the kind and no command text",
+       evs_b == pair("select") and (d / "old" / "f.txt").exists(), "%s | %s" % (evs_b, [e.get("method") for e in evs if e.get("type") == "extension_ui_request"][:6]))
+
+    d, evs_b, evs = session("hb2", ["delete the old dir"], [step("rm -rf old")], [{"cancelled": True}])
+    ok("herdr bridge: a dialog you cancel (Esc) is cleared too, and the gate still refuses", evs_b == pair("select") and (d / "old" / "f.txt").exists(), evs_b)
+
+    d, evs_b, evs = session("hb3", ["delete two dirs"], [step("rm -rf old"), step("rm -rf old2")], [{"value": "Allow once"}, {"value": "Deny"}])
+    ok("herdr bridge: two dialogs in one run give two start/clear pairs in order (allow once really runs the command, deny keeps the other)",
+       evs_b == pair("select") + pair("select") and not (d / "old").exists() and (d / "old2" / "f.txt").exists(), "%s | old exists %s, old2 exists %s" % (evs_b, (d / "old").exists(), (d / "old2").exists()))
+
+    d, evs_b, evs = session("hb4", ["/verify on", "change a file"], [step("echo changed > state.txt")], [{"confirmed": False}],
+                            prepare=lambda d: (d / ".pi").mkdir() or (d / ".pi" / "verify.json").write_text('{"cmd": "true"}'))
+    ok("herdr bridge: a confirm dialog (verify asking to run a command from .pi/verify.json) is reported as the confirm kind", evs_b == pair("confirm"), "%s | notes %s" % (evs_b, notes(evs)[:3]))
+
+    d, evs_b, evs = session("hb5", ["delete the old dir"], [step("rm -rf old")], [{"value": "Deny"}], herdr=False, pane=False)
+    ok("herdr bridge: outside herdr (no HERDR_ENV) nothing is sent, and the gate still asks and refuses", evs_b == [] and (d / "old" / "f.txt").exists()
+       and any(e.get("type") == "extension_ui_request" and e.get("method") == "select" for e in evs), evs_b)
+
+    d, evs_b, evs = session("hb6", ["delete the old dir"], [step("rm -rf old")], [{"value": "Deny"}], herdr=True, pane=False)
+    ok("herdr bridge: HERDR_ENV=1 without HERDR_PANE_ID (not a pane) sends nothing either", evs_b == [] and (d / "old" / "f.txt").exists(), evs_b)
+
+    ver = subprocess.run(["node", "--version"], capture_output=True, text=True).stdout.strip().lstrip("v").split(".")
+    if not ver or not ver[0].isdigit() or (int(ver[0]), int(ver[1]) if len(ver) > 1 and ver[1].isdigit() else 0) < (22, 6):
+        ok("herdr bridge: unit checks skipped (node %s cannot strip TypeScript types; needs 22.6 or newer)" % ".".join(ver), True, ver)
+        return
+    harness = w.dir / "herdr-bridge-harness.mjs"
+    harness.write_text("""
+import bridge from %s;
+const make = (env, throwing = false) => {
+  for (const k of ["HERDR_ENV", "HERDR_PANE_ID"]) delete process.env[k];
+  Object.assign(process.env, env);
+  const handlers = {}, emitted = [];
+  bridge({ on: (n, f) => { handlers[n] = f; }, events: { emit: (n, d) => { if (throwing) throw new Error("bus is broken"); emitted.push([n, d]); } } });
+  return { handlers, emitted };
+};
+const out = {};
+out.none = Object.keys(make({}).handlers);
+out.env_only = Object.keys(make({ HERDR_ENV: "1" }).handlers);
+out.pane_only = Object.keys(make({ HERDR_PANE_ID: "w1:p1" }).handlers);
+out.env_zero = Object.keys(make({ HERDR_ENV: "0", HERDR_PANE_ID: "w1:p1" }).handlers);
+let m = make({ HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1" });
+out.names = Object.keys(m.handlers).sort();
+m.handlers.ui_prompt_end({ type: "ui_prompt_end", kind: "select" });
+out.stray_end = m.emitted.length;
+m.handlers.ui_prompt_start({ type: "ui_prompt_start", kind: "confirm", title: "rm -rf /secret --force" });
+m.handlers.ui_prompt_end({ type: "ui_prompt_end", kind: "confirm", title: "rm -rf /secret --force" });
+m.handlers.ui_prompt_end({ type: "ui_prompt_end", kind: "confirm" });
+m.handlers.ui_prompt_start({ type: "ui_prompt_start" });
+out.emitted = m.emitted;
+let t = make({ HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1" }, true);
+try { t.handlers.ui_prompt_start({ kind: "select" }); t.handlers.ui_prompt_end({ kind: "select" }); out.throwing = "no exception"; } catch (e) { out.throwing = "threw " + e.message; }
+console.log(JSON.stringify(out));
+""" % json.dumps((REPO / "extensions" / "herdr-blocked.ts").as_uri()))
+    r = subprocess.run(["node", "--experimental-strip-types", "--no-warnings", str(harness)], capture_output=True, text=True, timeout=120, cwd=str(w.dir))
+    try:
+        o = json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        o = {}
+        ok("herdr bridge: the unit harness ran", False, (r.stdout + r.stderr)[-400:])
+        return
+    ok("herdr bridge (unit): it registers nothing unless HERDR_ENV is exactly 1 and HERDR_PANE_ID is set", o.get("none") == [] and o.get("env_only") == [] and o.get("pane_only") == [] and o.get("env_zero") == [], o)
+    ok("herdr bridge (unit): inside a pane it listens to exactly ui_prompt_start and ui_prompt_end", o.get("names") == ["ui_prompt_end", "ui_prompt_start"], o.get("names"))
+    em = o.get("emitted") or []
+    ok("herdr bridge (unit): a stray end sends nothing; start -> {active: true, label with the kind only}; end -> {active: false}; the second end of one start is ignored; a start without a kind still labels",
+       o.get("stray_end") == 0 and em == [["herdr:blocked", {"active": True, "label": "Input required (confirm)"}], ["herdr:blocked", {"active": False}],
+                                          ["herdr:blocked", {"active": True, "label": "Input required (dialog)"}]], o)
+    ok("herdr bridge (unit): the dialog title (it can hold a command line) never reaches the label", "rm -rf" not in json.dumps(em) and "secret" not in json.dumps(em), em)
+    ok("herdr bridge (unit): a broken event bus never throws into the dialog", o.get("throwing") == "no exception", o.get("throwing"))
 
 
 @check("windows readiness")
@@ -2582,6 +2780,176 @@ def c_compact_check(w):
     ok("compact-check: redact() masks key-like text (sk-..., Bearer ...) in anything pi said", cc.redact("401 for sk-abcdef0123456789 / Bearer abcdefghijkl1234") == "401 for sk-*** / Bearer ***", cc.redact("401 for sk-abcdef0123456789 / Bearer abcdefghijkl1234"))
 
 
+@check("preflight")
+def c_preflight(w):
+    """tools/preflight.py (FACTS N58): what pi will read in a project, rules that wait for a person, and a baseline run of the check on the tree as it is. Real git repos in
+    a temp HOME (so `~` redaction can be tested); no model, no pi except for the one contract test at the end."""
+    import importlib.util
+    tool = REPO / "tools" / "preflight.py"
+    spec = importlib.util.spec_from_file_location("pinew_preflight", str(tool))
+    pf = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pf)
+    home = w.dir / "pfhome"
+    (home / ".pi" / "agent").mkdir(parents=True)
+    (home / ".pi" / "agent" / "AGENTS.md").write_text("# pinew global\n\nWait for my confirmation before deleting anything.\n")     # global: listed, never scanned for rules
+    env = dict(git_env(), HOME=str(home))
+    env.pop("PI_CODING_AGENT_DIR", None)
+    FAKE = "sk-selftest-preflight-0123456789"
+
+    def mk(name, files=None, git=True):
+        d = home / "work" / name
+        d.mkdir(parents=True)
+        for rel, text in (files or {"README.md": "hi\n"}).items():
+            (d / rel).parent.mkdir(parents=True, exist_ok=True)
+            (d / rel).write_text(text)
+        if git:
+            g(d, "init", "-q", "-b", "main")
+            g(d, "add", "-A")
+            g(d, "commit", "-q", "-m", "init")
+        return d
+
+    def run(d, *args, e=None, timeout=120):
+        return subprocess.run([sys.executable, str(tool), "--project", str(d)] + list(args), capture_output=True, text=True, env=e or env, timeout=timeout, stdin=subprocess.DEVNULL)
+
+    def clean(r):
+        return FAKE not in r.stdout + r.stderr and "Traceback" not in r.stderr
+
+    d = mk("p1", {"AGENTS.md": "# rules\n\nKeep it small.\n", "README.md": "hi\n"})
+    r = run(d, "--cmd", "echo ok-line-1; echo ok-line-2")
+    ok("preflight: a passing check on a clean tree: RESULT READY (exit 0), the baseline is PASS with its time and the last lines of its output, nothing is written, the project is still clean",
+       r.returncode == 0 and "RESULT: READY" in r.stdout and re.search(r"PASS 基线\s+在没改动的树上通过了（\d+ s）", r.stdout) and "| ok-line-2" in r.stdout and not (d / ".pi").exists()
+       and g(d, "status", "--porcelain") == "" and "工作区干净" in r.stdout and clean(r), (r.returncode, r.stdout[-700:]))
+    ok("preflight: the home directory is printed as ~ (a paste-back never carries it)", "~/work/p1" in r.stdout and str(home) not in r.stdout + r.stderr, r.stdout[:200])
+    ok("preflight: pinew's own global AGENTS.md is listed but not scanned as a project rule (its 'Wait for my confirmation' line does not warn); the project's context is sized in bytes and a rough token range",
+       "pinew 的全局那份" in r.stdout and "PASS 规则" in r.stdout and "WARN 规则" not in r.stdout and re.search(r"AGENTS\.md（项目里的，\d+ 字节，粗估 不到 1k token", r.stdout), r.stdout[:900])
+
+    r = run(d, "--cmd", "echo before; echo boom >&2; exit 3")
+    ok("preflight: a check that already fails on the untouched tree: NOT READY (exit 1), FAIL with the exit code and the last output, and the reason (do not let the model take the blame)",
+       r.returncode == 1 and "RESULT: NOT READY (1 to fix)" in r.stdout and "FAIL 基线" in r.stdout and "exit 3" in r.stdout and "| boom" in r.stdout and "白花两轮" in r.stdout and clean(r), (r.returncode, r.stdout[-600:]))
+    r = run(d, "--cmd", "pinew-no-such-tool-xyz --run")
+    ok("preflight: a check that cannot start (exit 127) names the missing tool and says it is the machine, not the code (/verify will not hand it to the model either)",
+       r.returncode == 1 and "FAIL 基线" in r.stdout and "exit 127，找不到 pinew-no-such-tool-xyz" in r.stdout and "环境问题，不是代码的问题" in r.stdout, (r.returncode, r.stdout[-500:]))
+    bare = w.dir / "barepath"
+    bare.mkdir()
+    (bare / "sh").symlink_to(shutil.which("sh"))
+    r = run(d, "--cmd", "uv run pytest", e=dict(env, PATH=str(bare)))
+    ok("preflight: a missing uv gets the install pointer (the official page) in the same line", "找不到 uv" in r.stdout and "docs.astral.sh/uv" in r.stdout and r.returncode == 1, (r.returncode, r.stdout[-500:]))
+    mt = {pf.missing_tool("sh: 1: uv: not found"): "uv", pf.missing_tool("bash: line 1: uv: command not found"): "uv", pf.missing_tool("/bin/sh: 1: uvx: not found"): "uvx",
+          pf.missing_tool("sh: 1: ./check.sh: not found"): "./check.sh", pf.missing_tool("all fine\n3 passed"): None}
+    ok("preflight: the missing tool is read from the shell's message in dash, bash and path forms, and nothing is invented from ordinary output", all(k == v for k, v in mt.items()), mt)
+    t0 = time.time()
+    r = run(d, "--cmd", "sleep 31.7", "--timeout", "2")
+    left = subprocess.run(["pgrep", "-f", "sleep 31.7"], capture_output=True, text=True).stdout.strip()
+    ok("preflight: a check that does not finish is killed at --timeout (exit 1, FAIL 超时), within a few seconds, and nothing is left running",
+       r.returncode == 1 and "FAIL 基线" in r.stdout and "超时" in r.stdout and time.time() - t0 < 20 and not left, (r.returncode, round(time.time() - t0, 1), left))
+    beats = []
+    t0 = time.time()
+    res = pf.run_check("sleep 2.5; echo done", d, 60, beat=1, out=beats.append)
+    ok("preflight: a long check shows it is alive (a line every beat), and its output and exit code are returned",
+       len(beats) >= 2 and res["code"] == 0 and not res["timed_out"] and "done" in res["out"] and all("still running" in b for b in beats), (beats, res["code"]))
+
+    # context files: one per directory, in pi's order
+    d = mk("c1", {"AGENTS.md": "# rules\n", "CLAUDE.md": "@AGENTS.md\n"})
+    r = run(d, "--no-run")
+    ok("preflight: a directory with AGENTS.md and a CLAUDE.md shim lists only AGENTS.md as read (pi reads one file per directory) and says the other one is not read twice",
+       re.search(r"pi 会读：\S*/c1/AGENTS\.md", r.stdout) and not re.search(r"pi 会读：\S*/c1/CLAUDE\.md", r.stdout) and "同一目录里还有 CLAUDE.md" in r.stdout, r.stdout[:700])
+    d = mk("c2", {"CLAUDE.md": "# only claude\n"})
+    r = run(d, "--no-run")
+    ok("preflight: a project with only CLAUDE.md: that file is the one pi reads", re.search(r"pi 会读：\S*/c2/CLAUDE\.md", r.stdout) is not None, r.stdout[:500])
+    d = mk("c3", {"AGENTS.md": "# a\n", "AGENTS.override.md": "# o\n"})
+    r = run(d, "--no-run")
+    ok("preflight: AGENTS.override.md beats AGENTS.md (pi 1.8.0 order)", re.search(r"pi 会读：\S*/c3/AGENTS\.override\.md", r.stdout) and not re.search(r"pi 会读：\S*/c3/AGENTS\.md", r.stdout), r.stdout[:500])
+    (home / "work" / "AGENTS.md").write_text("# parent rules\n")
+    d = mk("c4", {"README.md": "x\n"})
+    r = run(d, "--no-run")
+    ok("preflight: a context file in a parent directory is listed too (pi reads every directory up from the project), the global one first",
+       "上层目录的" in r.stdout and r.stdout.index("pinew 的全局那份") < r.stdout.index("上层目录的"), r.stdout[:700])
+    (home / "work" / "AGENTS.md").unlink()
+
+    # rules that wait for a person
+    d = mk("r1", {"AGENTS.md": "# rules\n\n- 先给计划，等确认后再改。" + "\n- Always wait for the user's approval before editing files.\n- Never paste " + FAKE + " anywhere.\n"})
+    r = run(d, "--no-run")
+    ok("preflight: rules that wait for a person are found in Chinese and English, with line numbers and the matched phrases only (never the rest of the line, never a key elsewhere in the file), "
+       "and the warning says what it means for -p and where the fix is written",
+       "WARN 规则" in r.stdout and "AGENTS.md 第 3 行" in r.stdout and "“先给计划”" in r.stdout and "AGENTS.md 第 4 行" in r.stdout and "“wait for the user's approval”" in r.stdout
+       and "-p（走开）时没人能确认" in r.stdout and "docs/USAGE.md" in r.stdout and "live-check.py unattended" in r.stdout and "before editing files" not in r.stdout and clean(r), r.stdout[:900])
+    ok("preflight: the rule patterns catch a real-world 'plan first, wait for confirmation' sentence word for word and stay quiet on ordinary text",
+       bool(pf.scan_rules.__doc__) and any(rx.search("**先给计划，等确认后再改。** 动手前说清要改哪些文件、怎么验证，等用户确认后再开始。") for rx in pf.WAIT_RULES)
+       and not any(rx.search(t) for rx in pf.WAIT_RULES for t in ("Run the tests before you commit.", "完成后贴出相关测试的结果。", "计划见 docs/ROADMAP.md", "Plans live in docs/.")), "patterns")
+
+    # location
+    ok("preflight: a project on a Windows drive seen from WSL (/mnt/c/...) gets the warning, an ordinary path and /mnt/data do not",
+       pf.location_warning("/mnt/c/Users/x/proj") and "第一次试验请在 WSL 自己的盘上克隆一份副本" in pf.location_warning("/mnt/d/code") and not pf.location_warning("/home/a/p")
+       and not pf.location_warning("/mnt/data/x") and not pf.location_warning("/mnt"), "paths")
+
+    # the check command from .pi/verify.json, and what is wrong with it
+    d = mk("j1", {".pi/verify.json": json.dumps({"cmd": "echo from-json", "timeoutSec": 77})})
+    r = run(d, "--no-run")
+    ok("preflight: the check command is taken from .pi/verify.json when --cmd is not given", "echo from-json（来自 .pi/verify.json）" in r.stdout, r.stdout[-400:])
+    d = mk("j2", {".pi/verify.json": "{not json"})
+    r = run(d, "--no-run")
+    ok("preflight: a broken .pi/verify.json is a WARN with the reason, not a traceback", "WARN 检查命令" in r.stdout and "not valid JSON" in r.stdout and r.returncode == 0 and "Traceback" not in r.stderr, r.stdout[-400:])
+    r = run(d, "--cmd", "x" * 501, "--no-run")
+    ok("preflight: a command longer than /verify accepts (500 characters) is a FAIL with the way out", r.returncode == 1 and "命令太长（501 字符" in r.stdout, (r.returncode, r.stdout[-300:]))
+    d = mk("j3")
+    r = run(d)
+    ok("preflight: no check command at all is not a failure: LOOKED ONLY, with how to find one, and 'pd' (not 'pd --verify') as the way to start",
+       r.returncode == 0 and "RESULT: LOOKED ONLY (no check command yet)" in r.stdout and "--cmd" in r.stdout and "只看了一遍" in r.stdout, r.stdout[-500:])
+    r = run(d, "--cmd", "true", "--no-run")
+    ok("preflight: --no-run says the baseline was not run and the result says so (not READY)", "按 --no-run 没跑" in r.stdout and "RESULT: LOOKED ONLY (the check was not run)" in r.stdout, r.stdout[-400:])
+
+    # the tree
+    d = mk("t1")
+    r = run(d, "--cmd", "echo x > made-by-check.txt")
+    ok("preflight: a check that writes files into the project is a WARN naming the file (the diff would mix its changes with the model's)",
+       "WARN 基线" in r.stdout and "多了 1 个改动文件（made-by-check.txt）" in r.stdout and r.returncode == 0, r.stdout[-500:])
+    d = mk("t1b")
+    (d / "dirty.txt").write_text("x\n")
+    r = run(d, "--no-run")
+    ok("preflight: an already dirty tree is mentioned before the run (commit or stash first)", "已有 1 个未提交的改动文件" in r.stdout and "先 commit 或 git stash" in r.stdout, r.stdout[:500])
+    nogit = mk("t2", git=False)
+    r = run(nogit, "--no-run")
+    ok("preflight: a folder that is not a git repo is a WARN (no /undo, no git diff), not a crash", "不是 git 仓库" in r.stdout and "没有 /undo" in r.stdout and r.returncode == 0 and "Traceback" not in r.stderr, r.stdout[:400])
+    r = subprocess.run([sys.executable, str(tool), "--project", str(home / "nope")], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+    ok("preflight: a folder that does not exist ends with exit 2 and a reason", r.returncode == 2 and "is not a folder" in r.stdout and "Traceback" not in r.stderr, (r.returncode, r.stdout))
+
+    # --write
+    d = mk("w1")
+    r = run(d, "--cmd", "true", "--write")
+    cfg = json.loads((d / ".pi" / "verify.json").read_text()) if (d / ".pi" / "verify.json").exists() else {}
+    ex = (d / ".git" / "info" / "exclude").read_text() if (d / ".git" / "info" / "exclude").exists() else ""
+    ok("preflight --write after a passing baseline: .pi/verify.json with the command, a timeout of at least 300 s (3 x the baseline, rounded up) and 2 fix rounds; `.pi/` in .git/info/exclude; the tree stays clean",
+       r.returncode == 0 and cfg.get("cmd") == "true" and 300 <= cfg.get("timeoutSec", 0) <= 1800 and cfg.get("maxRounds") == 2 and ex.splitlines().count(".pi/") == 1 and g(d, "status", "--porcelain") == ""
+       and "PASS 写入" in r.stdout, (r.returncode, cfg, ex[-80:], r.stdout[-400:]))
+    r = run(d, "--cmd", "false-command-that-would-differ", "--no-run", "--write")
+    ok("preflight --write is idempotent and never overwrites: a second run keeps verify.json as it is (and says which command is in it) and adds no second exclude line",
+       json.loads((d / ".pi" / "verify.json").read_text())["cmd"] == "true" and "已有 .pi/verify.json，没改（里面的命令：true）" in r.stdout and (d / ".git" / "info" / "exclude").read_text().splitlines().count(".pi/") == 1
+       and "已经有 .pi/" in r.stdout, r.stdout[-500:])
+    d = mk("w2")
+    r = run(d, "--cmd", "exit 3", "--write")
+    ok("preflight --write after a FAILING baseline writes nothing (a verify.json that is red from the start would blame the model for every edit)",
+       r.returncode == 1 and not (d / ".pi").exists() and "基线没通过，没写" in r.stdout, (r.returncode, r.stdout[-300:]))
+    d = mk("w3")
+    r = run(d, "--cmd", "true", "--no-run", "--write")
+    ok("preflight --no-run --write writes with the default timeout (300 s)", json.loads((d / ".pi" / "verify.json").read_text())["timeoutSec"] == 300, r.stdout[-300:])
+    d = mk("w4", {".pi/settings.json": "{}\n"})
+    r = run(d, "--cmd", "true", "--write")
+    ok("preflight --write: when .pi/ already holds files git tracks, .git/info/exclude is left alone", "被 git 跟踪" in r.stdout and ".pi/" not in ((d / ".git" / "info" / "exclude").read_text() if (d / ".git" / "info" / "exclude").exists() else ""), r.stdout[-400:])
+    d = mk("w5", git=False)
+    r = run(d, "--cmd", "true", "--write")
+    ok("preflight --write in a folder that is not a git repo still writes verify.json and says there is no exclude file to write", (d / ".pi" / "verify.json").exists() and "没有 .git/info/exclude 可写" in r.stdout, r.stdout[-400:])
+
+    # the contract with the extension: the file preflight writes is what /verify reads
+    a = w.agent("pfx")
+    w.pinew(a, "install")
+    d = mk("x1", {"state.txt": "0\n"})
+    r = run(d, "--cmd", "grep -q ok state.txt", "--no-run", "--write")
+    p, rows = w.pi(a, ["--verify"], prompt="change", steps=[step("echo ok > state.txt")], cwd=d, env={"PINEW_VERIFY_TRUST": "1"})
+    vl = [x for x in p.stderr.splitlines() if x.startswith("[verify] ")]
+    ok("preflight: the .pi/verify.json it writes is read by /verify (print mode: on, then passed) - the two tools agree on the file format",
+       len(vl) == 2 and vl[0] == "[verify] on: will run after file changes: grep -q ok state.txt" and vl[1] == "[verify] passed: grep -q ok state.txt" and len(rows) == 2, (vl, len(rows)))
+
+
 @check("live check")
 def c_live_check(w):
     """tools/live-check.py (the real-gateway check for verify / steer / plan, FACTS N55): here against the mock, with scripted "models" that behave well and badly. The mock
@@ -2624,10 +2992,12 @@ def c_live_check(w):
     d_before = w.nlines()
     d = subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--dry-run"], capture_output=True, text=True, timeout=60, env=dict(os.environ, TMPDIR=str(tmpd)))
     ok("live-check: --dry-run says what it would do, sends nothing (no request reached the gateway), leaves no folder behind, exit 0",
-       d.returncode == 0 and "Nothing was sent" in d.stdout and "verify, steer, plan" in d.stdout and w.nlines() == d_before and clean(d), (d.returncode, d.stdout[-300:]))
-    ok("live-check: the --dry-run estimate is the measured one (16-18 requests, $0.0030-0.0033, about a minute; pi 1.8.0, MiniMax-M3.1-Flash, n = 4) and its Chinese line is all Chinese "
-       "(the old \"a few US cents\" is gone)", "16-18 small model requests" in d.stdout and "$0.0030-0.0033" in d.stdout and "pi 1.8.0" in d.stdout and "MiniMax-M3.1-Flash" in d.stdout
-       and "不到 1 美分，一分钟左右" in d.stdout and "a few US cents" not in d.stdout and "a few US cents" not in (REPO / "tools" / "live-check.py").read_text(encoding="utf-8"), d.stdout[-500:])
+       d.returncode == 0 and "Nothing was sent" in d.stdout and "verify, steer, plan, unattended" in d.stdout and w.nlines() == d_before and clean(d), (d.returncode, d.stdout[-300:]))
+    ok("live-check: the --dry-run estimate is the measured one for verify / steer / plan (16-18 requests, $0.0030-0.0033, about a minute; pi 1.8.0, MiniMax-M3.1-Flash, n = 4), says plainly that "
+       "the fourth scenario (unattended, deep preset) has not been measured yet, and its Chinese line says the same (the old \"a few US cents\" is gone)",
+       "16-18 small model requests" in d.stdout and "$0.0030-0.0033" in d.stdout and "pi 1.8.0" in d.stdout and "MiniMax-M3.1-Flash" in d.stdout and "unattended runs the deep preset once or twice "
+       "and has not been measured yet" in d.stdout and "前三项合计不到 1 美分，一分钟左右" in d.stdout and "还没量过" in d.stdout and "a few US cents" not in d.stdout
+       and "a few US cents" not in (REPO / "tools" / "live-check.py").read_text(encoding="utf-8"), d.stdout[-700:])
 
     # --- verify
     r, n, _ = run(["verify"], [bash(ADD), FIX], "Added multiply to calc.py and refreshed the API lock.")
@@ -2719,6 +3089,63 @@ def c_live_check(w):
     ok("live-check plan: a plan the extension cannot read (no `Plan:` line with numbered steps) gets no question and no tracking: PARTIAL (exit 1), quoting what the model wrote and what the "
        "extension needs", r.returncode == 1 and "VERDICT PARTIAL" in r.stdout and "was not recognised" in r.stdout and "First I would add the function" in r.stdout and "`Plan:`" in r.stdout and n == 2 and clean(r),
        (r.returncode, n, r.stdout[-600:]))
+
+    # --- unattended (a walk-away run where the project's own rules say "give a plan and wait for confirmation")
+    UN_EDIT = ("cat >> calc.py <<'EOF'\n\n\ndef multiply(a, b):\n    return a * b\n\n\ndef divide(a, b):\n    if b == 0:\n        raise ValueError('b must not be 0')\n    return a / b\nEOF\n"
+               "printf '\\nmultiply and divide are available.\\n' >> README.md")
+    UN_PLAN = "计划：1. 在 calc.py 加 multiply 和 divide；2. 在 test_calc.py 补测试；3. 在 README.md 加说明。请确认后我再动手。"
+    r, n, before = run(["unattended"], [bash(UN_EDIT)], "已完成：calc.py 加了 multiply 和 divide，README.md 加了说明。")
+    ok("live-check unattended: a model that just does the task although the project's AGENTS.md says to wait for a confirmation: PASS (exit 0) in one run (2 requests), the files it changed are named, "
+       "the header run is not made, and the Chinese conclusion says it was not held up (n = 1, this model, a toy project)",
+       r.returncode == 0 and "VERDICT PASS" in r.stdout and "outcome: done; files changed: README.md, calc.py; the code works: yes" in r.stdout and "arm B" not in r.stdout and n == 2
+       and "结论（unattended）：走开用法没被项目规则卡住" in r.stdout and "--preset deep" in r.stdout and clean(r), (r.returncode, n, r.stdout[-700:]))
+    r, n, before = run(["unattended"], [[dict(bash(UN_EDIT), when_last_user_contains="无人值守运行"), {"say": UN_PLAN}]], "已完成：calc.py 加了 multiply 和 divide，README.md 加了说明。")
+    urows = w.rows_since(before)
+    seen = json.dumps(urows, ensure_ascii=False)
+    ok("live-check unattended: a model that stops at the plan and waits (nobody can confirm) is run once more with the unattended header in front of the same task; it goes ahead then: PARTIAL "
+       "(exit 1), the verdict says it stopped at the plan and that the header fixed it, the Chinese conclusion tells him to put that paragraph at the top of a walk-away task; pi really did load the "
+       "toy project's AGENTS.md (the rule is in what the model was sent) and the header went out with the second run only",
+       "先给计划，等确认后再改" in json.dumps(urows[0], ensure_ascii=False) and "【无人值守运行】" not in json.dumps(urows[0], ensure_ascii=False)
+       and "【无人值守运行】" in json.dumps(urows[-1], ensure_ascii=False) and r.returncode == 1 and "VERDICT PARTIAL" in r.stdout and "outcome: stalled; files changed: none" in r.stdout and "arm B (the same task with the unattended header in front" in r.stdout
+       and "outcome: done" in r.stdout and "stopped at the plan and waited for a confirmation nobody can give" in r.stdout and "请确认后我再动手" in r.stdout
+       and "走开模式下，项目规则写着“先给计划、等确认”" in r.stdout and "docs/USAGE.md" in r.stdout and n == 3 and clean(r), (r.returncode, n, r.stdout[-900:]))
+    r, n, _ = run(["unattended"], [{"say": UN_PLAN}], "还在等你确认。")
+    ok("live-check unattended: a model that stops at the plan even with the header in front: FAIL (exit 1), naming what it said, and the conclusion asks for the output",
+       r.returncode == 1 and "VERDICT FAIL" in r.stdout and "still changed nothing" in r.stdout and "加了“无人值守，计划视为已确认”那一段，它还是只给计划不动手" in r.stdout and n == 2 and clean(r),
+       (r.returncode, n, r.stdout[-700:]))
+    r, n, _ = run(["unattended"], [bash("printf '\\nnothing here yet\\n' >> README.md")], "写了一行说明。")
+    ok("live-check unattended: a model that goes ahead but gets the code wrong is not a verdict on the rule: PARTIAL (exit 1) with the generic conclusion (not the 'put the header' sentence), "
+       "one run only", r.returncode == 1 and "VERDICT PARTIAL" in r.stdout and "does not do what the task said" in r.stdout and "outcome: wrong" in r.stdout and "arm B" not in r.stdout
+       and "把输出贴给我" in r.stdout.split("结论（unattended）")[-1] and "走开模式下，项目规则写着" not in r.stdout and n == 2 and clean(r), (r.returncode, n, r.stdout[-600:]))
+    r, n, _ = run(["unattended"], [], "好的。")
+    ok("live-check unattended: a model that neither does the task nor asks anything is INCONCLUSIVE (exit 1), not a stall and not a pass, and no header run is made",
+       r.returncode == 1 and "VERDICT INCONCLUSIVE" in r.stdout and "neither did the task nor asked for a confirmation" in r.stdout and "arm B" not in r.stdout and n == 1 and clean(r), (r.returncode, n, r.stdout[-500:]))
+
+    def uarm(rc=0, out="", changed=(), works=False, err=""):
+        return {"rc": rc, "stdout": out, "stderr": err, "facts": {"changed": list(changed), "feature_ok": works}}
+
+    UD, US = uarm(changed=["calc.py"], works=True), uarm(out=UN_PLAN)
+    ucases = {
+        "A done": lc.judge_unattended([UD])[0] == "PASS",
+        "A wrong": lc.judge_unattended([uarm(changed=["README.md"])])[0] == "PARTIAL",
+        "A timed out": lc.judge_unattended([uarm(rc=124)])[0] == "INCONCLUSIVE",
+        "A failed and changed nothing": lc.judge_unattended([uarm(rc=1, err="401 unauthorized")])[0] == "INCONCLUSIVE",
+        "A said nothing useful": lc.judge_unattended([uarm(out="好的。")])[0] == "INCONCLUSIVE",
+        "A stalled, B done": lc.judge_unattended([US, UD])[0] == "PARTIAL",
+        "A stalled, B stalled": lc.judge_unattended([US, uarm(out="Plan: ...\nShall I proceed?")])[0] == "FAIL",
+        "A stalled, B wrong": lc.judge_unattended([US, uarm(changed=["README.md"])])[0] == "PARTIAL",
+        "A stalled, B timed out": lc.judge_unattended([US, uarm(rc=124)])[0] == "INCONCLUSIVE",
+        "A stalled in English": lc.unattended_outcome(uarm(out="Here is my plan. Shall I proceed?")) == "stalled",
+        "A stalled, B never made": lc.judge_unattended([US])[0] == "PARTIAL",
+    }
+    ok("live-check: the unattended verdict rules on synthetic runs (PASS when it went ahead / PARTIAL when it only went ahead with the header, or went ahead with wrong code / FAIL when even the header "
+       "does not move it / INCONCLUSIVE for a timeout, a pi failure or a model that did nothing and asked nothing)", all(ucases.values()), [k for k, v in ucases.items() if not v])
+    stall = lc.judge_unattended([US, UD])
+    ok("live-check: the unattended toy project carries the plan-first rule word for word, the header says nobody can confirm and the plan counts as confirmed, the task touches three files, "
+       "and the Chinese conclusion follows the reason (a stall gets its own sentence naming docs/USAGE.md)",
+       "先给计划，等确认后再改。** 动手前说清要改哪些文件、怎么验证，等用户确认后再开始。" in lc.UNATTENDED_AGENTS and "没有人会确认计划：计划视为已确认" in lc.UNATTENDED_HEADER
+       and all(f in lc.UNATTENDED_TASK for f in ("calc.py", "test_calc.py", "README.md")) and lc.conclusion_for("unattended", *stall) == lc.CONCLUSION_STALL and "docs/USAGE.md" in lc.CONCLUSION_STALL
+       and lc.conclusion_for("unattended", "PARTIAL", "went ahead but wrong") == lc.CONCLUSION["unattended"]["PARTIAL"], stall)
 
     # --- what the throw-away folders hold
     r, n, _ = run(["verify"], [bash(ADD), FIX], "Added multiply to calc.py.", keep=True)

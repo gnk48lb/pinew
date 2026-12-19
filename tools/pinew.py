@@ -27,6 +27,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -76,6 +77,29 @@ class Stop(Exception):
 
 def say(*a):
     print(*a, flush=True)
+
+
+def restore_line(repo, status_out):
+    """The one line that puts a modified clone back to the version it is on. The user does not type git, so the exact line is
+    printed (never just "commit or stash"). Names the files when there are few and they are plain; otherwise the whole tree."""
+    paths = []
+    for ln in status_out.splitlines():
+        m = re.match(r"^\s*[A-Z?]{1,2}\s+(.+)$", ln)         # git() strips its output: the first line may have lost its leading space
+        if m:
+            paths.append(m.group(1))
+    plain = 0 < len(paths) <= 8 and all(not p.startswith('"') and " -> " not in p for p in paths)
+    argv = ["git", "-C", str(repo), "checkout", "HEAD", "--"] + (paths if plain else ["."])
+    return subprocess.list2cmdline(argv) if os.name == "nt" else " ".join(shlex.quote(a) for a in argv)
+
+
+def dirty_clone_stop(repo, status_out):
+    """update never discards anything by itself: it stops, names the files, and prints the line he can paste if he does not want them."""
+    lines = [ln for ln in status_out.splitlines() if ln.strip()]
+    return Stop("the repo has uncommitted changes to tracked files, so update leaves it alone (nothing was changed):\n" + "\n".join(lines) + "\n"
+                "结论：%s 里有 %d 个文件被改过（就是上面这几行），update 先停下了，什么都没动。\n"
+                "  这些改动你不想留（比如在这个文件夹里开着能写文件的 pi、让它改过东西）：运行下面这一行，把它们还原成现在这个版本的样子，再重跑 update：\n"
+                "    %s\n"
+                "  想留着它们：先别运行，告诉我。" % (repo, len(lines), restore_line(repo, status_out)))
 
 
 def sha_bytes(b):
@@ -1229,7 +1253,7 @@ def cmd_update(ctx, args):
         raise Stop("this folder has no .git, so there is nothing to pull. Use `update --from <file.tar.gz>` (attachment mode).")
     rc, out = git(r, "status", "--porcelain", "--untracked-files=no")        # untracked files (arena output, notes) do not block a fast-forward
     if out.strip():
-        raise Stop("the repo has uncommitted changes to tracked files; commit or stash them first:\n" + out)
+        raise dirty_clone_stop(r, out)
     rc, _ = git(r, "fetch", "--tags", "--quiet", timeout=90)
     if rc != 0:
         say("note: git fetch failed (offline?); using what is already here")

@@ -4166,7 +4166,26 @@ def c_inst_git(w):
     (inst / "README.md").write_text("edited by hand\n")
     rc, out = w.pinew(a, "update", repo=inst)
     ok("installer/git: refuses to update a repo with uncommitted changes to a tracked file", rc == 2 and "uncommitted" in out, out[-300:])
-    g(inst, "checkout", "--", "README.md")
+    line = next((ln.strip() for ln in out.splitlines() if ln.strip().startswith("git -C ")), "")
+    ok("installer/git: the refusal names the file, says in Chinese that nothing was touched, and prints one restore line (not `commit or stash`)",
+       "M README.md" in out and "结论：" in out and "什么都没动" in out and "commit or stash" not in out
+       and line.endswith(" checkout HEAD -- README.md") and (inst / "README.md").read_text() == "edited by hand\n", out[-500:])
+    pasted = subprocess.run(line, shell=True, capture_output=True, text=True)             # the printed line, exactly as he would paste it
+    ok("installer/git: that line, pasted as it is, puts the file back and leaves the clone clean",
+       pasted.returncode == 0 and g(inst, "status", "--porcelain", "--untracked-files=no") == "" and (inst / "README.md").read_text() != "edited by hand\n", pasted.stderr)
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pinew_main", str(REPO / "tools" / "pinew.py"))
+    pm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pm)
+    rl = pm.restore_line
+    ok("installer/git: the restore line copes with what git prints (first line stripped, staged and unstaged, a space in a name, a rename, many files, nothing parseable)",
+       rl("/r", "M a.txt\n M b.txt").endswith("checkout HEAD -- a.txt b.txt")
+       and rl("/r", "M  a.txt\nMM b.txt\n D c.txt").endswith("checkout HEAD -- a.txt b.txt c.txt")
+       and ("'my file.txt'" in rl("/r", "M  my file.txt") or '"my file.txt"' in rl("/r", "M  my file.txt"))
+       and rl("/r", "R  old.txt -> new.txt").endswith("checkout HEAD -- .")
+       and rl("/r", "\n".join(" M f%d.txt" % i for i in range(9))).endswith("checkout HEAD -- .")
+       and rl("/r", "??").endswith("checkout HEAD -- ."), rl("/r", "M a.txt\n M b.txt"))
+    g(inst, "checkout", "--", "README.md")                                                   # (a no-op when the pasted line worked)
     (inst / "bench" / "arena" / "day1").mkdir(parents=True, exist_ok=True)
     (inst / "bench" / "arena" / "arena-results-20261202-145424.txt").write_text("untracked arena output\n")
     rc, out = w.pinew(a, "update", repo=inst)

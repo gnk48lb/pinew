@@ -1,5 +1,24 @@
 # Changelog
 
+## [2.1.7] - 2026-12-19
+
+Fixes from the user's first real lesson. Documentation and tools only: the payload (config, extensions, prompts, skills) is byte-identical to v2.1.6. It is a release because `pinew.py update` moves only to the newest `Release vX.Y.Z` commit, so a change to the lesson text reaches his machine only inside a release.
+
+prefix: +0 tokens/request, and nothing the model reads is different. Payload fingerprint unchanged: 394d1014c31d (config 99b0668d20e3, extensions ce615c32daf5, prompts 5a7549dc9ce4, skills cbb9b55cfe0b).
+
+Changed
+- `pinew.py update` on a modified clone: it still stops and still never discards anything, but the refusal now lists the changed files, says in Chinese that nothing was touched, and prints the one `git -C <repo> checkout HEAD -- <files>` line he can paste if he does not want the changes (`.` instead of the file names when there are more than eight, or a name git quotes, or a rename). It used to say only "commit or stash them first", in English, to a user who does not type git. This happened for real: after lesson 1 he opened a plain `pi` (it has write tools; `pe` does not) inside `~/pinew` and it appended two lines to README.md (FACTS N61).
+- `docs/LESSON.md`, lesson 1: `Ctrl+O` opens and folds tool output, it does not fold the cost line (he pressed it expecting the line to fold); copy the screen before `/new`, which clears it; the `preset:explore` line at the bottom tells `pe` from a plain `pi`, and lesson 1 stays in `pe` because `~/pinew` is the installation folder.
+
+Added
+- Evidence: `docs/evidence/lesson1-20261219.txt` (his lesson 1 output: pi 1.8.0, magpie/minimax-code/MiniMax-M3.1-Flash, real gateway, n = 1) and `docs/evidence/pi-1.10.0-drill-20261219.txt` (the sandbox drill on pi 1.10.0).
+- FACTS N61 (the lesson 1 run) and N62 (pi 1.10.0), three rows in FRICTION.
+
+pi 1.10.0, drilled in the sandbox (mock gateway, n = 1; nothing on the real gateway): 383 functional checks pass; only the three `golden:` checks are red, with the same request fingerprint as pi 1.9.1 (58897f5ad3fc, about +30 tokens/request: the `<model>` section pi added in 1.9.1; pinew is still +46 over v1); the herdr probe passes with and without the bridge. Nothing in pinew had to change for it. The user stays on pi 1.8.0, where every real-gateway number was measured.
+
+Tests
+- `tools/check.py`, group "installer: update via git (release markers)": three new checks. The refusal names the file, says in Chinese that nothing was touched and prints a restore line; that line, pasted as printed, leaves the clone clean; the line copes with what git prints (a stripped first line, staged and unstaged changes, a space in a name, a rename, many files, nothing parseable). Two deliberate breakages (dropping HEAD from the line; reading only two-character status codes) are each caught by two of the three. 389 checks (390 with `--release`), 0 failed, about 3 minutes on pi 1.5.0 with the mock gateway.
+
 ## [2.1.6] - 2026-12-19
 
 The closing lesson, and the first real-gateway results written down. Documentation and tools only: the payload (config, extensions, prompts, skills) is byte-identical to v2.1.5. It is a release because `pinew.py update` moves only to the newest `Release vX.Y.Z` commit and the user never touches git by hand, so a documentation change reaches his machine only inside a release.

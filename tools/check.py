@@ -620,6 +620,35 @@ def c_undo(w):
        changed and (R / "a.txt").read_text() == "one\n" and not (R / "made.txt").exists() and any("已撤销" in n for n in notes(ev)), (notes(ev), files(R)))
     shutil.rmtree(str(a / "sessions"), ignore_errors=True)  # pi's own session files are not part of anything a later check compares
 
+    # why the walk-away recipe (docs/USAGE.md, docs/LESSON.md lesson 3) keeps task.md, report.md and run.log OUTSIDE the project: /undo puts every file of
+    # the project back to how it was when the task started, and `> report.md 2> run.log` made the shell create both of them (empty) before pi started
+    R = mkrepo(w, "u-redirect")
+    for n in ("report.md", "run.log"):
+        (R / n).write_text("")
+    p, rows = w.pi(a, [], prompt="edit a", steps=[step("echo changed > a.txt")], cwd=R, keep_session=True, final="Done.")
+    (R / "report.md").write_text("THE REPORT\n")            # what the redirect receives when the run ends
+    (R / "run.log").write_text("[cost] x\n")
+    w.set_script([])
+    rr = Rpc.__new__(Rpc)
+    rr.p = subprocess.Popen([PI, "--mode", "rpc", "--continue"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=str(R),
+                            env=dict(os.environ, PI_CODING_AGENT_DIR=str(a), PI_OFFLINE="1"))
+    rr.n = 0
+    try:
+        ev = rr.prompt("/undo")
+    finally:
+        rr.close()
+    ok("undo: a report.md / run.log that a shell redirect created empty in the project before the run are emptied by /undo (that is why the recipe keeps them outside)",
+       (R / "a.txt").read_text() == "one\n" and (R / "report.md").read_text() == "" and (R / "run.log").read_text() == "" and any("已撤销" in n for n in notes(ev)), (notes(ev), files(R)))
+    shutil.rmtree(str(a / "sessions"), ignore_errors=True)
+    usage = (REPO / "docs" / "USAGE.md").read_text(encoding="utf-8")
+    lesson = (REPO / "docs" / "LESSON.md").read_text(encoding="utf-8")
+    lesson3 = lesson.split("## 第 3 课")[1].split("## 第 4 课")[0]
+    recipe = [ln for t in (usage, lesson) for ln in t.splitlines() if '-p "$(cat' in ln]          # the command lines, not the prose that explains why
+    ok("undo: the walk-away recipes (USAGE, LESSON lesson 3) keep task, report and log outside the project, and lesson 3 writes .pi/verify.json first",
+       len(recipe) >= 3 and all("> report.md" not in ln and "2> run.log" not in ln and "cat task.md" not in ln for ln in recipe)
+       and "~/pinew-runs/report.md" in usage and "~/pinew-runs/report.md" in lesson
+       and "preflight.py" in lesson3 and "--write" in lesson3 and lesson3.index("--write") < lesson3.index("pd --verify"), (recipe, lesson3[:300]))
+
 
 @check("undo: big repo")
 def c_undo_big(w):

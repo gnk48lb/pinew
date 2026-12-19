@@ -39,7 +39,7 @@ pe
 
 ```
 cd <你的项目>
-git status                                   # 要是干净的
+git status                                   # 必须是干净的；不干净就先提交或 git stash 你自己的改动，别和练习混在一起
 git switch -c pinew-practice                 # 练习分支，练完随时丢
 python3 ~/pinew/tools/preflight.py --cmd '<这个项目的检查命令>'    # 看最后一行 RESULT
 pq
@@ -56,17 +56,23 @@ pq
 
 ## 第 3 课：走开一次（10–30 分钟，价格先小后大）
 
-条件：第 2 课做完；`preflight.py` 最后一行是 `RESULT: READY`（项目放在 WSL 里、检查命令能跑通）；`git status` 干净，在练习分支上。任务选**一个人做大约 10–20 分钟、改 1–3 个文件、有测试判对错**的，写进 `task.md`（三行，“做完的标准”要比平时更清楚，因为中途没人能纠正）。如果预检提示项目规则要求“先给计划、等确认”，把 `USAGE.md`「不盯着」里那段【无人值守运行】整段放在 `task.md` 最前面（我在自带的玩具项目上量过一次——pi 1.8.0 · MiniMax-M3.1-Flash · deep 档，n = 1，FACTS N60——这条规则没卡住模型；真项目的规则更长，加上是保险）。
+条件：第 2 课做完；`preflight.py` 最后一行是 `RESULT: READY`（项目放在 WSL 里、检查命令能跑通）；`git status` 干净，在练习分支上。任务选**一个人做大约 10–20 分钟、改 1–3 个文件、有测试判对错**的，写成 `task.md`（三行，“做完的标准”要比平时更清楚，因为中途没人能纠正；末尾再加一行：`不确定时：选最合理的做法，把假设写进最后的汇报，不要停下来问我`）。如果预检提示项目规则要求“先给计划、等确认”，把 `USAGE.md`「不盯着」里那段【无人值守运行】整段放在 `task.md` 最前面（我在自带的玩具项目上量过一次——pi 1.8.0 · MiniMax-M3.1-Flash · deep 档，n = 1，FACTS N60——这条规则没卡住模型；真项目的规则更长，加上是保险）。
+
+**任务、汇报、日志都放在项目外面**（下面用 `~/pinew-runs/`）：`/undo` 会把项目里的文件恢复成任务开始时的样子，而 `> report.md 2> run.log` 会让 shell 在 pi 启动之前就在项目里建好这两个空文件——之后 `/undo` 会把汇报和日志清空（沙箱里验证过，FACTS N63）。放在项目外面，`git status` 也不会多出几个文件。
 
 ```
-PINEW_VERIFY_TRUST=1 pd --verify -p "$(cat task.md)" > report.md 2> run.log
+cd <你的项目>
+python3 ~/pinew/tools/preflight.py --cmd '<这个项目的检查命令>' --write    # 基线通过才写 .pi/verify.json（走开用法靠它判对错），并让 git 忽略 .pi/
+mkdir -p ~/pinew-runs
+nano ~/pinew-runs/task.md                                                  # 写任务；用你顺手的编辑器也行
+PINEW_VERIFY_TRUST=1 pd --verify -p "$(cat ~/pinew-runs/task.md)" > ~/pinew-runs/report.md 2> ~/pinew-runs/run.log
 ```
 
 终端会安静到结束。回来以后：
 
-1. `cat report.md run.log`：`report.md` 是最后一条汇报，`run.log` 里是 `[verify]`、`[cost]` 几行（`[verify] STILL FAILING` 的话，汇报里写的“完成”别信）；
+1. `cat ~/pinew-runs/report.md ~/pinew-runs/run.log`：`report.md` 是最后一条汇报，`run.log` 里是 `[verify]`、`[cost]` 几行（`[verify] STILL FAILING` 的话，汇报里写的“完成”别信；出现 `check NOT RUN` 说明验证没跑，这次的“通过”不算数）；
 2. `git diff --stat`，再**自己跑一遍**检查命令；
-3. 不满意：`pi -c`，输入 `/undo`。
+3. 不满意：`pi -c`，输入 `/undo`（汇报和日志在项目外面，不受影响）。
 
 **请把 `run.log` 里的 `[cost]` 那一行和你的结论贴给我**：真实任务要多少次请求、多久、多少钱，我现在没有数据（只有玩具任务的：4 项合计 23 次请求、$0.0049，FACTS N60）。
 

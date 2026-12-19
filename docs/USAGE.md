@@ -43,11 +43,12 @@
 ```
 cd 你的项目
 git status                                      # 开跑前最好是干净的（先 commit 或 git stash），跑完 git diff 看到的才全是它改的
-PINEW_VERIFY_TRUST=1 pd --verify -p "$(cat task.md)"
+mkdir -p ~/pinew-runs                           # 任务、汇报、日志放在项目外面（原因见最后一条）
+PINEW_VERIFY_TRUST=1 pd --verify -p "$(cat ~/pinew-runs/task.md)"
 ```
 
-- `task.md` 就是第 2 节那三行（目标 / 做完的标准 / 范围）；没人能中途纠正，“做完的标准”要写得比平时更清楚。短的话直接 `-p "……"`。`pd` 换成 `pq` / `pe` / `prv` / `pi` 是别的档（`pe`、`prv` 只读，不改文件）。
-- `--verify` 开验证闭环，要项目里已有 `.pi/verify.json`（第 2 节的 `/verify save`）。没有界面可以弹窗确认，所以要加 `PINEW_VERIFY_TRUST=1`；**不加，验证不会跑**，终端会明说 `check NOT RUN`。
+- `~/pinew-runs/task.md` 就是第 2 节那三行（目标 / 做完的标准 / 范围）；没人能中途纠正，“做完的标准”要写得比平时更清楚。短的话直接 `-p "……"`。`pd` 换成 `pq` / `pe` / `prv` / `pi` 是别的档（`pe`、`prv` 只读，不改文件）。
+- `--verify` 开验证闭环，要项目里已有 `.pi/verify.json`（运行 `python3 ~/pinew/tools/preflight.py --cmd '检查命令' --write`，或用第 2 节的 `/verify save`；前者还会让 git 忽略 `.pi/`，`git status` 不会多出一行）。没有界面可以弹窗确认，所以要加 `PINEW_VERIFY_TRUST=1`；**不加，验证不会跑**，终端会明说 `check NOT RUN`。
 - 没人回答它的问题，所以在 `task.md` 末尾再加一行：`不确定时：选最合理的做法，把假设写进最后的汇报，不要停下来问我`。否则它可能在第一步就问你一句然后结束，整次白跑。
 - **项目规则要求“先给计划、等确认”的**（预检的“规则”一行会指出）：走开用法里没人能确认，模型**有可能写完计划就收工**（12-18 在你的 pi 1.8.0 + MiniMax-M3.1-Flash 上用自带的玩具项目量了 1 次：没停、直接做完了，见下；真项目的规则更长，所以第一个真任务仍建议加这段，几十个 token 的保险）。在 `task.md` **最前面**加这一段（整段照抄）：
 
@@ -55,7 +56,7 @@ PINEW_VERIFY_TRUST=1 pd --verify -p "$(cat task.md)"
 
   **量过的**：`python3 ~/pinew/tools/live-check.py unattended`（deep 档，自带的玩具项目，项目规则写着“先给计划、等确认”；先不带这段话跑一次，停在计划才加上再跑一次）。12-18 你跑的结果（pi 1.8.0 · MiniMax-M3.1-Flash · 真网关 · n = 1，FACTS N60）：**没停，直接把活做完了**（改了三个文件、代码能跑；7 次请求、26 秒、$0.0019），所以没有跑“加这段话”的那一次——**这段话管不管用至今没量过，它只是保险**。一个模型、一个三文件的玩具项目、规则只有一句话，别外推到你的真项目。
 - 过程中终端是安静的：`-p` 只在结束时打印**最后一条汇报**，它没卡。想看过程就用“留在旁边”，`Ctrl+O` 展开工具输出。
-- 走开期间别关这个终端窗口（关了多半会把它一起关掉），也别让电脑睡眠。想留一份：`… -p "$(cat task.md)" > report.md 2> run.log`，汇报进 `report.md`，下面那些 `[…]` 行进 `run.log`，回来 `cat report.md run.log`。
+- 走开期间别关这个终端窗口（关了多半会把它一起关掉），也别让电脑睡眠。想留一份：`… -p "$(cat ~/pinew-runs/task.md)" > ~/pinew-runs/report.md 2> ~/pinew-runs/run.log`，汇报进 `report.md`，下面那些 `[…]` 行进 `run.log`，回来 `cat ~/pinew-runs/report.md ~/pinew-runs/run.log`。**这三个文件别放在项目目录里**：`/undo` 会把项目里的文件恢复成任务开始时的样子，而 shell 在 pi 启动前就在项目里建好的空 `report.md` / `run.log` 会被它清空（沙箱里复现过，FACTS N63）；放在项目里，`git status` 也会多出这几个文件。
 
 终端（stderr）里会出现的行，每行一件事、按发生顺序：
 

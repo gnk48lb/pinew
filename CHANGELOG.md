@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.1.8] - 2026-12-19
+
+Fixes found by reading lessons 2 and 3 the way a first-time user would (every slip in lesson 1 was of this kind). Documentation and tests only: the payload (config, extensions, prompts, skills) is byte-identical to v2.1.7. It is a release for the same reason as v2.1.6 and v2.1.7: `update` moves only to `Release vX.Y.Z` commits, so the corrected text reaches him only inside one.
+
+prefix: +0 tokens/request, and nothing the model reads is different. Payload fingerprint unchanged: 394d1014c31d (config 99b0668d20e3, extensions ce615c32daf5, prompts 5a7549dc9ce4, skills cbb9b55cfe0b).
+
+Changed
+- Walk-away recipe (`docs/USAGE.md`, `docs/LESSON.md` lesson 3): the task, the report and the log now live in `~/pinew-runs/`, outside the project. With `> report.md 2> run.log` the shell creates both files, empty, inside the project before pi starts, and a later `/undo` (which puts every project file back to how it was when the task started) empties them again. Reproduced in the sandbox (pi 1.5.0, mock gateway, n = 1; FACTS N63). Outside the project they are also not extra lines in `git status`.
+- Lesson 3 now starts with `preflight.py --cmd '<check>' --write`. No lesson step wrote `.pi/verify.json`, and without it `--verify` under `-p` runs the whole task with `check NOT RUN` (visible only in `run.log`, afterwards). The USAGE bullet names both ways to write it.
+- Lesson 2: a `git status` that is not clean now says what to do (commit or stash your own changes first, so the practice diff is only the practice).
+- FACTS N63.
+
+Tests
+- `tools/check.py`, group "undo": two new checks. `/undo` empties a `report.md` / `run.log` that a shell redirect created empty in the project (the behaviour the recipe works around, so a future change to `/undo` shows up); the recipe lines in USAGE and LESSON keep task, report and log outside the project, and lesson 3 writes `.pi/verify.json` before the run (putting the old recipe back makes it fail). 391 checks (392 with `--release`), 0 failed, about 3 minutes on pi 1.5.0 with the mock gateway.
+
 ## [2.1.7] - 2026-12-19
 
 Fixes from the user's first real lesson. Documentation and tools only: the payload (config, extensions, prompts, skills) is byte-identical to v2.1.6. It is a release because `pinew.py update` moves only to the newest `Release vX.Y.Z` commit, so a change to the lesson text reaches his machine only inside a release.

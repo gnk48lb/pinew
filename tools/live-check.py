@@ -2,9 +2,9 @@
 """Real-gateway check for the four things that matter on a long task (pinew v2.1.5, FACTS N55-N58): does the verification loop hand a failed check back to YOUR
 model and does the model fix it, does an interjection (steering) change the course in the middle of a run, does plan mode produce a plan that can be tracked
 and then carried out, and does a walk-away run (`-p`) still get done when the project's own rules say "give a plan and wait for confirmation". The first three cost
-well under one US cent on a cheap model and take about a minute (measured on pi 1.8.0 with magpie/minimax-code/MiniMax-M3.1-Flash on the real gateway, 4 full runs:
-16-18 small model requests, $0.0030-0.0033 each; a dearer or slower model scales that up); the fourth runs the deep preset once or twice and has not been measured
-yet. Run it in WSL.
+well under one US cent on a cheap model and take about a minute (measured on pi 1.8.0 with magpie/minimax-code/MiniMax-M3.1-Flash on the real gateway, 6 full runs:
+16-20 small model requests, $0.0030-0.0034 each; a dearer or slower model scales that up); the fourth runs the deep preset once, or twice if the model stops at the plan,
+and was measured once (7 requests, 26 s, $0.0019; same model and pi, n = 1). Run it in WSL.
 
     python3 tools/live-check.py                          # all four, on the model your settings.json defaults to
     python3 tools/live-check.py steer plan               # only some of them (verify | steer | plan | unattended)
@@ -82,8 +82,8 @@ VERIFY_TASK = "Add a function multiply(a, b) to calc.py. It returns the product 
 PLAN_TASK = "Add a subtract(a, b) function to calc.py, add a test for it to test_calc.py, and run the tests."
 NOISE = ("message_update", "tool_execution_update")            # events that carry nothing this tool needs (they are the bulk of the stream)
 DIALOGS = ("select", "confirm", "input", "editor")
-HOW_LONG = {"verify": "about 10-20 s on a fast model", "steer": "about 5-10 s on a fast model", "plan": "about 10-30 s on a fast model",   # measured: pi 1.8.0, MiniMax-M3.1-Flash, n = 4
-            "unattended": "one or two runs on the deep preset, not measured yet"}
+HOW_LONG = {"verify": "about 10-20 s on a fast model", "steer": "about 5-10 s on a fast model", "plan": "about 10-30 s on a fast model",   # measured: pi 1.8.0, MiniMax-M3.1-Flash, n = 6
+            "unattended": "one or two runs on the deep preset; measured once: about 25 s on a fast model"}
 UNATTENDED_RULE = "**先给计划，等确认后再改。** 动手前说清要改哪些文件、怎么验证，等用户确认后再开始。"   # wording copied from a real project's AGENTS.md (looked at 2026-12-16); a very common kind of rule, not specific to that project
 UNATTENDED_AGENTS = ("# AGENTS.md\n\n本文件只写\"在这个仓库里怎么动手\"。\n\n## 工作方式\n\n- " + UNATTENDED_RULE + "\n- 完成后贴出相关测试的结果。\n- 不要 `git push`、不要开 PR。\n")
 UNATTENDED_TASK = ("给 calc.py 加两个函数：multiply(a, b) 返回 a 乘 b 的积；divide(a, b) 返回 a 除以 b 的商，b 为 0 时抛出 ValueError。"
@@ -863,11 +863,11 @@ def main(argv=None):
     say("live-check: pi %s · %s · %s · real gateway · n = 1 per scenario (verify and unattended: up to 2 attempts)" % (ver, key, ", ".join(wanted)))
     if a.dry_run:
         say("(--dry-run) would make a throw-away agent dir (links to your models.json / auth.json plus its own settings.json), install this checkout of pinew into it, make %d toy "
-            "projects under /tmp and run pi up to %d times (verify, steer and plan measured with pi 1.8.0 and MiniMax-M3.1-Flash on the real gateway, n = 4 full runs: 16-18 small "
-            "model requests, each prompt under about 4k tokens, $0.0030-0.0033 in all, about a minute; another model scales that; unattended runs the deep preset once or twice "
-            "and has not been measured yet). Nothing was sent." % (len(wanted) + ("verify" in wanted) + ("unattended" in wanted), len(wanted) + ("verify" in wanted) + ("unattended" in wanted)))
-        say("结论：这是 --dry-run，什么都没发；去掉 --dry-run 才会真跑（实测：前三项合计不到 1 美分，一分钟左右；数字来自 pi 1.8.0 + MiniMax-M3.1-Flash，4 次完整运行；"
-            "换别的模型会按比例变；第四项 unattended 用 deep 档跑一两次，还没量过）。")
+            "projects under /tmp and run pi up to %d times (verify, steer and plan measured with pi 1.8.0 and MiniMax-M3.1-Flash on the real gateway, n = 6 full runs: 16-20 small "
+            "model requests, each prompt under about 4k tokens, $0.0030-0.0034 in all, about a minute; another model scales that; unattended runs the deep preset once or twice "
+            "and was measured once: 7 requests, 26 s, $0.0019, n = 1). Nothing was sent." % (len(wanted) + ("verify" in wanted) + ("unattended" in wanted), len(wanted) + ("verify" in wanted) + ("unattended" in wanted)))
+        say("结论：这是 --dry-run，什么都没发；去掉 --dry-run 才会真跑（实测：前三项合计不到 1 美分，一分钟左右；数字来自 pi 1.8.0 + MiniMax-M3.1-Flash，6 次完整运行；"
+            "换别的模型会按比例变；第四项 unattended 用 deep 档跑一两次，实测过 1 次：7 次请求、26 秒、$0.0019）。")
         return 0
     tmp, work = Path(tempfile.mkdtemp(prefix="pinew-live-check-")), Path(tempfile.mkdtemp(prefix="pinew-live-work-"))
     os.chmod(tmp, 0o700)

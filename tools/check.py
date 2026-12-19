@@ -1087,6 +1087,23 @@ def c_verify(w):
         r.close()
     ok("verify: /verify save writes .pi/verify.json", (d / ".pi" / "verify.json").exists() and json.loads((d / ".pi" / "verify.json").read_text())["cmd"] == "echo hi")
 
+    # `/verify run` is what the lesson (docs/LESSON.md) teaches first: try the check command by hand before trusting it to a task
+    d = mk("v9")
+    r = Rpc(a, d)
+    try:
+        before = w.nlines()
+        r.prompt("/verify echo fine; true")
+        ev_ok = r.prompt("/verify run")
+        r.prompt("/verify echo broken-here; exit 3")
+        ev_bad = r.prompt("/verify run")
+        asked = len(w.rows_since(before))
+    finally:
+        r.close()
+    ok("verify: /verify run runs the check once by hand: `验证通过：<command>` when it passes, `验证没过（exit N）` with the last output lines when it does not, and no model request is made",
+       any(n.startswith("验证通过：echo fine; true") for n in notes(ev_ok))
+       and any(n.startswith("验证没过（exit 3）") and "broken-here" in n for n in notes(ev_bad)) and asked == 0,
+       (notes(ev_ok), notes(ev_bad), asked))
+
 
 @check("herdr bridge")
 def c_herdr_bridge(w):
@@ -2993,10 +3010,11 @@ def c_live_check(w):
     d = subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--dry-run"], capture_output=True, text=True, timeout=60, env=dict(os.environ, TMPDIR=str(tmpd)))
     ok("live-check: --dry-run says what it would do, sends nothing (no request reached the gateway), leaves no folder behind, exit 0",
        d.returncode == 0 and "Nothing was sent" in d.stdout and "verify, steer, plan, unattended" in d.stdout and w.nlines() == d_before and clean(d), (d.returncode, d.stdout[-300:]))
-    ok("live-check: the --dry-run estimate is the measured one for verify / steer / plan (16-18 requests, $0.0030-0.0033, about a minute; pi 1.8.0, MiniMax-M3.1-Flash, n = 4), says plainly that "
-       "the fourth scenario (unattended, deep preset) has not been measured yet, and its Chinese line says the same (the old \"a few US cents\" is gone)",
-       "16-18 small model requests" in d.stdout and "$0.0030-0.0033" in d.stdout and "pi 1.8.0" in d.stdout and "MiniMax-M3.1-Flash" in d.stdout and "unattended runs the deep preset once or twice "
-       "and has not been measured yet" in d.stdout and "前三项合计不到 1 美分，一分钟左右" in d.stdout and "还没量过" in d.stdout and "a few US cents" not in d.stdout
+    ok("live-check: the --dry-run estimate is the measured one for verify / steer / plan (16-20 requests, $0.0030-0.0034, about a minute; pi 1.8.0, MiniMax-M3.1-Flash, n = 6) and gives "
+       "the fourth scenario (unattended, deep preset) its one measurement (7 requests, 26 s, $0.0019, n = 1); its Chinese line says the same (neither the old \"a few US cents\" nor \"not been measured\" is left)",
+       "16-20 small model requests" in d.stdout and "$0.0030-0.0034" in d.stdout and "pi 1.8.0" in d.stdout and "MiniMax-M3.1-Flash" in d.stdout and "unattended runs the deep preset once or twice "
+       "and was measured once: 7 requests, 26 s, $0.0019, n = 1" in d.stdout and "前三项合计不到 1 美分，一分钟左右" in d.stdout and "实测过 1 次：7 次请求、26 秒、$0.0019" in d.stdout
+       and "a few US cents" not in d.stdout and "not been measured" not in d.stdout
        and "a few US cents" not in (REPO / "tools" / "live-check.py").read_text(encoding="utf-8"), d.stdout[-700:])
 
     # --- verify

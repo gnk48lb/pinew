@@ -103,6 +103,7 @@ v1 明显的短板（用户的原话：“底座稳，但东西精简、配置�
 33. **给他的命令里，凡是会在项目目录里生成文件的，都要想一想 `/undo` 和 `git status`**（v2.1.8，FACTS N63）：`> report.md 2> run.log` 写在项目里，shell 在 pi 启动前就建好空文件，之后 `/undo` 会把它们清空；多出来的文件还会让“开跑前 `git status` 要干净”的前提自己失效。走开用法的任务 / 汇报 / 日志一律放 `~/pinew-runs/`。写课文或手册时，把每条命令按“第一次做的人”走一遍：哪一步生成了它依赖的文件（例如 `.pi/verify.json`），哪一步会清屏（`/new`），哪一步会让他以为开的是只读档（看底栏 `preset:`）。
 34. **pi 的 `--tools` 是白名单，扩展工具也要写进去**（v2.1.9，FACTS I11）：`--tools read --delegate` 不会提供 delegate，`--tools read` 之后 `/delegate on` 也加不上；要写成 `--tools read,delegate --delegate`。写任何“只给模型几样工具”的检查脚本（`delegate-check.py` 就是）时，先用请求里的 tools 数组确认模型真拿到了要测的工具，否则测的是“工具不存在”。
 35. **RPC 里发斜杠命令（`/delegate on` 这类）别等 `agent_settled`**（v2.1.9）：被扩展命令接走的 `prompt`（响应里 `data.disposition` 是 `handled`，见 pi 的 `docs/rpc-commands.md`）不会开一轮对话，也就没有 `agent_settled`，等它会白等到超时；要等的是那条命令的 `response`。检查脚本里的 `prompt` 只发会开一轮的普通消息。
+36. **对照实验的判定，先看对照组自己对不对**（v2.1.10）：“实验组没编造 / 没变差”只有在对照组自己答对的题上才有意义；对照组也答错时这句话是空的，该判 INCONCLUSIVE 而不是 PASS。`delegate-check.py` 的第一版就漏了这点：我在假 HOME 里用答案对不上日志的脚本化模型重演，两组全答错，它却判 PASS。写新的对照检查时，先造一个“两边都答错”的模型，看判定是不是“不下结论”；同理，“实验组丢了对照组答对的那一问”要单独计，不能只看后续追问。
 
 ## 6. 十二条硬结论（摘要；证据、范围、n 在 `FACTS.md`）
 

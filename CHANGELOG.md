@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.1.10] - 2026-12-20
+
+Two holes in the verdict of `tools/delegate-check.py`, found by rehearsing the user's own command against a scripted model whose answers belonged to another log: both arms answered every question wrongly, and the check still printed PASS and "nothing was made up". Tools, documentation and tests only: the payload (config, extensions, prompts, skills) is byte-identical to v2.1.9, so the default request prefix: +0 tokens/request, and nothing the model reads is different. Payload fingerprint unchanged: 394d1014c31d (config 99b0668d20e3, extensions ce615c32daf5, prompts 5a7549dc9ce4, skills cbb9b55cfe0b).
+
+Fixed
+- `tools/delegate-check.py`: when the arm that reads the log itself answers wrongly (the first question wrong in more than half of the rounds, or fewer than half of the detail questions right), the verdict is INCONCLUSIVE ("this run cannot tell whether the helper loses or makes up anything") instead of PASS. A PASS now says how many detail questions could be judged and in how many rounds the first question was answered right after the helper.
+- `tools/delegate-check.py`: a helper-arm session whose first question (the one the helper is sent to answer) is not answered correctly, in a round where reading the log itself got it right, is now counted: FAIL when that happens in most rounds, otherwise a PARTIAL problem. Before, only the follow-up details were judged.
+
+Tests
+- `tools/check.py`, group "delegate check" (22 checks, one more): nine new synthetic verdict cases (a baseline that is wrong in some rounds only is still usable; wrong in most rounds or on every detail is INCONCLUSIVE; a lost first answer is PARTIAL, a majority of them FAIL; an "I don't know" on the first question counts as lost; wrong in both arms of a round is not blamed on the helper) and one end-to-end case (a model that answers wrongly in both arms: INCONCLUSIVE, exit 1, numbers still printed). Four deliberate breakages of the new rules were each caught; pi 1.5.0, 1.8.0 and 1.10.0.
+
 ## [2.1.9] - 2026-12-20
 
 A real-gateway check for the helper agent (`delegate`, off by default). Tools, documentation and tests only: the payload (config, extensions, prompts, skills) is byte-identical to v2.1.8, so the default request prefix: +0 tokens/request, and nothing the model reads is different. Payload fingerprint unchanged: 394d1014c31d (config 99b0668d20e3, extensions ce615c32daf5, prompts 5a7549dc9ce4, skills cbb9b55cfe0b).

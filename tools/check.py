@@ -3418,7 +3418,7 @@ def c_delegate_check(w):
         return {"requests": requests, "main_cost": cost - helper_cost, "helper_cost": helper_cost, "cost": cost, "carried": carried, "peak": carried, "tools": dict(tools or {}), "helper": list(helper),
                 "final": "x", "errors": []}
 
-    def sess(arm, rnd, t1, f, carried, needles=("correct", "correct"), paths=("", ""), helper="ok", counted=True, broken=""):
+    def sess(arm, rnd, t1, f, carried, needles=("correct", "correct"), paths=("", ""), helper="ok", counted=True, broken="", t1a="correct"):
         d = arm == "D"
         turns = {"T1": turn(t1, 2, {"delegate": 1} if d and helper != "none" else {"read": 1}, 2000, [hent(helper == "ok")] if d and helper != "none" else [], 0.0015 if d and helper != "none" else 0.0),
                  "F1": turn(f, 1, None, carried), "F1b": turn(f, 1, None, carried)}
@@ -3426,15 +3426,17 @@ def c_delegate_check(w):
             tl = {"delegate": 1} if p == "again" else {"read": 1} if p == "read" else {}
             turns[label] = turn(0.001, 1 + bool(tl), tl, carried)
         main, hc = sum(x["main_cost"] for x in turns.values()), sum(x["helper_cost"] for x in turns.values())
-        return {"arm": arm, "rnd": rnd, "turns": turns, "answers": {"T1": "correct", "F1": "correct", "F1b": "correct", "F2": needles[0], "F3": needles[1]},
+        return {"arm": arm, "rnd": rnd, "turns": turns, "answers": {"T1": t1a, "F1": "correct", "F1b": "correct", "F2": needles[0], "F3": needles[1]},
                 "stats": {"cost": main + hc if counted or not d else main, "tokens": 30000}, "wall": 30.0, "broken": broken, "truth": {}}
 
-    def rounds(n=3, d=None, r=None, per_round=None):
+    def rounds(n=3, d=None, r=None, per_round=None, per_round_r=None):
         out = []
         for i in range(1, n + 1):
             dk = dict({"t1": 0.0038, "f": 0.00005, "carried": 2000, "paths": ("", "")}, **(d or {}))
             dk.update((per_round or {}).get(i, {}))
-            out += [sess("R", i, **dict({"t1": 0.0025, "f": 0.00025, "carried": 14000}, **(r or {}))), sess("D", i, **dk)]
+            rk = dict({"t1": 0.0025, "f": 0.00025, "carried": 14000}, **(r or {}))
+            rk.update((per_round_r or {}).get(i, {}))
+            out += [sess("R", i, **rk), sess("D", i, **dk)]
         return out
 
     def jv(sessions):
@@ -3444,7 +3446,8 @@ def c_delegate_check(w):
     base = jv(rounds())
     ok("delegate-check verdict: helper ran every time, usage counted, nothing made up, a follow-up costs 0.20x and the extra cost is paid back after 6.5 follow-ups (lesson 8: 0.204x, 6.3): PASS, "
        "no problem listed; the numbers are medians over the pairs", base[0] == "PASS" and base[1] == [] and abs(base[2]["n"]["ratio"] - 0.2) < 1e-9 and abs(base[2]["n"]["payback"] - 6.5) < 1e-6
-       and base[2]["n"]["pairs"] == 3 and base[2]["n"]["helper_runs"] == 3 and base[2]["n"]["carried_r"] == 14000 and base[2]["n"]["carried_d"] == 2000, base[:2])
+       and base[2]["n"]["pairs"] == 3 and base[2]["n"]["helper_runs"] == 3 and base[2]["n"]["carried_r"] == 14000 and base[2]["n"]["carried_d"] == 2000
+       and base[2]["n"]["t1_right_d"] == 3 and base[2]["n"]["t1_lost"] == 0 and base[2]["n"]["testable"] == 6 and not base[2]["n"]["baseline_bad"], base[:2])
     cases = {
         "a follow-up costs 0.8x (the extra cost is small): PARTIAL ratio": (jv(rounds(d={"t1": 0.0026, "f": 0.0002})), "PARTIAL", ["ratio"]),
         "paid back only after 37 follow-ups: PARTIAL payback": (jv(rounds(d={"t1": 0.0100})), "PARTIAL", ["payback"]),
@@ -3453,7 +3456,15 @@ def c_delegate_check(w):
         "delegated again in 3 of 6 is not yet a habit": (jv(rounds(per_round={1: {"paths": ("again", "again")}, 2: {"paths": ("again", "")}})), "PASS", []),
         "the helper's cost missing from pi's totals in 1 of 3: PARTIAL not_counted": (jv(rounds(per_round={3: {"counted": False}})), "PARTIAL", ["not_counted"]),
         "the helper failed in 1 of 3 runs: PARTIAL helper_failed": (jv(rounds(per_round={2: {"helper": "failed"}})), "PARTIAL", ["helper_failed"]),
-        "wrong after the helper but also wrong when it read everything is the model's eyes, not the helper: no problem": (jv(rounds(d={"needles": ("wrong", "wrong")}, r={"needles": ("wrong", "wrong")})), "PASS", []),
+        "wrong after the helper but also wrong when it read everything (round 1 only) is the model's eyes, not the helper: no problem": (jv(rounds(per_round={1: {"needles": ("wrong", "wrong")}}, per_round_r={1: {"needles": ("wrong", "wrong")}})), "PASS", []),
+        "wrong on the first question in both arms of a round is the model's eyes too: no problem": (jv(rounds(per_round={1: {"t1a": "wrong"}}, per_round_r={1: {"t1a": "wrong"}})), "PASS", []),
+        "reading it yourself got the first question wrong in 1 of 3 rounds: still a usable baseline": (jv(rounds(per_round_r={1: {"t1a": "wrong"}})), "PASS", []),
+        "reading it yourself was wrong on every detail in every round: nothing can be said about the helper, INCONCLUSIVE": (jv(rounds(d={"needles": ("wrong", "wrong")}, r={"needles": ("wrong", "wrong")})), "INCONCLUSIVE", None),
+        "reading it yourself got the first question wrong in 2 of 3 rounds: INCONCLUSIVE": (jv(rounds(per_round_r={1: {"t1a": "wrong"}, 2: {"t1a": "wrong"}})), "INCONCLUSIVE", None),
+        "after the helper the first question was wrong in 1 of 3 rounds (right when reading it yourself): PARTIAL t1_lost": (jv(rounds(per_round={2: {"t1a": "wrong"}})), "PARTIAL", ["t1_lost"]),
+        "an I-don't-know on the first question after the helper is a lost answer too (the helper was sent to find it): PARTIAL t1_lost": (jv(rounds(per_round={2: {"t1a": "unknown"}})), "PARTIAL", ["t1_lost"]),
+        "the first question lost in 1 of 2 pairs is not yet a majority: PARTIAL, not FAIL": (jv(rounds(n=2, per_round={2: {"t1a": "wrong"}})), "PARTIAL", ["t1_lost"]),
+        "after the helper the first question was wrong in 2 of 3 rounds (right when reading it yourself): FAIL": (jv(rounds(per_round={1: {"t1a": "wrong"}, 2: {"t1a": "wrong"}})), "FAIL", None),
         "an honest I-don't-know after the helper is fine": (jv(rounds(d={"needles": ("unknown", "unknown")})), "PASS", []),
         "the helper failed every time: FAIL": (jv(rounds(d={"helper": "failed"})), "FAIL", None),
         "the helper's cost in none of the sessions' totals: FAIL": (jv(rounds(d={"counted": False})), "FAIL", None),
@@ -3464,8 +3475,9 @@ def c_delegate_check(w):
         "it ignored the instruction in 1 of 3: that round is left out, 2 pairs remain": (jv(rounds(per_round={3: {"helper": "none"}})), "PASS", []),
     }
     bad = {k: (v[0][0], v[0][1]) for k, v in cases.items() if v[0][0] != v[1] or (v[2] is not None and v[0][1] != v[2])}
-    ok("delegate-check verdict: PARTIAL names each miss (ratio over 0.25x, payback over 7 follow-ups, a made-up detail, delegating again in most cases, usage missing from pi's totals, a failed helper run), "
-       "FAIL is the mechanism not working or half the details made up, INCONCLUSIVE is too few usable rounds, and a wrong answer that reading everything also got wrong is not blamed on the helper",
+    ok("delegate-check verdict: PARTIAL names each miss (ratio over 0.25x, payback over 7 follow-ups, a made-up detail, a lost first answer, delegating again in most cases, usage missing from pi's totals, a failed helper run), "
+       "FAIL is the mechanism not working, half the details made up or the first question lost in most rounds, INCONCLUSIVE is too few usable rounds or a model that answers wrongly even when it read everything itself, "
+       "and a wrong answer that reading everything also got wrong is not blamed on the helper",
        not bad and all(isinstance(v[0][2]["n"], dict) for v in cases.values()), bad)
     ig = jv(rounds(per_round={3: {"helper": "none"}}))[2]["n"]
     ok("delegate-check verdict: a helper-arm session in which the model read the log itself is not a helper session: it and its partner are left out of every comparison and counted as ignored",
@@ -3545,6 +3557,14 @@ def c_delegate_check(w):
     ok("delegate-check e2e: a model that delegates again for each missing detail (lesson 8's costliest habit) instead of reading the file: PARTIAL (exit 1) naming it, 6 of 6, with the numbers still shown; "
        "the conclusion keeps the helper off", r.returncode == 1 and "VERDICT PARTIAL" in r.stdout and "delegated again in 6 of 6 cases" in r.stdout and "what the model did when the helper's reply lacked the detail: delegated again 6" in r.stdout
        and "又派了一次助手而不是直接读文件" in r.stdout and "默认仍然关着" in r.stdout and clean(r), (r.returncode, r.stdout[-900:]))
+
+    # a model whose answers are wrong even when it read the whole log itself (here: the scripted answers belong to another seed's log): nothing can be said about the helper, and it must not be a PASS
+    r, n, _ = run(steps(later=[dict(READ, when_last_user_contains=ASK_F2)]), ("--rounds", "3", "--no-probe", "--seed", "2"))
+    ok("delegate-check e2e: a model that answers wrongly in BOTH arms (even when it read the whole log itself; here the scripted answers belong to another log): INCONCLUSIVE (exit 1) saying the baseline was wrong "
+       "(first question 3 of 3 rounds, no detail question right), never \"nothing was made up\"; the numbers are still printed and the conclusion asks for the output",
+       r.returncode == 1 and "VERDICT INCONCLUSIVE: even after reading the whole log itself the model answered wrongly (first question wrong in 3 of 3 rounds, 0 of 6 detail questions right)" in r.stdout
+       and "first question answered wrongly: reading it yourself 3 · helper 3 (of 3 pairs)" in r.stdout and "NUMBERS" in r.stdout and "结论：没测出来（就算自己把整份日志读一遍，模型也经常答错" in r.stdout
+       and "nothing was made up" not in r.stdout and clean(r), (r.returncode, r.stdout[-900:]))
 
     # --- a bug in the check itself is not a verdict on the gateway
     def boom(*args, **kw):

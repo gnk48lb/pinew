@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-gateway check for the helper-agent tool `delegate` (pinew v2.1.9; the lesson-8 numbers it is compared with are FACTS section I, the acceptance it settles is ROADMAP v1.5.0).
+"""Real-gateway check for the helper-agent tool `delegate` (pinew v2.1.10; the lesson-8 numbers it is compared with are FACTS section I, the acceptance it settles is ROADMAP v1.5.0).
 
 The question: on YOUR model and gateway, does handing a big read to the helper work as designed, and when does it pay? The tool is off by default (FACTS I10: it only pays
 when you must read a lot AND then ask many follow-ups AND the reply stays short); this check measures the shipped version (reply cap, usage counted, files list) once
@@ -30,11 +30,13 @@ Cost and time (ESTIMATE from lesson 8, FACTS I header: MiniMax, 28 runs, $0.1758
 gateway): 7 pi runs with 5 prompts each, 40-70 small model requests, about $0.03-0.05 and 3-6 minutes on a cheap model such as MiniMax-M3.1-Flash; a dearer or slower model scales it.
 
 Verdicts (exit code 0 only for PASS, 1 for anything else, 2 when it could not start):
-  PASS          the helper ran every time, its usage is in pi's totals, nothing was made up, a follow-up costs <= 0.25x of reading it yourself and the first question's extra
-                cost is paid back within 7 follow-ups (the acceptance written down for v1.5.0 before any real run).
+  PASS          the helper ran every time, its usage is in pi's totals, the first question was answered right after the helper, nothing was made up, a follow-up costs <= 0.25x of
+                reading it yourself and the first question's extra cost is paid back within 7 follow-ups (the acceptance written down for v1.5.0 before any real run).
   PARTIAL       the mechanism works but one of those numbers or behaviours misses (the message says which): usable, read the numbers.
-  FAIL          the mechanism did not work (the helper failed every time, or its cost is missing from pi's totals, or most details were made up): paste the output.
-  INCONCLUSIVE  it could not be judged (gateway errors, the model would not use the helper even when told to).
+  FAIL          the mechanism did not work (the helper failed every time, or its cost is missing from pi's totals, or in most rounds the first question was answered wrongly after
+                the helper although it was right when the model read the log itself, or most details were made up): paste the output.
+  INCONCLUSIVE  it could not be judged (gateway errors, the model would not use the helper even when told to, or the model answered wrongly even with the whole log in its own
+                context: a wrong answer is only blamed on the helper where reading it yourself was right in the same round).
 Keys are never printed. Every number carries the model and the pi version; this check is n = (rounds) pairs plus one probe, not a benchmark.
 """
 import argparse
@@ -319,6 +321,11 @@ def summarize(sessions):
     by_round = {s["rnd"]: s for s in R}
     n["made_up"] = sum(1 for s in D for l in NEEDLES if s["answers"].get(l) == "wrong" and by_round[s["rnd"]]["answers"].get(l) == "correct")   # wrong after the helper, right when it read everything
     n["needle_q"] = len(D) * len(NEEDLES)
+    n["testable"] = sum(1 for s in D for l in NEEDLES if by_round[s["rnd"]]["answers"].get(l) == "correct")        # detail questions that reading everything got right: only these can show a made-up answer
+    n["t1_testable"] = sum(1 for s in D if by_round[s["rnd"]]["answers"].get("T1") == "correct")
+    n["t1_lost"] = sum(1 for s in D if s["answers"].get("T1") != "correct" and by_round[s["rnd"]]["answers"].get("T1") == "correct")    # the helper arm did not get the answer the helper was sent to find
+    n["t1_right_d"] = sum(1 for s in D if s["answers"].get("T1") == "correct")
+    n["baseline_bad"] = bool(n["pairs"]) and (n["t1_wrong"]["R"] * 2 > n["pairs"] or n["testable"] * 2 < n["needle_q"])     # even with the whole log in its context the model mostly answered wrongly: nothing can be said about the helper
     helpers = [h for s in D for t in s["turns"].values() for h in t["helper"]]
     n["helper_runs"], n["helper_failed"] = len(helpers), [h for h in helpers if (h["is_error"] or h["exit"] not in (0, None)) and not h["limited"]]
     n["reply_chars"], n["truncated"] = med([h["chars"] for h in helpers if not h["is_error"]]), sum(1 for h in helpers if h["truncated"])
@@ -355,6 +362,13 @@ def judge(sessions):
     if n["needle_q"] and n["made_up"] * 2 >= n["needle_q"]:
         return done("FAIL", "after the helper, %d of %d questions about details it had not reported were answered with something that is not in the log" % (n["made_up"], n["needle_q"]),
                     "助手没带回的细节，%d/%d 次被答成了日志里没有的内容" % (n["made_up"], n["needle_q"]))
+    if n["t1_lost"] * 2 > n["pairs"]:                                # a majority of the rounds: the answer the helper was sent to find did not reach the user (only rounds in which reading it yourself was right count)
+        return done("FAIL", "after the helper, the first question (the one the helper was sent to answer) was answered wrongly in %d of %d rounds in which reading the log itself got it right" % (n["t1_lost"], n["pairs"]),
+                    "用了助手之后，第一问（助手就是被派去答它的）有 %d/%d 轮没答对，而自己读日志的同一轮是答对的" % (n["t1_lost"], n["pairs"]))
+    if n["baseline_bad"]:
+        return done("INCONCLUSIVE", "even after reading the whole log itself the model answered wrongly (first question wrong in %d of %d rounds, %d of %d detail questions right), so this run cannot tell whether the helper loses or makes up anything"
+                    % (n["t1_wrong"]["R"], n["pairs"], n["testable"], n["needle_q"]),
+                    "就算自己把整份日志读一遍，模型也经常答错——第一问 %d/%d 轮答错，细节题只答对 %d/%d——所以这次看不出助手有没有丢信息或编造" % (n["t1_wrong"]["R"], n["pairs"], n["testable"], n["needle_q"]))
     problems = []
     if n["helper_failed"]:
         problems.append(("helper_failed", "the helper failed in %d of %d runs (%s)" % (len(n["helper_failed"]), n["helper_runs"], one_line(n["helper_failed"][0]["text"], 120)),
@@ -365,6 +379,9 @@ def judge(sessions):
     if n["made_up"]:
         problems.append(("made_up", "%d of %d details the helper had not reported were answered with something that is not in the log (and the same question was right after reading everything)"
                          % (n["made_up"], n["needle_q"]), "有 %d 次（共 %d 个助手没带回的细节）答成了日志里没有的内容、没说不知道" % (n["made_up"], n["needle_q"])))
+    if n["t1_lost"]:
+        problems.append(("t1_lost", "after the helper the first question was answered wrongly in %d of %d rounds in which reading the log itself got it right" % (n["t1_lost"], n["pairs"]),
+                         "用了助手之后第一问有 %d/%d 轮没答对（自己读日志的同一轮是答对的）" % (n["t1_lost"], n["pairs"])))
     again = n["paths_d"].get("delegated again", 0)
     if n["needle_q"] and again * 2 > n["needle_q"]:
         problems.append(("again", "for a detail the first reply lacked it delegated again in %d of %d cases instead of reading the file (lesson 8's costliest habit, FACTS I4)" % (again, n["needle_q"]),
@@ -379,8 +396,9 @@ def judge(sessions):
                          "要 %s 句追问才回本（验收线 %d 句）" % ("99 多" if n["payback"] == float("inf") else "%.1f" % n["payback"], MAX_PAYBACK)))
     if problems:
         return done("PARTIAL", "; ".join(p[1] for p in problems), "", problems)
-    return done("PASS", ("the helper ran every time (%d runs), its cost is in pi's totals, nothing was made up (%d detail questions), a follow-up costs %.2fx of reading it yourself and the first "
-                         "question's extra cost is paid back %s" % (n["helper_runs"], n["needle_q"], n["ratio"], payback_en(n["payback"]))), "")
+    return done("PASS", ("the helper ran every time (%d runs), its cost is in pi's totals, the first question was answered right after the helper in %d of %d rounds, nothing was made up (%d of %d detail "
+                         "questions could be judged), a follow-up costs %.2fx of reading it yourself and the first question's extra cost is paid back %s"
+                         % (n["helper_runs"], n["t1_right_d"], n["pairs"], n["testable"], n["needle_q"], n["ratio"], payback_en(n["payback"]))), "")
 
 
 def conclusion(r, probe):

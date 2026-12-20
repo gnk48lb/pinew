@@ -3494,15 +3494,19 @@ def c_delegate_check(w):
        "which number missed; FAIL and INCONCLUSIVE ask for the output; the probe sentence says whether the model used the helper unasked and what that means",
        "追问每句约 0.20 倍" in c_pass and "约 6.5 句追问回本" in c_pass and "12.0k" in c_pass and "默认仍然关着" in c_pass and "/delegate on" in c_pass and "没有去用助手" in c_pass and "要你明说" in c_pass
        and "自己用了助手" in c_pass_yes and "每句追问是自己读的 0.80 倍（验收线 0.25 倍）" in why_zh and "助手能用，但有 1 处没达到预期" in why_zh
-       and "把输出贴给我，我来查" in c_fail and "助手每次都失败了（3 次）" in c_fail and "把输出贴给我" in c_inc and "能比较的轮数不到 2 对" in c_inc,
+       and "把输出贴给我，我来查" in c_fail and "助手每次都失败了（3 次）" in c_fail and "把输出贴给我" in c_inc and "能比较的轮数不到 2 对" in c_inc
+       and "。没被要求时，它没有去用助手" in c_pass and "。 没被要求时" not in c_pass and "。没被要求时，它自己用了助手" in c_pass_yes and "直接读那个文件" not in c_pass and "直接读那个文件" not in why_zh
+       and "问到细节时明说“直接读那个文件（或 grep），别再派助手”" in dc.conclusion(jv(rounds(per_round={1: {"paths": ("again", "again")}, 2: {"paths": ("again", "again")}}))[2], None),
        (c_pass, why_zh, c_fail, c_inc))
 
     # --- --dry-run and bad input
     d_before = w.nlines()
     d = subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--pi", PI, "--dry-run"], capture_output=True, text=True, timeout=60, env=dict(os.environ, TMPDIR=str(tmpd)))
-    ok("delegate-check: --dry-run says what it would do (7 runs: 3 + 3 + 1 probe) with the estimate and what it is based on, sends nothing (no request reached the gateway), leaves no folder behind, exit 0",
-       d.returncode == 0 and "Nothing was sent" in d.stdout and "pi 7 times" in d.stdout and "ESTIMATE, not measured with this tool yet" in d.stdout and "28 runs, $0.1758, 14.0 minutes" in d.stdout
-       and "还没在真网关上量过" in d.stdout and w.nlines() == d_before and clean(d), (d.returncode, d.stdout[-400:]))
+    ok("delegate-check: --dry-run says what it would do (7 runs: 3 + 3 + 1 probe) with the cost measured once on the real gateway (and the lesson-8 estimate it replaced), sends nothing (no request reached the gateway), "
+       "leaves no folder behind, exit 0",
+       d.returncode == 0 and "Nothing was sent" in d.stdout and "pi 7 times" in d.stdout and "measured once on the real gateway" in d.stdout and "$0.0529 and 192 s of session time (3.2 minutes)" in d.stdout
+       and "28 runs, $0.1758, 14.0 minutes" in d.stdout and "ESTIMATE" not in d.stdout and "在真网关上量过一次：$0.0529、各会话用时加起来 192 秒" in d.stdout and "还没在真网关上量过" not in d.stdout
+       and w.nlines() == d_before and clean(d), (d.returncode, d.stdout[-500:]))
     badin = {"model": subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--model", "magpie/nope"], capture_output=True, text=True, timeout=60),
              "pi": subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--pi", str(w.dir / "no-such-pi")], capture_output=True, text=True, timeout=60),
              "rounds": subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--rounds", "9"], capture_output=True, text=True, timeout=60)}
@@ -3599,15 +3603,24 @@ def c_delegate_check(w):
     usage = (REPO / "docs" / "USAGE.md").read_text(encoding="utf-8")
     facts = (REPO / "docs" / "FACTS.md").read_text(encoding="utf-8")
     handoff = (REPO / "docs" / "HANDOFF.md").read_text(encoding="utf-8")
-    ok("delegate-check docs: USAGE section 5 names the tool, says its cost is an ESTIMATE not yet measured on the real gateway (about 3-5 US cents, 3-6 minutes, from lesson 8) and that --dry-run sends nothing; "
-       "the /delegate line carries the --tools allowlist pitfall in the spelling that works; FACTS has I11 (the pitfall, with pi versions and n) and I12 (the design, saying there is no real-gateway result yet); "
-       "HANDOFF has pitfalls 34 (the allowlist) and 35 (slash commands in RPC)",
-       "tools/delegate-check.py" in usage and "估算（还没在真网关上量过）" in usage and "约 3–5 美分、3–6 分钟" in usage and "`--dry-run` 只说明、不发请求" in usage
-       and "`--tools read,delegate --delegate`" in usage and "FACTS I11" in usage and "| I11 |" in facts and "pi 1.5.0 和 1.8.0" in facts and "| I12 |" in facts and "真网关结果还没有" in facts
-       and "\n34. **pi 的 `--tools` 是白名单" in handoff and "\n35. **RPC 里发斜杠命令" in handoff, None)
-    ok("delegate-check docs: the estimate in the tool's --dry-run text, in USAGE and in the tool's own header is one estimate, and its source (lesson 8: 28 runs, $0.1758, 14.0 minutes) is what the title of FACTS section I says",
-       "$0.1758" in usage and "14.0 分钟" in usage and "28 次运行" in usage and "28 runs, $0.1758, 14.0 minutes" in dc.DRY and "$0.03-0.05 and 3-6 minutes" in dc.DRY
-       and "28 runs, $0.1758, 14.0 minutes" in (REPO / "tools" / "delegate-check.py").read_text(encoding="utf-8").split('"""')[1] and "28 次运行，$0.1758，14.0 分钟" in facts, None)
+    evid = REPO / "docs" / "evidence" / "delegate-check-20261220.txt"
+    ok("delegate-check docs: USAGE section 5 names the tool, gives the cost MEASURED once on the real gateway ($0.0529, 192 s) and that --dry-run sends nothing, and carries the real-gateway result (PARTIAL: "
+       "works, do not enable by default, say \"read the file yourself\" for details); the /delegate line carries the --tools allowlist pitfall in the spelling that works; FACTS has I11 (the pitfall, with pi versions and n), "
+       "I12 (the design, pointing to I13 for the real result) and I13 (the real result, with the evidence file that exists); HANDOFF has pitfalls 34 (the allowlist), 35 (slash commands in RPC), 36 (look at the baseline) "
+       "and 37 (a sentence in a tool result is not a constraint)",
+       "tools/delegate-check.py" in usage and "**实测一次**" in usage and "$0.0529" in usage and "估算（还没在真网关上量过）" not in usage and "`--dry-run` 只说明、不发请求" in usage
+       and "**判 PARTIAL——能用，但别默认开。**" in usage and "FACTS I13" in usage and "`--tools read,delegate --delegate`" in usage and "FACTS I11" in usage
+       and "| I11 |" in facts and "pi 1.5.0 和 1.8.0" in facts and "| I12 |" in facts and "真网关结果见 I13" in facts and "真网关结果还没有" not in facts and "| I13 |" in facts
+       and "docs/evidence/delegate-check-20261220.txt" in facts and evid.is_file()
+       and "\n34. **pi 的 `--tools` 是白名单" in handoff and "\n35. **RPC 里发斜杠命令" in handoff and "\n36. **对照实验的判定，先看对照组自己对不对**" in handoff
+       and "\n37. **给模型的一句文字提示不是约束**" in handoff, None)
+    header = " ".join((REPO / "tools" / "delegate-check.py").read_text(encoding="utf-8").split('"""')[1].split())
+    evidence = evid.read_text(encoding="utf-8")
+    ok("delegate-check docs: the measured cost ($0.0529 and 192 s) is one number in the tool's --dry-run text, in its own header, in USAGE, in FACTS I13 and in the last line of the evidence file; the estimate it "
+       "replaced ($0.03-0.05, 3-6 minutes) and its source (lesson 8: 28 runs, $0.1758, 14.0 minutes) are still said, and are what the title of FACTS section I says",
+       "$0.0529 and 192 s of session time (3.2 minutes)" in dc.DRY and "$0.0529 and 192 s of session time (3.2 minutes)" in header and "$0.0529" in usage and "192 秒" in usage and "$0.0529" in facts and "192 秒" in facts
+       and "total: 44 model requests (not counting the helper's own), $0.0529" in evidence and "$0.03-0.05 and 3-6 minutes" in header and "$0.03-0.05 and 3-6 minutes" in dc.DRY
+       and "28 runs, $0.1758, 14.0 minutes" in dc.DRY and "28 runs, $0.1758, 14.0 minutes" in header and "$0.1758" in usage and "14.0 分钟" in usage and "28 次运行" in usage and "28 次运行，$0.1758，14.0 分钟" in facts, None)
 
 
 @check("cc stats")

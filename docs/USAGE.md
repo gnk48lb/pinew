@@ -142,11 +142,13 @@ v2.1.5 起验证闭环也学会了分辨“**没跑起来**”：检查命令根
 
 ## 5. 命令速查
 
-`/preset`（或 `Ctrl+Shift+U` 轮换）· `/plan` `/todos` · `/verify` · `/undo` · `/budget` · `/cost` · `/delegate`（派一个子 agent 去查东西；默认关，`pi --delegate` 开，每次请求多约 100 token；**带 `--tools` 白名单时要写成 `--tools read,delegate --delegate`**，不然 delegate 会被一起挡掉、中途 `/delegate on` 也加不上，FACTS I11） · `/model`（换模型，会断一次缓存） · `/thinking` 或 `Shift+Tab`（换思考档） · `/new` `/resume` `pi --continue` · 提示模板 `/review` `/commit` `/explain` `/init` · 技能 `/skill:debug` `/skill:refactor`。
+`/preset`（或 `Ctrl+Shift+U` 轮换）· `/plan` `/todos` · `/verify` · `/undo` · `/budget` · `/cost` · `/delegate`（派一个子 agent 去查东西；默认关（你的网关上实测过，**一般别开**，FACTS I13），`pi --delegate` 开，每次请求多约 100 token；**带 `--tools` 白名单时要写成 `--tools read,delegate --delegate`**，不然 delegate 会被一起挡掉、中途 `/delegate on` 也加不上，FACTS I11） · `/model`（换模型，会断一次缓存） · `/thinking` 或 `Shift+Tab`（换思考档） · `/new` `/resume` `pi --continue` · 提示模板 `/review` `/commit` `/explain` `/init` · 技能 `/skill:debug` `/skill:refactor`。
 
 **想知道它在你的模型上到底行不行**：`python3 ~/pinew/tools/live-check.py`（验证闭环、插话、计划模式各跑一次，输出每项 PASS / PARTIAL / FAIL；前三项实测不到 1 美分、不到一分钟——pi 1.8.0 + MiniMax-M3.1-Flash、真网关、6 次完整运行，每次 16–20 次请求、$0.0030–0.0034，换更贵或更慢的模型会按比例变。v2.1.5 起多第四项 `unattended`（走开用法遇到“先给计划、等确认”的项目规则会不会停在计划；deep 档跑一到两次，12-18 实测第一次：7 次请求、26 秒、$0.0019，模型没停；四项一起 23 次请求、$0.0049、合计约 1 分钟，同一模型和版本，n = 1，FACTS N60）；只跑某几项：`live-check.py verify steer`；先加 `--dry-run` 看它要做什么，不发请求）；自动压缩用 `python3 ~/pinew/tools/compact-check.py`。
 
-**想知道子代理（`/delegate`）值不值**：`python3 ~/pinew/tools/delegate-check.py`（v2.1.9 起；`--dry-run` 只说明、不发请求）。同一份约 47 KB 的假构建日志，让模型自己读 vs 交给助手读，交替各跑 3 轮，再加 1 次“不提醒它用不用”的探针，每次连问 5 句；看助手有没有真被拉起、花费有没有算进合计、每句追问便宜多少、问到助手没带回的细节时它是去读文件还是编造；输出 PASS / PARTIAL / FAIL / INCONCLUSIVE 和一句中文结论（v2.1.10 起：自己读日志的那一组本身就答错时判 INCONCLUSIVE，不硬判 PASS；助手那一组第一问没答对也会计入）。**估算（还没在真网关上量过）**：约 3–5 美分、3–6 分钟——依据第 8 课的 28 次运行 $0.1758、14.0 分钟（MiniMax，FACTS I 节），换更贵或更慢的模型会按比例变。它在 `/tmp` 里建临时 agent 目录（只放指向你 `models.json` / `auth.json` 的链接，不复制任何 key）和玩具项目，跑完删掉；不碰你的 `~/.pi`、会话和设置。
+**想知道子代理（`/delegate`）值不值**：`python3 ~/pinew/tools/delegate-check.py`（v2.1.9 起；`--dry-run` 只说明、不发请求）。同一份约 47 KB 的假构建日志，让模型自己读 vs 交给助手读，交替各跑 3 轮，再加 1 次“不提醒它用不用”的探针，每次连问 5 句；看助手有没有真被拉起、花费有没有算进合计、每句追问便宜多少、问到助手没带回的细节时它是去读文件还是编造；输出 PASS / PARTIAL / FAIL / INCONCLUSIVE 和一句中文结论（v2.1.10 起：自己读日志的那一组本身就答错时判 INCONCLUSIVE，不硬判 PASS；助手那一组第一问没答对也会计入）。**实测一次**（12-20，pi 1.8.0 · MiniMax-M3.1-Flash · 你的真网关）：$0.0529、各会话用时加起来 192 秒（约 3.2 分钟）——事先按第 8 课（28 次运行 $0.1758、14.0 分钟，MiniMax，FACTS I 节）估的是 3–5 美分、3–6 分钟，钱略低估；换更贵或更慢的模型会按比例变。它在 `/tmp` 里建临时 agent 目录（只放指向你 `models.json` / `auth.json` 的链接，不复制任何 key）和玩具项目，跑完删掉；不碰你的 `~/.pi`、会话和设置。
+
+**子代理在你的网关上的实测结果**（12-20，pi 1.8.0 · MiniMax-M3.1-Flash，3 对 + 1 探针，FACTS I13）：**判 PARTIAL——能用，但别默认开。**好的一面：助手 8 次运行 0 次失败、花费算进了合计、答案 9/9 对没有编造；每句追问只要自己读的 0.17 倍，主对话少背约 17k token（1.9k 对 18.9k）。差的一面：第一问多花约 $0.002、约 7.6 句追问才回本（验收线 7）；问到助手没带回的细节时，5/6 次又派了一次助手而不是直接读文件，整个 5 句的会话花了自己读的 2.75 倍。**所以**：默认保持关；只有“一次通读一大堆材料（比如摸清一个陌生仓库）、之后要追问很多句（≥ 8），而且追问的东西助手的回传里已经有”时才 `/delegate on`，并明说“用 delegate 去读 …，只要结论”；追问回传里没有的细节时明说“直接读那个文件（或 grep），别再派助手”。钱上它不一定省，上下文上它确实小得多——长任务里上下文干净比省几美分更要紧时可以开（这是取舍，不是对错）。开着它不提，模型也可能自己去用（探针 n = 1）。
 
 ## 6. 出问题时
 

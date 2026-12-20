@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.1.11] - 2026-12-20
+
+The first real-gateway result for the helper agent (`delegate`, off by default) is recorded, and the cost estimate of `tools/delegate-check.py` is replaced by the measured cost. Tools, documentation and tests only: the payload (config, extensions, prompts, skills) is byte-identical to v2.1.10, so the default request prefix: +0 tokens/request, and nothing the model reads is different. Payload fingerprint unchanged: 394d1014c31d (config 99b0668d20e3, extensions ce615c32daf5, prompts 5a7549dc9ce4, skills cbb9b55cfe0b).
+
+Result (pi 1.8.0, magpie/minimax-code/MiniMax-M3.1-Flash, real gateway, tool version v2.1.10, n = 3 pairs + 1 probe; FACTS I13, `docs/evidence/delegate-check-20261220.txt`): PARTIAL. The helper works as designed (8 runs, 0 failed, usage counted in pi's totals, 9 of 9 answers right, none made up). A clean follow-up costs 0.17x of reading it yourself (acceptance: 0.25x) and the main conversation carried into the follow-ups is 1.9k instead of 18.9k tokens. The first question's extra cost ($0.0020) is paid back after 7.6 follow-ups (acceptance: 7), and for a detail the first reply lacked the model delegated again in 5 of 6 cases instead of reading the file, so the 5-prompt session cost 2.75x of reading it yourself. The helper stays off by default; `delegate.ts` is unchanged.
+
+Changed
+- `tools/delegate-check.py`: the cost line is the measured one ($0.0529 and 192 s of session time for the default run; the estimate made before from lesson 8 was $0.03-0.05 and 3-6 minutes). When the model delegated again for details, the Chinese conclusion now says to ask it to read the file itself. The probe sentence no longer has a stray space after the full stop.
+- `docs/USAGE.md` section 5: the real-gateway result and when `/delegate on` is worth it; the `/delegate` line now says to leave it off as a rule.
+- FACTS I13 (the result), I12 points to it; HANDOFF pitfall 37 (a sentence in a tool result is not a constraint: the model ignored "read the files yourself instead of delegating again" in 5 of 6 cases).
+
+Tests
+- `tools/check.py`, group "delegate check" (22 checks): the docs and `--dry-run` checks pin the measured cost, FACTS I13 and the evidence file; the conclusion check pins the tip and the missing space.
+
 ## [2.1.10] - 2026-12-20
 
 Two holes in the verdict of `tools/delegate-check.py`, found by rehearsing the user's own command against a scripted model whose answers belonged to another log: both arms answered every question wrongly, and the check still printed PASS and "nothing was made up". Tools, documentation and tests only: the payload (config, extensions, prompts, skills) is byte-identical to v2.1.9, so the default request prefix: +0 tokens/request, and nothing the model reads is different. Payload fingerprint unchanged: 394d1014c31d (config 99b0668d20e3, extensions ce615c32daf5, prompts 5a7549dc9ce4, skills cbb9b55cfe0b).

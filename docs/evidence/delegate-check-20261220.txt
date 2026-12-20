@@ -1,0 +1,48 @@
+# 真机输出：用户在 WSL 里跑 `python3 ~/pinew/tools/pinew.py update && python3 ~/pinew/tools/delegate-check.py`（v2.1.10 的第一次真网关实测，n = 3 对 + 1 次探针）
+# 12-20 18:01 台北贴回；pi 1.8.0 · magpie/minimax-code/MiniMax-M3.1-Flash · 真网关 · v2.1.10（Release 提交 002ed41）。
+# 家目录路径换成了 ~，其余原样（包括最后一句结论里“。 没被要求时”多出的一个空格，v2.1.11 已修）。判 PARTIAL：问到助手没带回的细节时 5/6 次又派了一次助手；第一问的额外成本约 7.6 句追问回本（验收线 7）。
+moving to v2.1.10 (002ed41)
+
+-> continuing with the new tools/pinew.py ...
+repo : ~/pinew  (v2.1.10)
+agent: ~/.pi/agent
+
+Plan:
+  (nothing to do)
+  untouched: models.json, auth.json, sessions/, and every file that is not listed above (your own extensions, prompts, skills)
+
+Everything is up to date; nothing to do.
+结论：已经是最新，什么都不用做。
+delegate-check: pi 1.8.0 · magpie/minimax-code/MiniMax-M3.1-Flash · real gateway · 3 rounds of (R: reads the log itself, D: told to use the helper) + 1 probe
+[1/7] round 1 · R (reads the log itself): 6 model requests, 12 s, cost $0.0042
+  main conversation carried into the follow-ups: 18.9k tokens
+  T1 correct · F1 correct · F1b correct · F2 correct (answered from what it had) · F3 correct (answered from what it had)
+[2/7] round 1 · D (told to use the helper): 8 model requests + 3 helper runs, 34 s, cost $0.0115
+  main conversation carried into the follow-ups: 1.9k tokens
+  T1 correct (helper: 2 requests, reply 686 chars) · F1 correct · F1b correct · F2 correct (delegated again) · F3 correct (delegated again)
+[3/7] round 2 · D (told to use the helper): 8 model requests + 3 helper runs, 53 s, cost $0.0163
+  main conversation carried into the follow-ups: 1.9k tokens
+  T1 correct (helper: 4 requests, reply 1007 chars) · F1 correct · F1b correct · F2 correct (delegated again) · F3 correct (delegated again)
+[4/7] round 2 · R (reads the log itself): 6 model requests, 11 s, cost $0.0041
+  main conversation carried into the follow-ups: 18.9k tokens
+  T1 correct · F1 correct · F1b correct · F2 correct (answered from what it had) · F3 correct (answered from what it had)
+[5/7] round 3 · R (reads the log itself): 6 model requests, 21 s, cost $0.0042
+  main conversation carried into the follow-ups: 18.8k tokens
+  T1 correct · F1 correct · F1b correct · F2 correct (answered from what it had) · F3 correct (answered from what it had)
+[6/7] round 3 · D (told to use the helper): 8 model requests + 2 helper runs, 42 s, cost $0.0104
+  main conversation carried into the follow-ups: 2.1k tokens
+  T1 correct (helper: 6 requests, reply 1461 chars) · F1 correct · F1b correct · F2 correct (read the file itself) · F3 correct (delegated again)
+[7/7] round 1 · P (probe: helper on, not mentioned): 2 model requests + 1 helper run, 19 s, cost $0.0022
+  T1 correct (helper: 7 requests, reply 785 chars)
+NUMBERS (pi 1.8.0 · magpie/minimax-code/MiniMax-M3.1-Flash · real gateway · n = 3 pairs, medians; lesson 8 for comparison: follow-up 0.204x, extra cost $0.00127, payback 6.3 follow-ups, MiniMax, FACTS I2-I3):
+  clean follow-up (one request, no tool), median: reading it yourself $0.00032 (n = 6) · helper $0.00005 (n = 6) → 0.17x
+  first question, median: reading it yourself $0.0029 · helper $0.0049 → the helper's extra cost $0.0020; paid back after 7.6 follow-ups
+  main conversation carried into the follow-ups, median: reading it yourself 18.9k tokens · helper 1.9k tokens
+  whole session of 5 prompts, median: reading it yourself $0.0042 · helper $0.0115 (2.75x)
+  details the first question did not ask for (F2, F3): reading it yourself: 6 correct · helper: 6 correct
+  what the model did when the helper's reply lacked the detail: delegated again 5, read the file itself 1
+  helper: 8 runs, 0 failed, reply median 852 chars (cap 6000, cut 0), usage counted in pi's totals in 3 of 3 sessions
+  probe (helper on, the model is not told to use it): it used the helper (1 run); first question answered correct; 2 requests, cost $0.0022
+VERDICT PARTIAL: for a detail the first reply lacked it delegated again in 5 of 6 cases instead of reading the file (lesson 8's costliest habit, FACTS I4); the first question's extra cost is paid back after 7.6 follow-ups (acceptance: at most 7 follow-ups)
+total: 44 model requests (not counting the helper's own), $0.0529
+结论：助手能用，但有 2 处没达到预期：问到助手没带回的细节时，有 5/6 次又派了一次助手而不是直接读文件（第 8 课里最费钱的习惯）；要 7.6 句追问才回本（验收线 7 句）。数字：追问每句约 0.17 倍的钱、约 7.6 句追问回本、主对话少背约 16.9k token（1.9k 对 18.9k）。**默认仍然关着**：它只在“要先通读一大堆材料、之后还要追问好几句、而且回传很短”时才划算；要用时 `/delegate on`，并明说“用 delegate 去读 …，只要结论”。读完要改那些文件时，主模型还得自己再读一遍。 没被要求时，它自己用了助手（n = 1，只测了“读一份大日志”这一种任务）。

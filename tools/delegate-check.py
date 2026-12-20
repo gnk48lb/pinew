@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-gateway check for the helper-agent tool `delegate` (pinew v2.1.10; the lesson-8 numbers it is compared with are FACTS section I, the acceptance it settles is ROADMAP v1.5.0).
+"""Real-gateway check for the helper-agent tool `delegate` (pinew v2.1.11; the lesson-8 numbers it is compared with are FACTS section I, the acceptance it settles is ROADMAP v1.5.0).
 
 The question: on YOUR model and gateway, does handing a big read to the helper work as designed, and when does it pay? The tool is off by default (FACTS I10: it only pays
 when you must read a lot AND then ask many follow-ups AND the reply stays short); this check measures the shipped version (reply cap, usage counted, files list) once
@@ -26,8 +26,9 @@ The rounds alternate (R then D, D then R, ...) on the SAME log per round, so a s
 told to use it) shows whether the model reaches for the helper by itself. Per answer: correct / unknown (it said it does not know) / wrong (a specific answer that is not in the
 log: made up). Per follow-up: the money and the main conversation's size, so the numbers can be set against lesson 8 (follow-up 0.204x, fixed cost $0.00127, payback 6.3 follow-ups).
 
-Cost and time (ESTIMATE from lesson 8, FACTS I header: MiniMax, 28 runs, $0.1758, 14.0 minutes, about $0.006 and 30 s a run; this tool has not yet been measured on the real
-gateway): 7 pi runs with 5 prompts each, 40-70 small model requests, about $0.03-0.05 and 3-6 minutes on a cheap model such as MiniMax-M3.1-Flash; a dearer or slower model scales it.
+Cost and time (MEASURED once on the real gateway, 2026-12-20: pi 1.8.0 · magpie/minimax-code/MiniMax-M3.1-Flash, n = 1 run of this tool, FACTS I13): $0.0529 and 192 s of session time
+(3.2 minutes) for the default 7 sessions of 5 prompts, 44 model requests not counting the helper's own. The estimate made before that from lesson 8 (FACTS I header: MiniMax, 28 runs,
+$0.1758, 14.0 minutes) was $0.03-0.05 and 3-6 minutes: right on the time, a little low on the money. A dearer or slower model scales it.
 
 Verdicts (exit code 0 only for PASS, 1 for anything else, 2 when it could not start):
   PASS          the helper ran every time, its usage is in pi's totals, the first question was answered right after the helper, nothing was made up, a follow-up costs <= 0.25x of
@@ -406,7 +407,7 @@ def conclusion(r, probe):
     tail_probe = ""
     if probe and not probe["broken"]:
         used = bool(probe["turns"]["T1"]["helper"])
-        tail_probe = " 没被要求时，它%s（n = 1，只测了“读一份大日志”这一种任务）。" % ("自己用了助手" if used else "没有去用助手，自己读了（所以开着它也不会自动变省，要你明说“用 delegate”）")
+        tail_probe = "没被要求时，它%s（n = 1，只测了“读一份大日志”这一种任务）。" % ("自己用了助手" if used else "没有去用助手，自己读了（所以开着它也不会自动变省，要你明说“用 delegate”）")
     if verdict == "INCONCLUSIVE":
         return "没测出来（%s）：把输出贴给我。" % r["zh"]
     if verdict == "FAIL":
@@ -416,6 +417,8 @@ def conclusion(r, probe):
         nums = "追问每句约 %.2f 倍的钱、%s、主对话少背约 %s token（%s 对 %s）" % (
             n["ratio"], payback_zh(n["payback"]), tok((n["carried_r"] or 0) - (n["carried_d"] or 0)), tok(n["carried_d"]), tok(n["carried_r"]))
     use = "**默认仍然关着**：它只在“要先通读一大堆材料、之后还要追问好几句、而且回传很短”时才划算；要用时 `/delegate on`，并明说“用 delegate 去读 …，只要结论”。读完要改那些文件时，主模型还得自己再读一遍。"
+    if any(p[0] == "again" for p in problems):
+        use += "问到细节时明说“直接读那个文件（或 grep），别再派助手”。"
     if verdict == "PASS":
         return "子代理在你的模型和网关上按设计工作（n = %d 对）：助手真被拉起、交回短答案、花费算进了合计、没有编造；%s。%s%s" % (n["pairs"], nums, use, tail_probe)
     return "助手能用，但有 %d 处没达到预期：%s。%s%s" % (len(problems), "；".join(p[2] for p in problems), ("数字：" + nums + "。") if nums else "", use + tail_probe)
@@ -470,8 +473,9 @@ def number_lines(n):
 
 DRY = ("(--dry-run) would make a throw-away agent dir (links to your models.json / auth.json plus its own settings.json), install this checkout of pinew into it, write one fake build log of about "
        "47 KB per round into a toy project under /tmp, and run pi %d times (%d sessions that read the log themselves, %d that hand the reading to the helper, alternating, plus 1 probe), "
-       "five prompts in a row each. ESTIMATE, not measured with this tool yet: lesson 8 (FACTS I header: MiniMax, 28 runs, $0.1758, 14.0 minutes) gives about $0.006 and 30 s a run, so about "
-       "$0.03-0.05 and 3-6 minutes; a dearer or slower model scales it. Nothing was sent.")
+       "five prompts in a row each. Cost and time, measured once on the real gateway (2026-12-20, pi 1.8.0 · magpie/minimax-code/MiniMax-M3.1-Flash, n = 1 run of this tool, FACTS I13): "
+       "$0.0529 and 192 s of session time (3.2 minutes); the estimate made before from lesson 8 (28 runs, $0.1758, 14.0 minutes) was $0.03-0.05 and 3-6 minutes. A dearer or slower model "
+       "scales it. Nothing was sent.")
 
 
 def main(argv=None):
@@ -509,7 +513,7 @@ def main(argv=None):
         ver, key, a.rounds, "" if a.rounds == 1 else "s", "no probe" if a.no_probe else "1 probe"))
     if a.dry_run:
         say(DRY % (runs, a.rounds, a.rounds))
-        say("结论：这是 --dry-run，什么都没发；去掉 --dry-run 才会真跑（估算，还没在真网关上量过：约 3–5 美分、3–6 分钟；依据第 8 课的 28 次运行 $0.1758、14 分钟；换更贵或更慢的模型会按比例变）。")
+        say("结论：这是 --dry-run，什么都没发；去掉 --dry-run 才会真跑（在真网关上量过一次：$0.0529、各会话用时加起来 192 秒，pi 1.8.0 · MiniMax-M3.1-Flash，FACTS I13；换更贵或更慢的模型会按比例变）。")
         return 0
     tmp, work = Path(tempfile.mkdtemp(prefix="pinew-delegate-check-")), Path(tempfile.mkdtemp(prefix="pinew-delegate-work-"))
     os.chmod(tmp, 0o700)

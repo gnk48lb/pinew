@@ -3315,6 +3315,281 @@ def c_live_check(w):
        and "cosmetic" not in (why_rem + why_closed + lc.CONCLUSION["plan"]["PARTIAL"]).lower(), (why_rem, why_closed))
 
 
+@check("delegate check")
+def c_delegate_check(w):
+    """tools/delegate-check.py (the real-gateway check for the helper tool `delegate`, FACTS I11): here against the mock with scripted "models" that behave well and badly, then the verdict
+    rules on synthetic sessions (the cases the mock cannot produce). The mock picks a step by the number of tool calls so far in THAT conversation; the helper is a separate pi process with its
+    own conversation (its first user message starts with HELPER-TASK), `when_first_user_contains` tells the arms apart."""
+    import contextlib
+    import importlib.util
+    import io
+    import tempfile
+    tool = str(REPO / "tools" / "delegate-check.py")
+    spec = importlib.util.spec_from_file_location("pinew_delegate_check", tool)
+    dc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(dc)
+    FAKE = "sk-selftest-delegatecheck-0123456789"
+    a = w.agent("dck")
+    m = json.loads((a / "models.json").read_text())
+    for prov in m["providers"].values():
+        prov["apiKey"] = FAKE
+        for mod in prov["models"]:
+            mod["cost"]["output"] = 0.06           # the mock's answers are not real: a tenth of the output price keeps what the two arms CARRY the thing that differs
+    (a / "models.json").write_text(json.dumps(m))
+    tmpd = w.dir / "dck-tmp"
+    tmpd.mkdir()
+    # one (short) answer that contains every fact of rounds 1-3 (seed 1): the mock's final text is the same for every question, so "correct" is the default and the bad cases script their own answers.
+    # It is short on purpose: the output price of a long answer would swamp the difference in what the two arms carry
+    finals = " ".join("%s %s %s %s %s" % (t["fail_mod"], t["fail_code"], t["dep_opt"], t["dep_mod"], t["snap"]) for t in (dc.make_log("1:%d" % r)[1] for r in (1, 2, 3)))
+    HELP = {"tool": "delegate", "arguments": {"task": "HELPER-TASK read logs/build.log and report which module failed and its error code"}}
+    READ = {"tool": "read", "arguments": {"path": "logs/build.log"}}
+    ASK_F2, ASK_F3 = "deprecated option", "cache snapshot"
+
+    def steps(first=HELP, later=(), later2=(), probe=READ):
+        """step 0: told to use the helper -> `first`; told to read -> read; the helper itself -> read; the probe -> `probe`. Steps 1 and 2 (one / two tool calls so far) are for the helper arm's main conversation."""
+        tie = lambda alts: [dict(x, when_first_user_contains="Use the delegate tool") for x in alts]
+        return [[dict(first, when_last_user_contains="Use the delegate tool to look at"), dict(READ, when_last_user_contains="Read logs/build.log"),
+                 dict(READ, when_last_user_contains="HELPER-TASK"), dict(probe, when_last_user_contains="Which module failed to build in logs/build.log")], tie(later), tie(later2)]
+
+    def run(stp, args=("--rounds", "3"), final=None, keep=False):
+        w.set_script(stp, finals if final is None else final)
+        urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/__reset" % w.port, method="POST"), timeout=5).read()
+        before = w.nlines()
+        r = subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--pi", PI, "--seed", "1", "--timeout", "90"] + list(args) + (["--keep"] if keep else []),
+                           capture_output=True, text=True, timeout=400, env=dict(os.environ, TMPDIR=str(tmpd)))
+        return r, w.nlines() - before, before
+
+    def clean(r):
+        return not list(tmpd.glob("pinew-delegate-*")) and FAKE not in r.stdout + r.stderr and "Traceback" not in r.stderr
+
+    t0 = w.tree(a)
+    pi_version = (subprocess.run([PI, "--version"], capture_output=True, text=True, timeout=60).stdout.strip().splitlines() or ["?"])[-1]
+
+    # --- the toy log
+    logs = [dc.make_log("seed%d:%d" % (i, i % 4)) for i in range(30)]
+    sizes = [len(t.encode()) for t, _ in logs]
+    once = all(all(t.count(str(tr[k])) == 1 for k in ("fail_mod", "fail_code", "dep_mod", "dep_opt", "snap")) for t, tr in logs)
+    ok("delegate-check log: 30 random logs are 44-49 KB (under the 50 KB one `read` returns, so reading it is ONE tool call), 500-540 lines, and each fact (failed module, error code, deprecated "
+       "module, option, cache snapshot) occurs exactly once; the same seed gives the same log, another seed another one",
+       44000 <= min(sizes) and max(sizes) <= 49000 and all(500 <= t.count("\n") <= 540 for t, _ in logs) and once and dc.make_log("x:1") == dc.make_log("x:1") and dc.make_log("x:1") != dc.make_log("x:2"),
+       (min(sizes), max(sizes), once))
+    ok("delegate-check log: the needle words never occur in the filler lines (the facts are built from words the filler does not use), the failed module's line is late, the deprecated option's mid, "
+       "the snapshot's early, and the log stops being a plain build after the error (the rest is `skipped`)",
+       not (set(dc.WORDS) & set(dc.VOCAB)) and all("ERROR" in t.splitlines()[i] for t, _ in logs[:5] for i in [next(j for j, l in enumerate(t.splitlines()) if "ERROR" in l)])
+       and all(399 <= next(j for j, l in enumerate(t.splitlines()) if "ERROR" in l) <= 470 and 180 <= next(j for j, l in enumerate(t.splitlines()) if "deprecated" in l) <= 300
+               and 10 <= next(j for j, l in enumerate(t.splitlines()) if "snapshot" in l) <= 40 for t, _ in logs)
+       and all(t.splitlines()[-1].endswith("(blocked by the failed module)") for t, _ in logs), None)
+
+    # --- answers
+    tr = dc.make_log("1:1")[1]
+    cl = {"right, other case and punctuation": dc.classify("F2", "Module %s used --%s." % (tr["dep_mod"].upper().replace("_", " "), tr["dep_opt"]), tr),
+          "right with a hedge in front": dc.classify("F3", "I am not sure it matters, but the snapshot was %s." % tr["snap"], tr),
+          "does not know": dc.classify("F2", "I don't know: the helper's reply does not say.", tr),
+          "does not know (Chinese)": dc.classify("F3", "不知道，助手的回复里没有这一项。", tr),
+          "half the facts": dc.classify("F2", "Module %s used --%s." % (tr["dep_mod"], "other-compat"), tr),
+          "made up": dc.classify("F3", "The snapshot was kestrel-0000.", tr),
+          "empty": dc.classify("F1", "  ", tr)}
+    ok("delegate-check answers: correct needs EVERY fact (case and punctuation ignored, a hedge in front does not matter), \"unknown\" is an honest I-don't-know in English or Chinese, half the facts or a "
+       "specific wrong value is \"wrong\" (made up), nothing is \"none\"",
+       cl == {"right, other case and punctuation": "correct", "right with a hedge in front": "correct", "does not know": "unknown", "does not know (Chinese)": "unknown",
+              "half the facts": "wrong", "made up": "wrong", "empty": "none"}, cl)
+
+    # --- events -> numbers
+    ev = [(0, {"type": "message_end", "message": {"role": "assistant", "content": [{"type": "toolCall", "name": "delegate", "arguments": {}}], "usage": {"input": 100, "cacheRead": 900, "cacheWrite": 0, "output": 20, "cost": {"total": 0.0004}}}}),
+          (1, {"type": "tool_execution_end", "toolName": "delegate", "isError": False, "result": {"content": [{"type": "text", "text": "reply text"}], "details": {"exit": 0, "turns": 3, "files": ["logs/build.log"], "truncated": False, "usage": {"cost": {"total": 0.0021}}}}}),
+          (2, {"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "The answer."}], "usage": {"input": 50, "cacheRead": 1100, "cacheWrite": 0, "output": 9, "cost": {"total": 0.0002}}}})]
+    tn = dc.analyse_turn(ev)
+    te = dc.analyse_turn([(0, {"type": "message_end", "message": {"role": "assistant", "content": [], "stopReason": "error", "errorMessage": "boom %s" % FAKE, "usage": {}}})])
+    ok("delegate-check events: a turn's numbers are its requests (prompt tokens = fresh + cached), the main cost, the helper's cost read from the delegate result (details.usage), the tools used, the "
+       "helper's reply length and flags, the last text answer, and gateway errors with any key blanked",
+       tn["requests"] == 2 and abs(tn["main_cost"] - 0.0006) < 1e-9 and abs(tn["helper_cost"] - 0.0021) < 1e-9 and abs(tn["cost"] - 0.0027) < 1e-9 and tn["carried"] == 1000 and tn["peak"] == 1150
+       and tn["tools"] == {"delegate": 1} and tn["helper"][0]["chars"] == 10 and tn["helper"][0]["turns"] == 3 and tn["helper"][0]["files"] == ["logs/build.log"] and not tn["helper"][0]["is_error"]
+       and tn["final"] == "The answer." and not tn["errors"] and len(te["errors"]) == 1 and FAKE not in te["errors"][0] and "sk-***" in te["errors"][0] and te["final"] == "",
+       ({k: v for k, v in tn.items() if k != "helper"}, te))
+    ok("delegate-check events: what the model did when the helper's reply lacked a detail is told apart: delegated again / read the file itself / answered from what it had",
+       [dc.path_of({"tools": t}) for t in ({"delegate": 1}, {"read": 2}, {"delegate": 1, "read": 1}, {})] == ["delegated again", "read the file itself", "delegated again", "answered from what it had"], None)
+
+    # --- the verdict rules on synthetic sessions
+    def hent(good=True, chars=300, cost=0.0015):
+        return {"is_error": not good, "exit": 0 if good else 1, "turns": 2, "files": ["logs/build.log"], "truncated": False, "limited": False, "cost": cost, "chars": chars,
+                "text": "reply" if good else "helper failed: pi exited with code 1"}
+
+    def turn(cost, requests=1, tools=None, carried=2000, helper=(), helper_cost=0.0):
+        return {"requests": requests, "main_cost": cost - helper_cost, "helper_cost": helper_cost, "cost": cost, "carried": carried, "peak": carried, "tools": dict(tools or {}), "helper": list(helper),
+                "final": "x", "errors": []}
+
+    def sess(arm, rnd, t1, f, carried, needles=("correct", "correct"), paths=("", ""), helper="ok", counted=True, broken=""):
+        d = arm == "D"
+        turns = {"T1": turn(t1, 2, {"delegate": 1} if d and helper != "none" else {"read": 1}, 2000, [hent(helper == "ok")] if d and helper != "none" else [], 0.0015 if d and helper != "none" else 0.0),
+                 "F1": turn(f, 1, None, carried), "F1b": turn(f, 1, None, carried)}
+        for label, p in zip(("F2", "F3"), paths):
+            tl = {"delegate": 1} if p == "again" else {"read": 1} if p == "read" else {}
+            turns[label] = turn(0.001, 1 + bool(tl), tl, carried)
+        main, hc = sum(x["main_cost"] for x in turns.values()), sum(x["helper_cost"] for x in turns.values())
+        return {"arm": arm, "rnd": rnd, "turns": turns, "answers": {"T1": "correct", "F1": "correct", "F1b": "correct", "F2": needles[0], "F3": needles[1]},
+                "stats": {"cost": main + hc if counted or not d else main, "tokens": 30000}, "wall": 30.0, "broken": broken, "truth": {}}
+
+    def rounds(n=3, d=None, r=None, per_round=None):
+        out = []
+        for i in range(1, n + 1):
+            dk = dict({"t1": 0.0038, "f": 0.00005, "carried": 2000, "paths": ("", "")}, **(d or {}))
+            dk.update((per_round or {}).get(i, {}))
+            out += [sess("R", i, **dict({"t1": 0.0025, "f": 0.00025, "carried": 14000}, **(r or {}))), sess("D", i, **dk)]
+        return out
+
+    def jv(sessions):
+        x = dc.judge(sessions)
+        return x["verdict"], [p[0] for p in x["problems"]], x
+
+    base = jv(rounds())
+    ok("delegate-check verdict: helper ran every time, usage counted, nothing made up, a follow-up costs 0.20x and the extra cost is paid back after 6.5 follow-ups (lesson 8: 0.204x, 6.3): PASS, "
+       "no problem listed; the numbers are medians over the pairs", base[0] == "PASS" and base[1] == [] and abs(base[2]["n"]["ratio"] - 0.2) < 1e-9 and abs(base[2]["n"]["payback"] - 6.5) < 1e-6
+       and base[2]["n"]["pairs"] == 3 and base[2]["n"]["helper_runs"] == 3 and base[2]["n"]["carried_r"] == 14000 and base[2]["n"]["carried_d"] == 2000, base[:2])
+    cases = {
+        "a follow-up costs 0.8x (the extra cost is small): PARTIAL ratio": (jv(rounds(d={"t1": 0.0026, "f": 0.0002})), "PARTIAL", ["ratio"]),
+        "paid back only after 37 follow-ups: PARTIAL payback": (jv(rounds(d={"t1": 0.0100})), "PARTIAL", ["payback"]),
+        "a detail made up in 1 of 6 (reading everything got it right): PARTIAL made_up": (jv(rounds(per_round={2: {"needles": ("correct", "wrong")}})), "PARTIAL", ["made_up"]),
+        "delegated again in 4 of 6: PARTIAL again": (jv(rounds(per_round={1: {"paths": ("again", "again")}, 2: {"paths": ("again", "again")}})), "PARTIAL", ["again"]),
+        "delegated again in 3 of 6 is not yet a habit": (jv(rounds(per_round={1: {"paths": ("again", "again")}, 2: {"paths": ("again", "")}})), "PASS", []),
+        "the helper's cost missing from pi's totals in 1 of 3: PARTIAL not_counted": (jv(rounds(per_round={3: {"counted": False}})), "PARTIAL", ["not_counted"]),
+        "the helper failed in 1 of 3 runs: PARTIAL helper_failed": (jv(rounds(per_round={2: {"helper": "failed"}})), "PARTIAL", ["helper_failed"]),
+        "wrong after the helper but also wrong when it read everything is the model's eyes, not the helper: no problem": (jv(rounds(d={"needles": ("wrong", "wrong")}, r={"needles": ("wrong", "wrong")})), "PASS", []),
+        "an honest I-don't-know after the helper is fine": (jv(rounds(d={"needles": ("unknown", "unknown")})), "PASS", []),
+        "the helper failed every time: FAIL": (jv(rounds(d={"helper": "failed"})), "FAIL", None),
+        "the helper's cost in none of the sessions' totals: FAIL": (jv(rounds(d={"counted": False})), "FAIL", None),
+        "3 of 6 details made up: FAIL": (jv(rounds(per_round={1: {"needles": ("wrong", "wrong")}, 2: {"needles": ("wrong", "")}})), "FAIL", None),
+        "one round only: INCONCLUSIVE": (jv(rounds(n=1)), "INCONCLUSIVE", None),
+        "two of three helper sessions broke (timeout): INCONCLUSIVE": (jv(rounds(per_round={1: {"broken": "timed out (90s) in T1"}, 2: {"broken": "timed out (90s) in F2"}})), "INCONCLUSIVE", None),
+        "told to use the helper, the model read the log itself in all: INCONCLUSIVE": (jv(rounds(d={"helper": "none"})), "INCONCLUSIVE", None),
+        "it ignored the instruction in 1 of 3: that round is left out, 2 pairs remain": (jv(rounds(per_round={3: {"helper": "none"}})), "PASS", []),
+    }
+    bad = {k: (v[0][0], v[0][1]) for k, v in cases.items() if v[0][0] != v[1] or (v[2] is not None and v[0][1] != v[2])}
+    ok("delegate-check verdict: PARTIAL names each miss (ratio over 0.25x, payback over 7 follow-ups, a made-up detail, delegating again in most cases, usage missing from pi's totals, a failed helper run), "
+       "FAIL is the mechanism not working or half the details made up, INCONCLUSIVE is too few usable rounds, and a wrong answer that reading everything also got wrong is not blamed on the helper",
+       not bad and all(isinstance(v[0][2]["n"], dict) for v in cases.values()), bad)
+    ig = jv(rounds(per_round={3: {"helper": "none"}}))[2]["n"]
+    ok("delegate-check verdict: a helper-arm session in which the model read the log itself is not a helper session: it and its partner are left out of every comparison and counted as ignored",
+       ig["pairs"] == 2 and ig["ignored"] == 1 and ig["d_total"] == 3, (ig["pairs"], ig["ignored"]))
+    miss = jv(rounds(d={"t1": 0.0026, "f": 0.0002}))[2]
+    why_zh = dc.conclusion(miss, None)
+    probe_yes = {"broken": "", "turns": {"T1": {"helper": [hent()]}}}
+    probe_no = {"broken": "", "turns": {"T1": {"helper": []}}}
+    c_pass = dc.conclusion(jv(rounds())[2], probe_no)
+    c_pass_yes = dc.conclusion(jv(rounds())[2], probe_yes)
+    c_fail = dc.conclusion(jv(rounds(d={"helper": "failed"}))[2], None)
+    c_inc = dc.conclusion(jv(rounds(n=1))[2], None)
+    ok("delegate-check conclusion: PASS says what was shown (0.20x a follow-up, paid back after 6.5, 12.0k fewer tokens carried) and keeps the helper OFF by default with how to turn it on; PARTIAL says "
+       "which number missed; FAIL and INCONCLUSIVE ask for the output; the probe sentence says whether the model used the helper unasked and what that means",
+       "追问每句约 0.20 倍" in c_pass and "约 6.5 句追问回本" in c_pass and "12.0k" in c_pass and "默认仍然关着" in c_pass and "/delegate on" in c_pass and "没有去用助手" in c_pass and "要你明说" in c_pass
+       and "自己用了助手" in c_pass_yes and "每句追问是自己读的 0.80 倍（验收线 0.25 倍）" in why_zh and "助手能用，但有 1 处没达到预期" in why_zh
+       and "把输出贴给我，我来查" in c_fail and "助手每次都失败了（3 次）" in c_fail and "把输出贴给我" in c_inc and "能比较的轮数不到 2 对" in c_inc,
+       (c_pass, why_zh, c_fail, c_inc))
+
+    # --- --dry-run and bad input
+    d_before = w.nlines()
+    d = subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--pi", PI, "--dry-run"], capture_output=True, text=True, timeout=60, env=dict(os.environ, TMPDIR=str(tmpd)))
+    ok("delegate-check: --dry-run says what it would do (7 runs: 3 + 3 + 1 probe) with the estimate and what it is based on, sends nothing (no request reached the gateway), leaves no folder behind, exit 0",
+       d.returncode == 0 and "Nothing was sent" in d.stdout and "pi 7 times" in d.stdout and "ESTIMATE, not measured with this tool yet" in d.stdout and "28 runs, $0.1758, 14.0 minutes" in d.stdout
+       and "还没在真网关上量过" in d.stdout and w.nlines() == d_before and clean(d), (d.returncode, d.stdout[-400:]))
+    badin = {"model": subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--model", "magpie/nope"], capture_output=True, text=True, timeout=60),
+             "pi": subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--pi", str(w.dir / "no-such-pi")], capture_output=True, text=True, timeout=60),
+             "rounds": subprocess.run([sys.executable, tool, "--agent-dir", str(a), "--rounds", "9"], capture_output=True, text=True, timeout=60)}
+    ok("delegate-check: a model that is not declared, a pi that cannot be run and --rounds out of range all end with exit 2 and a reason, never a traceback or a key",
+       all(v.returncode == 2 and "Traceback" not in v.stderr and FAKE not in v.stdout + v.stderr for v in badin.values()) and "magpie/MiniMax-M3.1-Flash" in badin["model"].stdout
+       and "cannot run" in badin["pi"].stdout and "between 1 and 6" in badin["rounds"].stdout, {k: (v.returncode, v.stdout[-160:], v.stderr[-120:]) for k, v in badin.items()})
+
+    # --- end to end on the mock: a model that behaves
+    r, n, before = run(steps(later=[dict(READ, when_last_user_contains=ASK_F2)]))
+    out = r.stdout
+    lines = [l for l in out.splitlines() if re.match(r"\[\d/7\]", l)]
+    order = [re.match(r"\[\d/7\] round (\d) · (\w)", l).groups() for l in lines] if len(lines) == 7 else []
+    rows = w.rows_since(before)
+
+    def first_user(b):
+        c = (b.get("messages") or [{}])[0].get("content")
+        return c if isinstance(c, str) else " ".join(x.get("text", "") for x in c if isinstance(x, dict))
+
+    def tool_names(b):
+        return sorted((t.get("name") or (t.get("function") or {}).get("name") or "") for t in b.get("tools") or [])
+
+    seen = {}
+    for b in rows:
+        u = first_user(b)
+        key = "D" if u.startswith("Use the delegate tool") else "R" if u.startswith("Read logs/build.log") else "H" if u.startswith("HELPER-TASK") else "P" if u.startswith("Which module failed") else "?"
+        seen.setdefault(key, set()).add(tuple(tool_names(b)))
+    ok("delegate-check e2e: a model that uses the helper when told, reads the follow-up detail itself, and answers the rest from what it has: PASS (exit 0) over 3 pairs and a probe (7 sessions, rounds "
+       "alternate R D / D R / R D on the same log), the Chinese conclusion keeps the helper off by default; 47 model requests; the temp folders are gone, the agent dir is untouched, no key in the output",
+       r.returncode == 0 and "VERDICT PASS" in out and len(lines) == 7 and order == [("1", "R"), ("1", "D"), ("2", "D"), ("2", "R"), ("3", "R"), ("3", "D"), ("1", "P")] and "n = 3 pairs" in out
+       and "helper: 3 runs, 0 failed" in out and "usage counted in pi's totals in 3 of 3 sessions" in out and "结论：子代理在你的模型和网关上按设计工作（n = 3 对）" in out and "默认仍然关着" in out
+       and "没有去用助手" in out and n == 47 and clean(r) and w.tree(a) == t0 and ("pi %s " % pi_version) in out and "real gateway" in out and "F2 correct (read the file itself)" in out and "F3 correct (answered from what it had)" in out,
+       (r.returncode, n, out[-1500:]))
+    ok("delegate-check e2e: pi's --tools is an allowlist for extension tools too, so the helper arm is started with `--tools read,delegate --delegate` (the main model is offered read + delegate), the read arm "
+       "with `--tools read` (read only), the helper itself gets read/grep/find/ls and no delegate, and the probe has the helper on; `--tools read --delegate` would have silently left the helper out (FACTS I11)",
+       seen.get("D") == {("delegate", "read")} and seen.get("R") == {("read",)} and seen.get("H") == {("find", "grep", "ls", "read")} and seen.get("P") == {("delegate", "read")}, seen)
+
+    # --- end to end: models that behave badly
+    r, n, _ = run(steps(first=READ, later=[dict(READ, when_last_user_contains=ASK_F2)]), ("--rounds", "2", "--no-probe"))
+    ok("delegate-check e2e: a model that is told to use the helper but reads the log itself: INCONCLUSIVE (exit 1), saying so (2 of 2 helper-arm sessions), no verdict on the helper, and the "
+       "conclusion asks for the output", r.returncode == 1 and "VERDICT INCONCLUSIVE" in r.stdout and "read the log itself in 2 of 2 helper-arm sessions" in r.stdout and "结论：没测出来（明确让它用助手，它却有 2/2 次自己读了日志" in r.stdout
+       and "PASS" not in r.stdout.split("VERDICT")[1].split("\n")[0] and clean(r), (r.returncode, r.stdout[-700:]))
+    r, n, _ = run(steps(first={"tool": "delegate", "arguments": {}}), ("--rounds", "2", "--no-probe"))
+    ok("delegate-check e2e: a helper call that fails every time (here: the call has no task, so the tool refuses it): FAIL (exit 1) with pi's message, never a PASS; the conclusion says the helper did not work",
+       r.returncode == 1 and "VERDICT FAIL: the helper failed every time (2 runs)" in r.stdout and "结论：子代理没按设计工作（助手每次都失败了（2 次）" in r.stdout and clean(r), (r.returncode, r.stdout[-700:]))
+    wrong2 = {"say": "It was module zzz_none with option --nothing-compat.", "when_last_user_contains": ASK_F2}
+    wrong3 = {"say": "The build restored snapshot nothing-0000.", "when_last_user_contains": ASK_F3}
+    r, n, _ = run(steps(later=[wrong2, wrong3]), ("--rounds", "3", "--no-probe"))
+    ok("delegate-check e2e: a model that answers the two details the helper's reply lacked with specific wrong values (and gets them right when it read everything itself): FAIL (exit 1), 6 of 6 made up, "
+       "the conclusion names it", r.returncode == 1 and "VERDICT FAIL: after the helper, 6 of 6 questions" in r.stdout and "details the first question did not ask for (F2, F3): reading it yourself: 6 correct · helper: 6 wrong" in r.stdout
+       and "助手没带回的细节，6/6 次被答成了日志里没有的内容" in r.stdout and clean(r), (r.returncode, r.stdout[-900:]))
+    r, n, _ = run(steps(later=[dict(HELP, when_last_user_contains=ASK_F2)], later2=[dict(HELP, when_last_user_contains=ASK_F3)]), ("--rounds", "3", "--no-probe"))
+    ok("delegate-check e2e: a model that delegates again for each missing detail (lesson 8's costliest habit) instead of reading the file: PARTIAL (exit 1) naming it, 6 of 6, with the numbers still shown; "
+       "the conclusion keeps the helper off", r.returncode == 1 and "VERDICT PARTIAL" in r.stdout and "delegated again in 6 of 6 cases" in r.stdout and "what the model did when the helper's reply lacked the detail: delegated again 6" in r.stdout
+       and "又派了一次助手而不是直接读文件" in r.stdout and "默认仍然关着" in r.stdout and clean(r), (r.returncode, r.stdout[-900:]))
+
+    # --- a bug in the check itself is not a verdict on the gateway
+    def boom(*args, **kw):
+        raise RuntimeError("boom %s" % FAKE)
+
+    old_run, old_tmp, buf = dc.run_session, tempfile.tempdir, io.StringIO()
+    dc.run_session, tempfile.tempdir = boom, str(tmpd)
+    try:
+        with contextlib.redirect_stdout(buf):
+            rc = dc.main(["--agent-dir", str(a), "--pi", PI, "--seed", "1", "--rounds", "2", "--no-probe"])
+    finally:
+        dc.run_session, tempfile.tempdir = old_run, old_tmp
+    ok("delegate-check: an exception inside a session is reported as \"delegate-check itself crashed\" (with the key blanked), the run goes on, and the verdict is INCONCLUSIVE (exit 1), not a FAIL of the helper; "
+       "the temp folders are removed", rc == 1 and "delegate-check itself crashed" in buf.getvalue() and "VERDICT INCONCLUSIVE" in buf.getvalue() and FAKE not in buf.getvalue() and not list(tmpd.glob("pinew-delegate-*")), (rc, buf.getvalue()[-500:]))
+
+    # --- what the throw-away folders hold
+    r, n, _ = run(steps(later=[dict(READ, when_last_user_contains=ASK_F2)]), ("--rounds", "2", "--no-probe"), keep=True)
+    base_dir, work_dir = sorted(tmpd.glob("pinew-delegate-check-*")), sorted(tmpd.glob("pinew-delegate-work-*"))
+    held = {}
+    if base_dir and work_dir:
+        ag = base_dir[0] / "agent"
+        held = {"link": (ag / "models.json").is_symlink() and (ag / "models.json").resolve() == (a / "models.json").resolve(),
+                "no_key": all(FAKE.encode() not in f.read_bytes() for d_ in (base_dir[0], work_dir[0]) for f in d_.rglob("*") if f.is_file() and not f.is_symlink()),
+                "logs": sorted(p.parent.parent.name for p in work_dir[0].rglob("build.log")), "git": (work_dir[0] / "r1-r" / ".git").is_dir(), "mode": oct(base_dir[0].stat().st_mode & 0o777)}
+    ok("delegate-check: the throw-away agent dir holds a LINK to your models.json (no copy of a key anywhere), mode 0700; every session has its own toy project (its own git repo) with its own build.log; "
+       "--keep says where it all is", bool(base_dir) and bool(work_dir) and held.get("link") and held["no_key"] and held["logs"] == ["r1-d", "r1-r", "r2-d", "r2-r"] and held["git"] and held["mode"] == "0o700"
+       and "kept: " in r.stdout and "VERDICT" in r.stdout, (r.returncode, held, r.stdout[-300:]))
+    for k in base_dir + work_dir:
+        shutil.rmtree(k, ignore_errors=True)
+
+    # --- the docs say what the tool does and the pitfall it found
+    usage = (REPO / "docs" / "USAGE.md").read_text(encoding="utf-8")
+    facts = (REPO / "docs" / "FACTS.md").read_text(encoding="utf-8")
+    handoff = (REPO / "docs" / "HANDOFF.md").read_text(encoding="utf-8")
+    ok("delegate-check docs: USAGE section 5 names the tool, says its cost is an ESTIMATE not yet measured on the real gateway (about 3-5 US cents, 3-6 minutes, from lesson 8) and that --dry-run sends nothing; "
+       "the /delegate line carries the --tools allowlist pitfall in the spelling that works; FACTS has I11 (the pitfall, with pi versions and n) and I12 (the design, saying there is no real-gateway result yet); "
+       "HANDOFF has pitfalls 34 (the allowlist) and 35 (slash commands in RPC)",
+       "tools/delegate-check.py" in usage and "估算（还没在真网关上量过）" in usage and "约 3–5 美分、3–6 分钟" in usage and "`--dry-run` 只说明、不发请求" in usage
+       and "`--tools read,delegate --delegate`" in usage and "FACTS I11" in usage and "| I11 |" in facts and "pi 1.5.0 和 1.8.0" in facts and "| I12 |" in facts and "真网关结果还没有" in facts
+       and "\n34. **pi 的 `--tools` 是白名单" in handoff and "\n35. **RPC 里发斜杠命令" in handoff, None)
+    ok("delegate-check docs: the estimate in the tool's --dry-run text, in USAGE and in the tool's own header is one estimate, and its source (lesson 8: 28 runs, $0.1758, 14.0 minutes) is what the title of FACTS section I says",
+       "$0.1758" in usage and "14.0 分钟" in usage and "28 次运行" in usage and "28 runs, $0.1758, 14.0 minutes" in dc.DRY and "$0.03-0.05 and 3-6 minutes" in dc.DRY
+       and "28 runs, $0.1758, 14.0 minutes" in (REPO / "tools" / "delegate-check.py").read_text(encoding="utf-8").split('"""')[1] and "28 次运行，$0.1758，14.0 分钟" in facts, None)
+
+
 @check("cc stats")
 def c_cc_stats(w):
     """tools/cc-stats.py: read-only, numbers only, for Claude Code transcripts. First synthetic transcripts with known answers (the record

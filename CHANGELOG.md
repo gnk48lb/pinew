@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.1.9] - 2026-12-20
+
+A real-gateway check for the helper agent (`delegate`, off by default). Tools, documentation and tests only: the payload (config, extensions, prompts, skills) is byte-identical to v2.1.8, so the default request prefix: +0 tokens/request, and nothing the model reads is different. Payload fingerprint unchanged: 394d1014c31d (config 99b0668d20e3, extensions ce615c32daf5, prompts 5a7549dc9ce4, skills cbb9b55cfe0b).
+
+Added
+- `tools/delegate-check.py`: on YOUR model and gateway, does handing a big read to the helper work as designed, and when does it pay? The same fake build log (about 47 KB, about 12k tokens, three facts that occur once) per round; one arm reads it itself, the other is told to use the helper; alternating rounds (R D, D R, R D) plus one probe where the helper is on but the model is not told to use it. Each session asks five things in one conversation (which module failed; two clean follow-ups; two details the first question never asked for). It reports per answer correct / unknown / wrong, per follow-up the cost and what the main conversation carries, whether the helper's cost is in pi's totals, and what the model did when the helper's reply lacked a detail (read the file, delegated again, answered from what it had). Verdicts follow the v1.5.0 acceptance written down before any real run (a follow-up costs at most 0.25x of reading it yourself, the extra cost of the first question is paid back within 7 follow-ups) plus: the helper ran, its usage is counted, nothing was made up. Temp folders in /tmp hold only links to your models.json / auth.json (no key is copied) and are removed afterwards; `--dry-run` sends nothing. Cost and time are an ESTIMATE from lesson 8 (about $0.03-0.05, 3-6 minutes, MiniMax); it has not been measured with this tool on the real gateway yet.
+- `docs/USAGE.md` section 5: a paragraph for the new check, and the note that pi's `--tools` allowlist also blocks extension tools (`--tools read --delegate` leaves the helper out; it must be `--tools read,delegate --delegate`; `/delegate on` cannot add it either). Found while writing the check (pi 1.5.0 and 1.8.0, FACTS I11).
+- FACTS I11, I12; HANDOFF pitfalls 34 and 35.
+
+Tests
+- `tools/check.py`, new group "delegate check" (19 checks): the fake log (size under the 50 KB one `read` returns, every fact exactly once, same seed same log), answer classification, event parsing (the helper's cost is read from the delegate result), the verdict rules on synthetic sessions (PASS, each PARTIAL reason, FAIL, INCONCLUSIVE, a wrong answer that reading everything also got wrong is not blamed on the helper), the Chinese conclusions, `--dry-run`, bad input, and end to end on the mock with a model that behaves, one that ignores the instruction, one whose helper call always fails, one that makes details up and one that delegates again for every missing detail; plus the tool allowlist each arm is started with, a crash inside a session (INCONCLUSIVE, not a FAIL of the helper) and the temp folders. Eight deliberate breakages of the tool were each caught. Passes on pi 1.5.0, 1.8.0 and 1.10.0.
+
 ## [2.1.8] - 2026-12-19
 
 Fixes found by reading lessons 2 and 3 the way a first-time user would (every slip in lesson 1 was of this kind). Documentation and tests only: the payload (config, extensions, prompts, skills) is byte-identical to v2.1.7. It is a release for the same reason as v2.1.6 and v2.1.7: `update` moves only to `Release vX.Y.Z` commits, so the corrected text reaches him only inside one.

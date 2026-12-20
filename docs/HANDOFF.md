@@ -101,6 +101,8 @@ v1 明显的短板（用户的原话：“底座稳，但东西精简、配置�
 31. **升级 pi 之后，凡是读“记下来的版本”的地方都会标错**（v2.0.2）：`arena.py setup` 把当时的 pi 版本写进 `configs/setup.json`，之后不会自己更新；v2.0.1 的探针偏偏拿它当表头，用户 12-08 把 pi 从 1.5.0 升到 1.8.0 的当天才查出来（探针还没在他机器上跑过，没有错标的数字流出）。数字上的版本一律当场问二进制（`pi --version`），不读 setup 的记录；验收脚本现在发现版本变了会自动重做 setup（免费）。以后加任何“带版本的输出”都要有“记录是旧的”这一条测试。
 32. **别让他在 `~/pinew`（安装目录）里开能写文件的档位**（v2.1.7，FACTS N61）：第 1 课做完他随手开了普通 `pi`（带写文件的工具），它真的改了 `~/pinew/README.md`，克隆变脏，`update` 会拒绝。第 1 课因此留在只读的 `pe`，课文里讲了怎么用底栏的 `preset:explore` 分辨；`update` 的拒绝提示现在给中文结论和一行还原命令，但不自动丢弃。给他的命令里凡是要在 `~/pinew` 里开 pi 的，一律用 `pe`；还要提醒：旧版 `update` 的检查发生在“换成新版 `pinew.py`”之前，所以新提示只对**下一次**弄脏有用，这一次要先还原再 `update`。
 33. **给他的命令里，凡是会在项目目录里生成文件的，都要想一想 `/undo` 和 `git status`**（v2.1.8，FACTS N63）：`> report.md 2> run.log` 写在项目里，shell 在 pi 启动前就建好空文件，之后 `/undo` 会把它们清空；多出来的文件还会让“开跑前 `git status` 要干净”的前提自己失效。走开用法的任务 / 汇报 / 日志一律放 `~/pinew-runs/`。写课文或手册时，把每条命令按“第一次做的人”走一遍：哪一步生成了它依赖的文件（例如 `.pi/verify.json`），哪一步会清屏（`/new`），哪一步会让他以为开的是只读档（看底栏 `preset:`）。
+34. **pi 的 `--tools` 是白名单，扩展工具也要写进去**（v2.1.9，FACTS I11）：`--tools read --delegate` 不会提供 delegate，`--tools read` 之后 `/delegate on` 也加不上；要写成 `--tools read,delegate --delegate`。写任何“只给模型几样工具”的检查脚本（`delegate-check.py` 就是）时，先用请求里的 tools 数组确认模型真拿到了要测的工具，否则测的是“工具不存在”。
+35. **RPC 里发斜杠命令（`/delegate on` 这类）别等 `agent_settled`**（v2.1.9）：被扩展命令接走的 `prompt`（响应里 `data.disposition` 是 `handled`，见 pi 的 `docs/rpc-commands.md`）不会开一轮对话，也就没有 `agent_settled`，等它会白等到超时；要等的是那条命令的 `response`。检查脚本里的 `prompt` 只发会开一轮的普通消息。
 
 ## 6. 十二条硬结论（摘要；证据、范围、n 在 `FACTS.md`）
 

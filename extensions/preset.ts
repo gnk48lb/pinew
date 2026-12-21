@@ -38,7 +38,13 @@
  *
  * CLI flags always override preset values.
  *
- * pinew changes (see CHANGELOG 1.1.0 / 1.2.0): the package's config/presets.json is the lowest layer; an explicit `--thinking`
+ * pinew changes (see CHANGELOG 1.1.0 / 1.2.0 / 2.1.12): `/preset none` (or `(none)`, `clear`, `off`) clears the preset; a clear is written into the
+ * session at the next turn like a switch is, so resuming the session after that turn does not bring the old preset back; `/new` keeps the preset the
+ * process last had (or none), whether it came from `--preset` or from `/preset` (pi rebuilds the extension on `/new`, so it is carried over in process memory).
+ *
+ * `readOnlyBash: true` on a preset (the shipped `review`) makes bash refuse anything that could write (CHANGELOG 2.1.12; extensions/lib/readonly.ts).
+ *
+ * Earlier pinew changes: the package's config/presets.json is the lowest layer; an explicit `--thinking`
  * (or `--model name:level`) on the command line now really wins over a preset's thinkingLevel; applying a preset's `tools` keeps
  * MCP entry tools (mcp__*, codemode, tool_search) instead of silently closing them; a preset may carry a one-line `description`
  * and a `budget` (the budget-guard profile; announced on the event bus as "pinew:preset" whenever the active preset changes).
@@ -51,6 +57,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { CONFIG_DIR_NAME, DynamicBorder, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Container, Key, type SelectItem, SelectList, Text } from "@earendil-works/pi-tui";
+import { READ_ONLY_HELP, readOnlyProblem } from "./lib/readonly.ts";
 
 // Preset configuration
 interface Preset {
@@ -68,6 +75,8 @@ interface Preset {
 	description?: string;
 	/** Name of the budget-guard profile this preset runs under (pinew; config/budget.json; none = the default profile) */
 	budget?: string;
+	/** pinew: while this preset is active, bash may only run read-only commands (a rule enforced in code, extensions/lib/readonly.ts, not a request in the prompt) */
+	readOnlyBash?: boolean;
 }
 
 interface PresetsConfig {
@@ -77,6 +86,19 @@ interface PresetsConfig {
 /** Tools a preset must not switch off: MCP entry tools (direct ones are `mcp__<server>__<tool>`; the other exposure modes go through
  *  `codemode` / `tool_search`) and the `delegate` helper tool when it was switched on with `--delegate` or `/delegate on`. */
 const MCP_ENTRY = /^(mcp__|codemode$|tool_search$|delegate$)/;
+
+/** Names that clear the active preset when given to `/preset`. */
+const CLEAR_WORDS = new Set(["none", "(none)", "clear", "off"]);
+
+/** pi destroys and rebuilds every extension on `/new`, so a preset chosen with `/preset` would be lost; process memory outlives that. */
+const CARRY = Symbol.for("pinew.preset.carry");
+type Carry = { name: string | null };
+function readCarry(): Carry | undefined {
+	return (globalThis as unknown as Record<symbol, Carry | undefined>)[CARRY];
+}
+function writeCarry(name: string | undefined): void {
+	(globalThis as unknown as Record<symbol, Carry | undefined>)[CARRY] = { name: name ?? null };
+}
 
 /** True when the command line itself gave a thinking level: `--thinking X`, `--thinking=X` or `--model name:level`. */
 function cliGaveThinking(argv: string[]): boolean {
@@ -147,6 +169,8 @@ export default function presetExtension(pi: ExtensionAPI) {
 	let activePresetName: string | undefined;
 	let activePreset: Preset | undefined;
 	let originalState: OriginalState | undefined;
+	/** What this session's own `preset-state` entries say right now: a name, null (cleared) or undefined (the session never had one). */
+	let persisted: string | null | undefined;
 
 	// Register --preset CLI flag
 	pi.registerFlag("preset", {
@@ -206,6 +230,38 @@ export default function presetExtension(pi: ExtensionAPI) {
 		activePreset = preset;
 
 		return true;
+	}
+
+	/** Remember the current choice for `/new` (process memory: pi rebuilds the extension then). The session itself is written at the next turn (turn_start
+	 *  below), not now: pi records its own tool set only at a turn, so an entry written earlier would disagree with the tools pi restores on a resume. */
+	function remember(): void {
+		writeCarry(activePresetName);
+	}
+
+	/** A switch the user asked for (command, selector or shortcut). */
+	async function activate(name: string, preset: Preset, ctx: ExtensionContext): Promise<void> {
+		await applyPreset(name, preset, ctx);
+		remember();
+		ctx.ui.notify(`Preset "${name}" activated`, "info");
+		updateStatus(ctx);
+	}
+
+	/** Clear the active preset and restore what was there before the first one was applied. */
+	async function clearPreset(ctx: ExtensionContext): Promise<void> {
+		activePresetName = undefined;
+		activePreset = undefined;
+		if (originalState) {
+			if (originalState.model) {
+				await pi.setModel(originalState.model);
+			}
+			pi.setThinkingLevel(originalState.thinkingLevel);
+			pi.setActiveTools(restoreTools(originalState.tools));
+		} else {
+			pi.setActiveTools(restoreTools(["read", "bash", "edit", "write"]));
+		}
+		remember();
+		ctx.ui.notify("Preset cleared, defaults restored", "info");
+		updateStatus(ctx);
 	}
 
 	/**
@@ -307,28 +363,13 @@ export default function presetExtension(pi: ExtensionAPI) {
 		if (!result) return;
 
 		if (result === "(none)") {
-			// Clear preset and restore original state
-			activePresetName = undefined;
-			activePreset = undefined;
-			if (originalState) {
-				if (originalState.model) {
-					await pi.setModel(originalState.model);
-				}
-				pi.setThinkingLevel(originalState.thinkingLevel);
-				pi.setActiveTools(restoreTools(originalState.tools));
-			} else {
-				pi.setActiveTools(["read", "bash", "edit", "write"]);
-			}
-			ctx.ui.notify("Preset cleared, defaults restored", "info");
-			updateStatus(ctx);
+			await clearPreset(ctx);
 			return;
 		}
 
 		const preset = presets[result];
 		if (preset) {
-			await applyPreset(result, preset, ctx);
-			ctx.ui.notify(`Preset "${result}" activated`, "info");
-			updateStatus(ctx);
+			await activate(result, preset, ctx);
 		}
 	}
 
@@ -372,28 +413,14 @@ export default function presetExtension(pi: ExtensionAPI) {
 		const nextName = cycleList[nextIndex];
 
 		if (nextName === "(none)") {
-			activePresetName = undefined;
-			activePreset = undefined;
-			if (originalState) {
-				if (originalState.model) {
-					await pi.setModel(originalState.model);
-				}
-				pi.setThinkingLevel(originalState.thinkingLevel);
-				pi.setActiveTools(restoreTools(originalState.tools));
-			} else {
-				pi.setActiveTools(["read", "bash", "edit", "write"]);
-			}
-			ctx.ui.notify("Preset cleared, defaults restored", "info");
-			updateStatus(ctx);
+			await clearPreset(ctx);
 			return;
 		}
 
 		const preset = presets[nextName];
 		if (!preset) return;
 
-		await applyPreset(nextName, preset, ctx);
-		ctx.ui.notify(`Preset "${nextName}" activated`, "info");
-		updateStatus(ctx);
+		await activate(nextName, preset, ctx);
 	}
 
 	pi.registerShortcut(Key.ctrlShift("u"), {
@@ -410,23 +437,37 @@ export default function presetExtension(pi: ExtensionAPI) {
 			// If preset name provided, apply directly
 			if (args?.trim()) {
 				const name = args.trim();
+				if (CLEAR_WORDS.has(name.toLowerCase()) && !presets[name]) {
+					await clearPreset(ctx);
+					return;
+				}
 				const preset = presets[name];
 
 				if (!preset) {
 					const available = Object.keys(presets).join(", ") || "(none defined)";
-					ctx.ui.notify(`Unknown preset "${name}". Available: ${available}`, "error");
+					ctx.ui.notify(`Unknown preset "${name}". Available: ${available}, or "none" to clear`, "error");
 					return;
 				}
 
-				await applyPreset(name, preset, ctx);
-				ctx.ui.notify(`Preset "${name}" activated`, "info");
-				updateStatus(ctx);
+				await activate(name, preset, ctx);
 				return;
 			}
 
 			// Otherwise show selector
 			await showPresetSelector(ctx);
 		},
+	});
+
+	// A preset with readOnlyBash turns "read-only" from a request in the prompt into a rule: a bash command that could write is refused (pinew 2.1.12).
+	pi.on("tool_call", async (event) => {
+		if (event.toolName !== "bash" || !activePreset?.readOnlyBash) return;
+		const command = String((event.input as { command?: unknown }).command ?? "");
+		const problem = readOnlyProblem(command);
+		if (!problem) return;
+		return {
+			block: true,
+			reason: `Preset "${activePresetName}" is read-only: ${problem}.\n${READ_ONLY_HELP}\nTo change files, switch preset first (/preset none).\nCommand: ${command}`,
+		};
 	});
 
 	// Inject preset instructions into system prompt
@@ -439,14 +480,31 @@ export default function presetExtension(pi: ExtensionAPI) {
 	});
 
 	// Initialize on session start
-	pi.on("session_start", async (_event, ctx) => {
+	pi.on("session_start", async (event, ctx) => {
 		// Load presets from config files
 		presets = loadPresets(ctx.cwd);
 
-		// Check for --preset flag
+		// What this session's own entries say (the last one wins; a null name is a clear)
+		const entries = ctx.sessionManager.getEntries();
+		const presetEntry = entries
+			.filter((e: { type: string; customType?: string }) => e.type === "custom" && e.customType === "preset-state")
+			.pop() as { data?: { name?: string | null } } | undefined;
+		persisted = presetEntry ? (presetEntry.data?.name ?? null) : undefined;
+
+		// pinew: after `/new` this is a fresh session in the same process and pi has rebuilt the extension: keep what the process last had,
+		// a preset from `--preset` or from `/preset`, or none after a clear (the flag is not read again: it is older than the user's last choice)
+		const carry = (event as { reason?: string }).reason === "new" ? readCarry() : undefined;
 		const levelFromCli = pi.getThinkingLevel();
-		const presetFlag = pi.getFlag("preset");
-		if (typeof presetFlag === "string" && presetFlag) {
+		const presetFlag = carry ? undefined : pi.getFlag("preset");
+		if (carry) {
+			const preset = carry.name ? presets[carry.name] : undefined;
+			if (carry.name && preset) {
+				await applyPreset(carry.name, preset, ctx);
+				if (cliGaveThinking(process.argv)) pi.setThinkingLevel(levelFromCli);
+				// no notice: the footer shows `preset:<name>`, and pi (RPC mode at least) fires session_start twice on /new, so a notice would print twice
+			}
+		} else if (typeof presetFlag === "string" && presetFlag) {
+			// Check for --preset flag
 			const preset = presets[presetFlag];
 			if (preset) {
 				await applyPreset(presetFlag, preset, ctx);
@@ -457,23 +515,17 @@ export default function presetExtension(pi: ExtensionAPI) {
 				const available = Object.keys(presets).join(", ") || "(none defined)";
 				ctx.ui.notify(`Unknown preset "${presetFlag}". Available: ${available}`, "warning");
 			}
-		}
-
-		// Restore preset from session state
-		const entries = ctx.sessionManager.getEntries();
-		const presetEntry = entries
-			.filter((e: { type: string; customType?: string }) => e.type === "custom" && e.customType === "preset-state")
-			.pop() as { data?: { name: string } } | undefined;
-
-		if (presetEntry?.data?.name && !presetFlag) {
+		} else if (presetEntry?.data?.name) {
+			// Restore preset from session state
 			const preset = presets[presetEntry.data.name];
 			if (preset) {
 				activePresetName = presetEntry.data.name;
 				activePreset = preset;
-				// Don't re-apply model/tools on restore, just keep the name for instructions
+				// Don't re-apply model/tools on restore: pi restores them with the session; just keep the name for instructions
 			}
 		}
 
+		writeCarry(activePresetName);
 		updateStatus(ctx);
 	});
 
@@ -481,6 +533,11 @@ export default function presetExtension(pi: ExtensionAPI) {
 	pi.on("turn_start", async () => {
 		if (activePresetName) {
 			pi.appendEntry("preset-state", { name: activePresetName });
+			persisted = activePresetName;
+		} else if (typeof persisted === "string") {
+			// a preset was active earlier in this session and has been cleared since: say so once
+			pi.appendEntry("preset-state", { name: null });
+			persisted = null;
 		}
 	});
 }

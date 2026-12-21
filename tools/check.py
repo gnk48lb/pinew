@@ -81,9 +81,9 @@ class Rpc:
     """One `pi --mode rpc` process. A prompt is sent when the previous one is finished: a message is done at agent_end, a slash command when its
     response arrives (its notify/setStatus events come before that)."""
 
-    def __init__(self, a, cwd, env=None, args=()):
-        self.p = subprocess.Popen([PI, "--mode", "rpc", "--no-session"] + list(args), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                  cwd=str(cwd), env=dict(os.environ, PI_CODING_AGENT_DIR=str(a), PI_OFFLINE="1", **(env or {})))
+    def __init__(self, a, cwd, env=None, args=(), session=False):
+        self.p = subprocess.Popen([PI, "--mode", "rpc"] + ([] if session else ["--no-session"]) + list(args), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  text=True, cwd=str(cwd), env=dict(os.environ, PI_CODING_AGENT_DIR=str(a), PI_OFFLINE="1", **(env or {})))
         self.n = 0
 
     def _read(self, pred, timeout):
@@ -291,6 +291,24 @@ class World:
             r.close()
         return [x.get("body", x) for x in self.rows_since(before)]
 
+    def rpc_script(self, a, actions, args=(), session=False, timeout=60, steps=None, final="OK"):
+        """One RPC session driven by a list of actions: a prompt (a slash command is done at its response), or "NEW" for pi's new_session (what `/new` does).
+        session=True lets pi write its session file (into <agent dir>/sessions). steps/final: the mock's scripted tool calls (see step()); each prompt of a fresh
+        conversation starts again at steps[0]. Returns the body of every model request made."""
+        self.set_script(steps or [], final)
+        before = self.nlines()
+        r = Rpc(a, self.cwd, args=args, session=session)
+        try:
+            for m in actions:
+                if m == "NEW":
+                    r.request("new_session")
+                    time.sleep(0.4)
+                else:
+                    r.prompt(m, timeout)
+        finally:
+            r.close()
+        return [x.get("body", x) for x in self.rows_since(before)]
+
     def fresh(self):
         """A brand-new agent dir with pinew installed (shared by the read-only checks)."""
         if self._fresh is None:
@@ -355,6 +373,407 @@ def c_presets(w):
         ok("presets: --preset explore --thinking high sends 16384 (the flag raises the preset's low)", rows and (rows[-1].get("thinking") or {}).get("budget_tokens") == 16384)
         p, rows = w.pi(a, ["--model", "magpie/MiniMax-M3.1-Flash:high", "--preset", "explore"])
         ok("presets: --model name:high also counts as an explicit thinking level and beats the preset", rows and (rows[-1].get("thinking") or {}).get("budget_tokens") == 16384)
+
+
+@check("preset state")
+def c_preset_state(w):
+    """What a preset does across `/new`, `/preset none` and a resumed session (grok brief of 2026-12-20, bugs 1 and 2; pi rebuilds extensions on `/new`)."""
+    RO = ["find", "grep", "ls", "read"]
+    DEF = ["bash", "edit", "read", "write"]
+
+    def agent(name):
+        a = w.agent(name)
+        rc, out = w.pinew(a, "install")
+        if rc != 0:
+            raise RuntimeError("install failed:\n" + out)
+        return a
+
+    def tl(b):
+        return sorted(t["name"] for t in b.get("tools", []))
+
+    def ro(b):
+        return "READ-ONLY MODE" in sysblob(b)
+
+    def state(reqs):
+        return [(tl(b), ro(b)) for b in reqs]
+
+    a = agent("pst")
+    reqs = w.rpc_script(a, ["/preset explore", "t1", "NEW", "t2", "NEW", "t3"])
+    ok("preset state: /preset explore then /new keeps the read-only preset in the new session, twice in a row (before 2.1.12 pi's rebuild of the extension silently gave back the writable four tools)",
+       state(reqs) == [(RO, True)] * 3, state(reqs))
+    reqs = w.rpc_script(a, ["t1", "NEW", "t2"], args=["--preset", "explore"])
+    ok("preset state: --preset explore then /new still keeps explore (the old behaviour is unchanged)", state(reqs) == [(RO, True)] * 2, state(reqs))
+    reqs = w.rpc_script(a, ["/preset explore", "t1", "/preset none", "t2", "NEW", "t3"])
+    ok("preset state: /preset none clears it (writable tools, no READ-ONLY text) and /new keeps it cleared", state(reqs) == [(RO, True), (DEF, False), (DEF, False)], state(reqs))
+    reqs = w.rpc_script(a, ["t1", "/preset (none)", "NEW", "t2"], args=["--preset", "explore"])
+    ok("preset state: --preset explore, then (none), then /new: stays cleared (the launch flag is older than the user's last choice and is not read again)",
+       state(reqs) == [(RO, True), (DEF, False)], state(reqs))
+    reqs = w.rpc_script(a, ["/preset explore", "t1", "/preset NONE", "t2", "/preset explore", "/preset clear", "t3", "/preset off", "t4"])
+    ok("preset state: none, (none), NONE, clear and off all clear the preset", state(reqs) == [(RO, True), (DEF, False), (DEF, False), (DEF, False)], state(reqs))
+    r = Rpc(a, w.cwd)
+    try:
+        msgs = notes(r.prompt("/preset bogus"))
+    finally:
+        r.close()
+    ok("preset state: an unknown name lists the presets and says that none clears", len(msgs) == 1 and "Unknown preset \"bogus\"" in msgs[0] and "explore" in msgs[0] and "or \"none\" to clear" in msgs[0], msgs)
+
+    # a session that ended after a clear must not bring the old preset back (Bug 1): the clear is written into the session at the next turn
+    b = agent("pst-resume")
+    w.rpc_script(b, ["/preset explore", "t1", "/preset none", "t1b"], session=True)
+    files = sorted((b / "sessions").rglob("*.jsonl"))
+    entries = [json.loads(l) for f in files for l in f.read_text().splitlines() if l.strip()]
+    marks = [e["data"].get("name") for e in entries if e.get("type") == "custom" and e.get("customType") == "preset-state"]
+    reqs = w.rpc_script(b, ["t2"], args=["--continue"], session=True)
+    ok("preset state: after /preset none and one more turn the session holds a clear marker (last preset-state entry has name null), and --continue brings back neither the instructions nor the read-only tools",
+       len(files) == 1 and marks and marks[-1] is None and "explore" in marks and state(reqs) == [(DEF, False)], (len(files), marks, state(reqs)))
+    c = agent("pst-resume2")
+    w.rpc_script(c, ["/preset explore", "t1"], session=True)
+    reqs = w.rpc_script(c, ["t2"], args=["--continue"], session=True)
+    ok("preset state: a session that ended in explore still resumes in explore with --continue (read-only tools and instructions together)", state(reqs) == [(RO, True)], state(reqs))
+    d = agent("pst-resume3")
+    w.rpc_script(d, ["/preset explore", "t1", "/preset none"], session=True)
+    reqs = w.rpc_script(d, ["t2"], args=["--continue"], session=True)
+    ok("preset state: a clear with no turn after it is not in the session yet (pi records its own tool set only at a turn), so the resume is the state of the last turn, explore with its tools: consistent, not half cleared",
+       state(reqs) == [(RO, True)], state(reqs))
+    # the footer: LESSON lesson 1 tells him the `preset:explore` line is still there after /new
+    a = agent("ps-footer")
+    w.set_script([], "OK")
+    r = Rpc(a, w.cwd)
+    try:
+        r.prompt("/preset explore")
+        r._send({"type": "new_session"})
+        evs = r._read(lambda e: e.get("type") == "response" and e.get("command") == "new_session", 30)
+    finally:
+        r.close()
+    ok("preset state: the footer still shows preset:explore in the session /new opens, and there is no notice about it (pi fires session_start twice there, so it would print twice)",
+       any("preset:explore" in t for t in statuses(evs, "preset")) and not any("kept for the new session" in m for m in notes(evs)), (statuses(evs, "preset"), notes(evs)))
+
+
+# What the review preset's bash guard (extensions/lib/readonly.ts) must let through (True) and refuse (False). Quoted arguments are data (`grep "=>"`, `-- src/code`),
+# so the table has to hold both the ordinary review idioms that plan mode's word list would block and the writes that its word list would miss.
+READONLY_CASES = [
+    ("git diff HEAD", True),
+    ("git diff HEAD 2>&1 | head -50", True),
+    ("git status --short", True),
+    ("git log --oneline -5", True),
+    ("git diff HEAD --stat | tail -3", True),
+    ("cd src && git diff", True),
+    ("git -C src diff", True),
+    ("git --no-pager log -3", True),
+    ("grep -rn foo . 2>/dev/null", True),
+    ("grep -rn \"=>\" src", True),
+    ("grep -rn 'def .*->' app.py", True),
+    ("grep -rn \"kill\" src/", True),
+    ("git log --oneline -- src/code", True),
+    ("git diff HEAD -- docs/touch.md", True),
+    ("ls -la src/code", True),
+    ("cat src/code/main.py | head -40", True),
+    ("git show HEAD:README.md", True),
+    ("git blame -L 10,20 a.py", True),
+    ("git diff HEAD~1 -- ':!*.lock'", True),
+    ("git diff $(echo x)", False),
+    ("git log --format=\"%h %s\" -5", True),
+    ("rg -n \"a|b\" src", True),
+    ("grep -E \"a|b\" f | sort | uniq -c", True),
+    ("find . -name '*.py' | wc -l", True),
+    ("find . -type f -name \"*.ts\" -newer x", True),
+    ("sed -n '10,20p' a.py", True),
+    ("sed -n 5p a.py", True),
+    ("sed -n '/foo/,/bar/p' a.py", True),
+    ("git status && git diff", True),
+    ("git diff || true", True),
+    ("git diff HEAD > /dev/null", True),
+    ("git rev-parse --show-toplevel", True),
+    ("git merge-base HEAD main", True),
+    ("git config --get remote.origin.url", True),
+    ("git branch --show-current", True),
+    ("git branch -a", True),
+    ("git remote -v", True),
+    ("jq '.a' package.json", True),
+    ("wc -l < README.md", True),
+    ("diff a b", True),
+    ("echo hi", True),
+    ("pwd", True),
+    ("git diff HEAD | grep '^+' | grep -v '^+++'", True),
+    ("git log -S\"foo\" --oneline", True),
+    ("git grep -n foo", True),
+    ("head -n 5 a b", True),
+    ("git diff\ngit status", True),
+    ("ls  \\\n  -la", True),
+    ("", True),
+    ("echo x > f.txt", False),
+    ("echo x >> f.txt", False),
+    ("cat a > b", False),
+    ("git diff > /tmp/x", False),
+    ("ls 2> err.txt", False),
+    ("ls &> out.txt", False),
+    ("git diff --output=/tmp/x", False),
+    ("git log --output /tmp/x", False),
+    ("rm -rf x", False),
+    ("git checkout -- a", False),
+    ("git stash", False),
+    ("git branch newb", False),
+    ("git branch -D x", False),
+    ("git remote add o url", False),
+    ("git config user.name x", False),
+    ("git -c core.pager=sh log", False),
+    ("git push", False),
+    ("git commit -am x", False),
+    ("git grep -O foo", False),
+    ("git grep -nO foo", False),
+    ("cat x | bash", False),
+    ("cat x | sh", False),
+    ("git diff; python evil.py", False),
+    ("python -c 'print(1)'", False),
+    ("pytest -q", False),
+    ("make test", False),
+    ("npm test", False),
+    ("cat $(ls)", False),
+    ("cat `ls`", False),
+    ("cat \"$(ls)\"", False),
+    ("diff <(ls) b", False),
+    ("cat <<EOF\nhi\nEOF", False),
+    ("find . -name x -delete", False),
+    ("find . -exec rm {} \\;", False),
+    ("find . -name x -fprint out", False),
+    ("sort -o out in", False),
+    ("sort -uro out in", False),
+    ("sort --output=out in", False),
+    ("uniq in out", False),
+    ("tree -o out", False),
+    ("rg --pre ./x foo", False),
+    ("sed -i s/a/b/ f", False),
+    ("sed -n -i 1p f", False),
+    ("sed 's/a/b/' f", False),
+    ("sed -n 'w out' f", False),
+    ("awk '{print}' f", False),
+    ("curl http://x", False),
+    ("env", False),
+    ("xargs rm", False),
+    ("\\rm x", False),
+    ("\"rm\" x", False),
+    ("FOO=1 git diff", False),
+    ("(git diff)", False),
+    ("time git diff", False),
+    ("tee x", False),
+    ("touch x", False),
+    ("mv a b", False),
+    ("cp a b", False),
+    ("git diff | tee x", False),
+    ("echo 'unterminated", False),
+    ("git diff &", True),
+    ("sh -c 'git diff'", False),
+    ("bash -c 'ls'", False),
+    ("git", True),
+    ("git --version", False),
+    ("git status; rm x", False),
+    ("ls | xargs wc -l", False),
+    ("file -C -m m", False),
+    ("git remote", True),
+    ("git config --list", True),
+    ("git config --get-all x", True),
+    ("cat x |& sh", False),
+    ("cat x |& head", True),
+    ("git diff;rm x", False),
+    ("git diff&&rm x", False),
+    ("git diff||rm x", False),
+    ("echo $'a\\'b'; rm x", False),
+    ("echo $'\\\\'; rm x", False),
+    ("git diff # ; rm x", False),
+    ("cat a\\\nb", True),
+    ("grep -rn \"foo\" . | head -5 2>&1", True),
+    ("git log --since=\"2 days ago\" --oneline", True),
+    ("git diff HEAD\n\nrm x", False),
+    ("ls ${HOME}", True),
+    ("echo ${x:=$(rm y)}", False),
+    ("echo \"$((1+2))\"", False),
+    ("cat <a", True),
+    ("cat <<<hello", True),
+    ("cat < a > b", False),
+    ("git diff >&2", True),
+    ("git diff 1>&2", True),
+    ("git diff 3>file", False),
+    ("git diff >|file", False),
+    ("echo a >/dev/null; rm x", False),
+    ("echo a >/dev/nullx", False),
+    ("echo a > /dev/null/../tmp/x", False),
+]
+
+READONLY_HARNESS = """
+import { readFileSync } from "node:fs";
+const { readOnlyProblem } = await import(process.argv[2]);
+const cases = JSON.parse(readFileSync(process.argv[3], "utf8"));
+const bad = [];
+for (const [cmd, want] of cases) {
+  const problem = readOnlyProblem(cmd);
+  if ((problem === undefined) !== want) bad.push({ cmd, want, problem: problem ?? null });
+}
+console.log(JSON.stringify({ n: cases.length, bad }));
+"""
+
+
+@check("review guard")
+def c_review_guard(w):
+    """The review preset is read-only by a rule in code, not by a request in the prompt (grok brief of 2026-12-20, hazard 3)."""
+    def agent(name):
+        a = w.agent(name)
+        rc, out = w.pinew(a, "install")
+        if rc != 0:
+            raise RuntimeError("install failed:\n" + out)
+        return a
+
+    def results(b):
+        """The text of every tool result in a request body (the mock records Anthropic-style messages: a tool result is a tool_result block in a user message)."""
+        out = []
+        for m in b.get("messages", []):
+            c = m.get("content")
+            if isinstance(c, list):
+                for blk in c:
+                    if isinstance(blk, dict) and blk.get("type") == "tool_result":
+                        cc = blk.get("content")
+                        out.append(cc if isinstance(cc, str) else json.dumps(cc, ensure_ascii=False))
+        return out
+
+    def verdicts(reqs):
+        """One entry per tool call the run made: True when the tool result that came back was the read-only refusal. The first request shows how many results the
+        conversation already held (a resumed session carries its history); every later request that holds one more result has the new one last. /new starts counting again."""
+        res, seen = [], None
+        for b in reqs:
+            r = results(b)
+            if seen is None:
+                seen = len(r)
+            elif len(r) > seen:
+                res.append("is read-only:" in r[-1])
+                seen = len(r)
+            elif len(r) < seen:
+                seen = len(r)
+        return res
+
+    # 1. the judge on its own: a table of commands
+    (w.dir / "ro-cases.json").write_text(json.dumps(READONLY_CASES))
+    harness = w.dir / "readonly-harness.mjs"
+    harness.write_text(READONLY_HARNESS)
+    r = subprocess.run(["node", "--experimental-strip-types", "--no-warnings", str(harness), (REPO / "extensions" / "lib" / "readonly.ts").as_uri(), str(w.dir / "ro-cases.json")],
+                       capture_output=True, text=True, timeout=120, cwd=str(w.dir))
+    try:
+        res = json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        res = {"n": 0, "bad": [r.stderr[-300:]]}
+    ok("review guard: %d commands judged: ordinary review idioms (git diff 2>&1 | head, grep \"=>\", paths with a `code` or `touch` part, sed -n 'N,Mp') pass; writes, redirects, $(...), "
+       "pipes into a shell, git branch/stash/--output, sort -o, find -delete, sed -i, python, make are refused" % res["n"], res["n"] == len(READONLY_CASES) and not res["bad"], res["bad"][:4])
+
+    # 2. a whole run with --preset review: reads go through, everything that could write is refused and nothing was written
+    a = agent("rv")
+    (w.cwd / "victim.txt").write_text("keep me")
+    bad_cmds = ["echo x > review-wrote-this.txt", "rm victim.txt", "git branch review-evil", "cat victim.txt | sh", "python3 -c \"open('review-py-wrote.txt','w').write('x')\""]
+    steps = [step("ls"), step("cat victim.txt | head -1")] + [step(c) for c in bad_cmds]
+    p, rows = w.pi(a, ["--preset", "review"], prompt="review it", steps=steps, final="done")
+    blob = json.dumps(rows[-1].get("messages", []), ensure_ascii=False) if rows else ""
+    names = sorted(t["name"] for t in rows[0].get("tools", [])) if rows else []
+    ok("review guard: --preset review runs ls and `cat | head`, and refuses all %d writing commands; victim.txt is intact and no file was created" % len(bad_cmds),
+       blob.count("is read-only:") == len(bad_cmds) and "keep me" in blob and (w.cwd / "victim.txt").read_text() == "keep me"
+       and not (w.cwd / "review-wrote-this.txt").exists() and not (w.cwd / "review-py-wrote.txt").exists(), (blob.count("is read-only:"), p.stderr[-200:]))
+    ok("review guard: the review preset still has exactly read, bash, grep, find, ls (no edit/write) and its instructions say bash refuses anything that could write",
+       names == ["bash", "find", "grep", "ls", "read"] and rows and "REVIEW MODE" in sysblob(rows[0]) and "refuses anything that could write" in sysblob(rows[0]), names)
+    p, rows = w.pi(a, [], prompt="write", steps=[step("echo x > default-wrote-this.txt")], final="done")
+    wrote = (w.cwd / "default-wrote-this.txt").exists()
+    (w.cwd / "default-wrote-this.txt").unlink(missing_ok=True)
+    ok("review guard: the guard belongs to the preset: the same redirect runs in the default preset", wrote and rows and "is read-only:" not in json.dumps(rows[-1].get("messages", [])), wrote)
+
+    # 3. switching with /preset, /new and --continue
+    # one tool call per prompt: step 0 for the first prompt of a conversation, step 1 only when the newest message is the user's "t2" (the mock's step index is the number of
+    # tool calls the conversation already holds, so a resumed session's second prompt is index 1 as well)
+    wr = [step("echo x > rpc-wrote-this.txt"), dict(step("echo x > rpc-wrote-this.txt"), when_last_user_contains="t2")]
+    reqs = w.rpc_script(a, ["/preset review", "t1", "/preset none", "t2", "/preset review", "NEW", "t3"], steps=wr, final="done")
+    ok("review guard: /preset review refuses, /preset none lets the redirect run again, and /preset review + /new refuses again", verdicts(reqs) == [True, False, True], verdicts(reqs))
+    (w.cwd / "rpc-wrote-this.txt").unlink(missing_ok=True)
+    reqs = w.rpc_script(a, ["t1", "NEW", "t2"], args=["--preset", "review"], steps=wr, final="done")
+    ok("review guard: --preset review keeps refusing in the session that /new opens, and nothing was written",
+       verdicts(reqs) == [True, True] and not (w.cwd / "rpc-wrote-this.txt").exists(), verdicts(reqs))
+    b = agent("rv-resume")
+    w.rpc_script(b, ["/preset review", "t1"], steps=wr, final="done", session=True)
+    reqs = w.rpc_script(b, ["t2"], args=["--continue"], steps=wr, final="done", session=True)
+    ok("review guard: a session that ended in the review preset still refuses after --continue, and nothing was written",
+       verdicts(reqs) == [True] and not (w.cwd / "rpc-wrote-this.txt").exists(), verdicts(reqs))
+
+    # 4. any preset can ask for it
+    (w.cwd / ".pi").mkdir(exist_ok=True)
+    (w.cwd / ".pi" / "presets.json").write_text(json.dumps({"mine": {"tools": ["read", "bash"], "readOnlyBash": True}}))
+    try:
+        p, rows = w.pi(a, ["--preset", "mine"], prompt="x", steps=[step("echo x > custom-wrote-this.txt")], final="done")
+    finally:
+        (w.cwd / ".pi" / "presets.json").unlink(missing_ok=True)
+    ok("review guard: a project preset with \"readOnlyBash\": true gets the same guard",
+       rows and "is read-only:" in json.dumps(rows[-1].get("messages", [])) and not (w.cwd / "custom-wrote-this.txt").exists(), p.stderr[-200:])
+
+    # 5. the text agrees with the rule (before 2.1.12 the preset said "never run the code" while /review said "run the relevant tests")
+    pr = (REPO / "prompts" / "review.md").read_text()
+    shipped = json.loads((REPO / "config" / "presets.json").read_text())["review"]
+    ok("review guard: the /review prompt no longer tells a read-only reviewer to run tests, and the shipped review preset carries readOnlyBash",
+       "Run the relevant tests if you can" not in pr and "read-only review preset" in pr and shipped.get("readOnlyBash") is True and "refuses anything that could write" in shipped["instructions"], pr[-260:])
+
+
+@check("plan + verify")
+def c_plan_verify(w):
+    """Plan-mode execution and the verify loop both ask pi for a continuation at agent_before_settle (the last actionable boundary of a run). pi hands every handler the entries
+    proposed so far, so when both are unsatisfied at the same settle there must be ONE continuation that carries both messages (grok brief of 2026-12-20, hazard 4)."""
+    a = w.fresh()
+    PLAN = "I looked at calc.py.\n\nPlan:\n1. Add subtract to calc.py\n2. Note it in state.txt\n3. Mark the state as fixed\n"
+
+    def bash(cmd, **kw):
+        return dict({"tool": "bash", "arguments": {"command": cmd}}, **kw)
+
+    def scenario(name, verify_cmd):
+        proj = w.dir / ("pv-" + name)
+        (proj / ".pi").mkdir(parents=True)
+        (proj / "calc.py").write_text("def add(a, b):\n    return a + b\n")
+        (proj / "state.txt").write_text("broken\n")
+        (proj / ".pi" / "verify.json").write_text(json.dumps({"cmd": verify_cmd, "timeoutSec": 30, "maxRounds": 2}))
+        # The model forgets [DONE:3], so plan mode wants a reminder at the first settle; the check command decides whether verify wants a fix round too. Step 3 (after three tool
+        # calls) answers whichever hand-back arrives: the verify failure (it fixes state.txt and tags step 3) or only the plan reminder (it just tags step 3).
+        steps = [{"tool": "read", "arguments": {"path": "calc.py"}},
+                 [bash("printf '\\n\\ndef subtract(a, b):\\n    return a - b\\n' >> calc.py", say="[DONE:1] Adding subtract.", when_last_user_contains="Execute the plan"), {"say": PLAN}],
+                 bash("printf 'noted\\n' >> state.txt", say="[DONE:2] Noting it."),
+                 [bash("echo fixed >> state.txt", say="[DONE:3] Fixing.", when_last_user_contains="[pinew verify]"), {"say": "[DONE:3]", "when_last_user_contains": "[pinew plan]"}]]
+        w.set_script(steps, "All steps are done.")
+        try:
+            urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/__reset" % w.port, method="POST"), timeout=5).read()
+        except OSError:
+            pass
+        before = w.nlines()
+        evs = []
+        r = Rpc(a, proj, env={"PINEW_VERIFY_TRUST": "1"}, args=["--verify"])
+        try:
+            r._send({"type": "prompt", "message": "/plan add subtract to calc.py"})
+            evs += r._read(lambda e: e.get("type") == "extension_ui_request" and e.get("method") == "select", 60)
+            sel = next((e for e in evs if e.get("type") == "extension_ui_request" and e.get("method") == "select"), None)
+            pick = next((o for o in (sel or {}).get("options", []) if "执行" in str(o)), None)
+            if sel is not None and pick:
+                r.p.stdin.write(json.dumps({"type": "extension_ui_response", "id": sel["id"], "value": pick}) + "\n")
+                r.p.stdin.flush()
+                evs += r._read(lambda e: e.get("type") == "agent_start", 30)
+                evs += r._read(lambda e: e.get("type") == "agent_settled", 90)
+        finally:
+            r.close()
+        rows = [x.get("body", x) for x in w.rows_since(before)]
+        blobs = [json.dumps(b.get("messages", []), ensure_ascii=False) for b in rows]
+        first = lambda needle: next((i for i, t in enumerate(blobs) if needle in t), -1)
+        return {"proj": proj, "evs": evs, "n": len(rows), "plan_at": first("[pinew plan] No [DONE:n] tag yet"), "verify_at": first("[pinew verify] The check command failed"),
+                "notes": notes(evs), "status": statuses(evs, "plan-mode"), "asked": sel is not None and bool(pick)}
+
+    both = scenario("both", "grep -q fixed state.txt")
+    ok("plan + verify: the model forgets [DONE:3] AND the check fails at the same settle: one continuation carries both the plan reminder and the verify failure (7 requests, not 8), "
+       "the model fixes state.txt, step 3 is tagged (progress 3/3), the check then passes",
+       both["asked"] and both["n"] == 7 and both["plan_at"] == both["verify_at"] >= 0 and "fixed" in (both["proj"] / "state.txt").read_text()
+       and any("3/3" in t for t in both["status"]) and any("已提醒模型补标一次" in m for m in both["notes"]) and any("验证没过（第 1/2 轮）" in m for m in both["notes"])
+       and any("验证通过" in m for m in both["notes"]) and not any("仍然没过" in m for m in both["notes"]),
+       (both["asked"], both["n"], both["plan_at"], both["verify_at"], both["notes"][-4:], both["status"][-3:]))
+    only = scenario("plan", "true")
+    ok("plan + verify: the check passes but a step is untagged: the continuation carries only the plan reminder (6 requests: the reply to it is a bare [DONE:3], so no follow-up request), "
+       "step 3 is tagged (3/3), the pass is reported once, no fix round is spent",
+       only["asked"] and only["n"] == 6 and only["plan_at"] >= 0 and only["verify_at"] == -1 and any("3/3" in t for t in only["status"])
+       and sum("验证通过" in m for m in only["notes"]) == 1 and not any("验证没过" in m for m in only["notes"]) and "fixed" not in (only["proj"] / "state.txt").read_text(),
+       (only["asked"], only["n"], only["plan_at"], only["verify_at"], only["notes"][-4:], only["status"][-3:]))
 
 
 @check("gate")
@@ -1445,20 +1864,26 @@ def c_acceptance(w):
     r = subprocess.run([sys.executable, str(REPO / "tools" / "acceptance.py"), "--dry-run"], capture_output=True, text=True,
                        env=dict(os.environ, HOME=str(home), PI_CODING_AGENT_DIR=str(home / ".pi" / "agent")), timeout=60)
     env = dict(os.environ, HOME=str(home), PI_CODING_AGENT_DIR=str(home / ".pi" / "agent"))
-    ok("acceptance: --dry-run prints the interleaved plan (16 batches ABBA, model from settings.json, pinew overlay, summary, pack) and writes nothing",
-       r.returncode == 0 and all(x in r.stdout for x in ("interleaved", "acc2-p01-base", "acc2-p01-pinew", "--tasks p01", "--pi-model minimax-code/MiniMax-M3.1-Flash", "--pi-config",
+    # the dev tasks THIS machine can run: the arena leaves out the ones that need a program it does not have (make, node ...), so the plan has 2 batches per usable task
+    # (16 with every tool installed, 14 without make); the count and the two tasks named below come from the same selection acceptance.py uses
+    sys.path.insert(0, str(REPO / "bench" / "arena"))
+    import arena_core
+    devt = arena_core.select_tasks(str(REPO / "bench" / "arena"), "dev", say=lambda m: None)
+    t1, t2, nb = devt[0], devt[1], 2 * len(devt)
+    ok("acceptance: --dry-run prints the interleaved plan (2 batches per usable dev task, ABBA, model from settings.json, pinew overlay, summary, pack) and writes nothing",
+       r.returncode == 0 and all(x in r.stdout for x in ("interleaved", "acc2-%s-base" % t1, "acc2-%s-pinew" % t1, "--tasks %s" % t1, "--pi-model minimax-code/MiniMax-M3.1-Flash", "--pi-config",
                                                          "acceptance-summary.py", "arena.py pack"))
-       and r.stdout.index("acc2-p02-pinew --tasks p02") < r.stdout.index("acc2-p02-base --tasks p02")        # the order flips on every second task
-       and r.stdout.count("arena.py suite --label") == 16 and not (home / ".cache").exists(), r.stdout[-300:] + r.stderr[-200:])
+       and r.stdout.index("acc2-%s-pinew --tasks %s" % (t2, t2)) < r.stdout.index("acc2-%s-base --tasks %s" % (t2, t2))        # the order flips on every second task
+       and r.stdout.count("arena.py suite --label") == nb and not (home / ".cache").exists(), (nb, r.stdout[-300:] + r.stderr[-200:]))
     r2 = subprocess.run([sys.executable, str(REPO / "tools" / "acceptance.py"), "--dry-run", "--sequential"], capture_output=True, text=True, env=env, timeout=60)
     ok("acceptance: --sequential keeps the first design (acc-base1, acc-pinew, acc-base2, --resume only when a batch dir exists)",
        r2.returncode == 0 and all(x in r2.stdout for x in ("acc-base1", "acc-pinew", "acc-base2", "72 pi runs")) and not (home / ".cache").exists(), r2.stdout[-300:])
     r3 = subprocess.run([sys.executable, str(REPO / "tools" / "acceptance.py"), "--dry-run", "--tag", "acc3", "--flip"], capture_output=True, text=True, env=env, timeout=60)
     r4 = subprocess.run([sys.executable, str(REPO / "tools" / "acceptance.py"), "--dry-run", "--sequential", "--flip"], capture_output=True, text=True, env=env, timeout=60)
-    ok("acceptance: --tag acc3 --flip is the second round (new labels, the opposite order on every task, 16 batches), and --flip refuses --sequential",
-       r3.returncode == 0 and "acc2-" not in r3.stdout and r3.stdout.count("arena.py suite --label acc3-") == 16 and "flipped order" in r3.stdout
-       and r3.stdout.index("acc3-p01-pinew --tasks p01") < r3.stdout.index("acc3-p01-base --tasks p01")          # round 1 went base first on p01
-       and r3.stdout.index("acc3-p02-base --tasks p02") < r3.stdout.index("acc3-p02-pinew --tasks p02")          # and pinew first on p02
+    ok("acceptance: --tag acc3 --flip is the second round (new labels, the opposite order on every task, 2 batches per usable dev task), and --flip refuses --sequential",
+       r3.returncode == 0 and "acc2-" not in r3.stdout and r3.stdout.count("arena.py suite --label acc3-") == nb and "flipped order" in r3.stdout
+       and r3.stdout.index("acc3-%s-pinew --tasks %s" % (t1, t1)) < r3.stdout.index("acc3-%s-base --tasks %s" % (t1, t1))          # round 1 went base first on the first task
+       and r3.stdout.index("acc3-%s-base --tasks %s" % (t2, t2)) < r3.stdout.index("acc3-%s-pinew --tasks %s" % (t2, t2))          # and pinew first on the second
        and r4.returncode == 2 and not (home / ".cache").exists(), r3.stdout[-300:] + r4.stdout[-200:])
     cand = w.dir / "cand"
     subprocess.run([sys.executable, str(REPO / "tools" / "arena-candidate.py"), str(cand)], capture_output=True, text=True)

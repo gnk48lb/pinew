@@ -9,7 +9,7 @@
 | 小改动：改一个 bug、加一小段 | `pq`（quick 档） | 思考档 low，四件套，最小改动；预算最紧（30 次调用提醒、60 次停），所以小题不会被拖长 |
 | 读代码、问项目逻辑、学东西 | `pe`（explore 档） | **只读**：看得到、改不了，放心问；适合你“在某个文件夹下提问、解释代码” |
 | 难题、找不到根因的 bug | `pd`（deep 档） | high 思考，先假设再验证；慢一点、贵一点 |
-| 审查一批改动 | `prv`（review 档） | 只读 + `git diff`，按严重程度给 `文件:行` 的意见 |
+| 审查一批改动 | `prv`（review 档） | 只读：bash 只放行 `git diff / log / show / blame`、`grep`、`cat` 这类读命令，别的（重定向、`rm`、`python`、`pytest`…）会被代码拦下（v2.1.12 起；以前只是提示词里这么要求）；所以它**不跑测试**，只会列出该跑哪些；按严重程度给 `文件:行` 的意见 |
 | **长任务**（一次说清楚、放手让它跑） | `pi`（默认档） | 预算放宽到 150 次调用才“看一眼进度”、400 次才停；写法见第 2 节 |
 | **第一次在一个新项目里** | `python3 ~/pinew/tools/preflight.py --cmd '<检查命令>'` | 不花 token：看 pi 会读哪些规则、规则里有没有“等确认”、检查命令在这台机器上能不能跑通；细节在第 2 节 |
 | **走开**（给一个提示，回来读结果） | `PINEW_VERIFY_TRUST=1 pd --verify -p "…"` | 终端安静到结束，只打印最后一条汇报，加几行 `[verify]` `[cost]` 汇报；写法和回退见第 1 节末 |
@@ -138,11 +138,11 @@ v2.1.5 起验证闭环也学会了分辨“**没跑起来**”：检查命令根
 
 - 不用管：pi 在上下文快满时自己压缩（压缩 = 把旧的部分写成摘要、保留最近的，**不删原始记录**）。但 pi 默认要到“窗口 − 16,384”才压，你的 1M 窗口模型就是约 103 万——基本等于不压。
 - **想让它在 350k 压缩（你在 Claude Code 里用的值）**：`python3 ~/pinew/tools/pinew.py compact-at 350k`（只改你 `settings.json` 里 `compaction.modelOverrides` 那几项，可撤销：`compact-at off`；先看 `compact-at 350k --dry-run`）。任务进行中压缩，压完接着干（沙箱实测 FACTS N48；**你的网关上也测过**：`python3 ~/pinew/tools/compact-check.py`，12-14，pi 1.8.0 + MiniMax-M3.1-Flash，2 万的触发点压了一次、四个暗号一个没丢，11 秒、约 0.8 美分，FACTS N50）。**没测的**：35 万这个规模——一次压缩会发一个约 35 万 token 的摘要请求（按你 `models.json` 里的单价估约 5 美分），网关会不会嫌大、摘要质量如何，要第一次真遇到才知道；遇到卡住或摘要明显丢事，告诉我。想自己再测一遍随时 `python3 ~/pinew/tools/compact-check.py`（约 1 美分、通常不到一分钟；`--dry-run` 只说明、不发请求；`--model 提供方/模型` 测别的模型，写法和上面的 `magpie/minimax-code/MiniMax-M3.1-Flash` 一样）。**你机器上现在是开着的**（12-14，FACTS N52）：15 个大窗口模型都在 35 万压缩一次，含默认的 MiniMax-M3.1-Flash；窗口 30 万的那个 pi 自己就在 29 万压缩；`compact-at off` 撤掉 pinew 写的这些。
-- 手动：`/compact 重点保留 X 的决定`；换话题就 `/new`（旧上下文每次请求都要重发，越长越贵）；`/session` 看用量，`/cost` 看本次累计。
+- 手动：`/compact 重点保留 X 的决定`；换话题就 `/new`（旧上下文每次请求都要重发，越长越贵；开着的预设会带到新会话里，v2.1.12 起；想回默认档用 `/preset none`）；`/session` 看用量，`/cost` 看本次累计。
 
 ## 5. 命令速查
 
-`/preset`（或 `Ctrl+Shift+U` 轮换）· `/plan` `/todos` · `/verify` · `/undo` · `/budget` · `/cost` · `/delegate`（派一个子 agent 去查东西；默认关（你的网关上实测过，**一般别开**，FACTS I13），`pi --delegate` 开，每次请求多约 100 token；**带 `--tools` 白名单时要写成 `--tools read,delegate --delegate`**，不然 delegate 会被一起挡掉、中途 `/delegate on` 也加不上，FACTS I11） · `/model`（换模型，会断一次缓存） · `/thinking` 或 `Shift+Tab`（换思考档） · `/new` `/resume` `pi --continue` · 提示模板 `/review` `/commit` `/explain` `/init` · 技能 `/skill:debug` `/skill:refactor`。
+`/preset`（或 `Ctrl+Shift+U` 轮换；`/preset none` 回默认档）· `/plan` `/todos` · `/verify` · `/undo` · `/budget` · `/cost` · `/delegate`（派一个子 agent 去查东西；默认关（你的网关上实测过，**一般别开**，FACTS I13），`pi --delegate` 开，每次请求多约 100 token；**带 `--tools` 白名单时要写成 `--tools read,delegate --delegate`**，不然 delegate 会被一起挡掉、中途 `/delegate on` 也加不上，FACTS I11） · `/model`（换模型，会断一次缓存） · `/thinking` 或 `Shift+Tab`（换思考档） · `/new` `/resume` `pi --continue` · 提示模板 `/review` `/commit` `/explain` `/init` · 技能 `/skill:debug` `/skill:refactor`。
 
 **想知道它在你的模型上到底行不行**：`python3 ~/pinew/tools/live-check.py`（验证闭环、插话、计划模式各跑一次，输出每项 PASS / PARTIAL / FAIL；前三项实测不到 1 美分、不到一分钟——pi 1.8.0 + MiniMax-M3.1-Flash、真网关、6 次完整运行，每次 16–20 次请求、$0.0030–0.0034，换更贵或更慢的模型会按比例变。v2.1.5 起多第四项 `unattended`（走开用法遇到“先给计划、等确认”的项目规则会不会停在计划；deep 档跑一到两次，12-18 实测第一次：7 次请求、26 秒、$0.0019，模型没停；四项一起 23 次请求、$0.0049、合计约 1 分钟，同一模型和版本，n = 1，FACTS N60）；只跑某几项：`live-check.py verify steer`；先加 `--dry-run` 看它要做什么，不发请求）；自动压缩用 `python3 ~/pinew/tools/compact-check.py`。
 

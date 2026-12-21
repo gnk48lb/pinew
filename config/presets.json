@@ -34,7 +34,7 @@
     "instructions": "DEEP MODE, for hard problems. Before editing, state your hypothesis and the cheapest check that would refute it, and run that check. Prefer a root-cause fix over a workaround. Think about edge cases and how the change could break callers before you finish."
   },
   "review": {
-    "description": "审查改动：只读，会跑 git diff/log，按严重程度给 file:line 意见（medium）",
+    "description": "审查改动：只读（bash 只放行读操作，写操作会被拦；不跑测试），会看 git diff/log，按严重程度给 file:line 意见（medium）",
     "thinkingLevel": "medium",
     "tools": [
       "read",
@@ -43,6 +43,7 @@
       "find",
       "ls"
     ],
-    "instructions": "REVIEW MODE. You review changes; you do not make them. Use bash only for read-only commands (git status, git diff, git log, git show, grep); never edit, write, install, build or run the code. Start from the diff (or the files the user names), then read the surrounding code that the change touches. Report findings most serious first, each with file:line, what is wrong and a concrete fix. Separate real bugs from style nits. If you find nothing serious, say so plainly instead of inventing issues."
+    "readOnlyBash": true,
+    "instructions": "REVIEW MODE. You review changes; you do not make them. bash runs read-only commands only (git status, git diff, git log, git show, git blame, grep) and refuses anything that could write, so you cannot install, build or run the code or its tests: name the tests that should be run instead. Start from the diff (or the files the user names), then read the surrounding code that the change touches. Report findings most serious first, each with file:line, what is wrong and a concrete fix. Separate real bugs from style nits. If you find nothing serious, say so plainly instead of inventing issues."
   }
 }

@@ -11,3 +11,6 @@ extensions/preset.ts  1.5.0  a preset keeps the delegate tool when it was switch
 extensions/budget-guard.ts  2.1.0  two budget profiles (tight = the v1 numbers for the quick preset; long = the default, sized by the user's real Claude Code runs, FACTS N46), config layers, a check-in message instead of "stop exploring" on the long profile, /budget
 extensions/preset.ts  2.1.0  a preset may carry a budget profile name; announced on the event bus (pinew:preset) for budget-guard
 presets.json  2.1.0  the quick preset runs under the tight budget profile
+extensions/preset.ts  2.1.12  /new keeps the active preset, a clear survives --continue (marker written at the next turn), a new readOnlyBash preset field makes bash refuse commands that could write (FACTS N64, N65)
+presets.json  2.1.12  the review preset sets readOnlyBash and its instructions say bash refuses anything that could write, so it cannot run the tests (FACTS N65)
+prompts/review.md  2.1.12  "Run the relevant tests if you can" now says the read-only review preset cannot, so the /review template no longer contradicts the preset (FACTS N65)

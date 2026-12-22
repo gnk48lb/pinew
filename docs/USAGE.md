@@ -81,7 +81,8 @@ PINEW_VERIFY_TRUST=1 pd --verify -p "$(cat ~/pinew-runs/task.md)"
 herdr 是终端里的多 agent 窗格管理器，Alma 是它的图形客户端。pi 在里面就是一个**照常运行的终端程序**，`~/.pi/agent` 里的 AGENTS.md、扩展、预设原样生效。来源和没测的部分见 FACTS N59、N60：
 
 - **herdr 默认不动 pi。** 只有你自己运行 `herdr integration install pi`，才会往 `~/.pi/agent/extensions/` 写**一个文件**（`herdr-agent-state.ts`，让它更准地显示“工作中 / 空闲”、能恢复会话）；`herdr integration uninstall pi` 删掉它。装不装都行；装了以后 pinew 的 `status` / `doctor` 照常（测过）。
-- **pinew 会告诉 herdr“我在等你”（v2.1.5）**：`extensions/herdr-blocked.ts` 在 herdr 窗格里把 pinew 的菜单（危险操作的“允许吗？”、计划模式的“下一步？”、验证的“运行这个命令吗？”）报成 blocked。**这要先装上面那个集成**，否则 herdr 收不到。装了以后，你走开时窗格显示“需要输入”而不是一直“工作中”，Alma 里它排在最前。标签只写 `Input required (select)` 这类固定文字，**不含命令内容**（herdr 会把标签放进通知）；在 herdr 之外这个文件什么都不做。herdr 对**当前标签页**不弹通知，所以你就在那个窗格里点菜单不会被吵到。
+- **首次启动**：欢迎框按 `Enter`；接着弹出的设置页按 `Esc` 关掉。按 `Enter` 会给它查到的其他 agent（比如 Claude Code）也装插件、改它们的配置（读源码得出）。
+- **pinew 会告诉 herdr“我在等你”（v2.1.5；12-22 在 WSL2 真机上确认过，herdr 0.9.5 + pi 1.8.0）**：`extensions/herdr-blocked.ts` 在 herdr 窗格里把 pinew 的菜单（危险操作的“允许吗？”、计划模式的“下一步？”、验证的“运行这个命令吗？”）报成 blocked。**这要先装上面那个集成**，否则 herdr 收不到。装了以后，你走开时窗格显示“需要输入”而不是一直“工作中”，Alma 里它排在最前。标签只写 `Input required (select)` 这类固定文字，**不含命令内容**（herdr 会把标签放进通知）；在 herdr 之外这个文件什么都不做。herdr 对**当前标签页**不弹通知，所以你就在那个窗格里点菜单不会被吵到。
 - **启动**：窗格里就是你的 shell，想用预设就在里面敲 `pq` / `pe` / `pd` / `prv`，直接 `pi` 是默认档。Alma 新建 pi 窗格时跑的是不是 `pi`、能不能指定预设，**我没验证**。
 - **键**：herdr 默认前缀键是 `Ctrl+B`（和 tmux 一样），pi 输入框里的 `Ctrl+B`（光标左移）会被它先接走，用 `←` 键即可，或在 herdr 配置里换前缀；它的文档说默认键位“前缀优先、不抢输入”，pi 的其余键应当照常——**Alma 里的 `Alt+Enter` / `Ctrl+Q` 我没逐个按过**，哪个没反应告诉我。
 - **菜单**要点一下才能继续。Alma 的对话视图读的是会话记录，菜单不在里面（我的推断，没验证），要切到“终端画面”再选。

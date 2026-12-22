@@ -55,8 +55,8 @@
 
 A. **（已做，12-21）核实 Grok 文档里的隐患**：见上；发了 v2.1.12（FACTS N64–N66）。子代理检查（12-20，PARTIAL，FACTS I13）的决定不变：默认关，要挡“再派一次”得用代码约束并再量一次（约 5 美分），等他真开始用 `/delegate` 再说（HANDOFF 37）。
 B. **（已做，12-22）压缩事实调查**：FACTS N67；做了“压缩后提示会话文件”和 `/cost` 补账（v2.1.13，N68）。看过没做（理由在 N68）：budget-guard 数摘要调用、自定义摘要说明、压缩后自动重读文件、`/context`。真模型会不会去翻会话文件没量过（n = 0）：靠他日常 350k 压缩的使用 + `FRICTION.md`，不主动开真网关实验。
-C. **herdr / Alma 实装 + 问他一个问题**（**herdr / Alma 这一问 12-22 已发出，等他答**；MCP 那问等这个答完再问）：B 做完了，问他“现在装 herdr / Alma 吗”和“v3 的 MCP 要接哪 1–2 个外部服务”（一次一个）；他想做时我陪着一步一步来（先说花费、先读源码再装；用 herdr 的 TUI，不用原生 Herdr 应用；Ctrl+B 前缀和 pi 的光标左移冲突要处理）；不催。
-D. **宣布“定制完成”**：A–C 做完后，我回头把 `docs/LESSON.md` / `docs/USAGE.md` 对着最终版本核一遍，再教他怎么合理用（课 2–5，他原来的计划是定制完再学；12-19 19:32 他让我定，我定的就是这个顺序）。他随时想试某一课就试（`docs/LESSON.md`），报摩擦就记 `FRICTION.md` 并插队。
+C. **herdr / Alma 实装（进行中，12-22 起）**：他 12-22 13:08 拍板装 herdr TUI + Alma，要求一步一步带装并真机验证 `herdr-blocked.ts`。沙箱里已用真二进制跑通全链路（FACTS N69）。步骤（一次一条命令）：① 下载 herdr 0.9.5（固定 SHA-256）到 `~/.local/bin`——**已发给他，等输出**；② `herdr integration install pi`；③ 在一个测试目录里开 `herdr` → 起 `pi` → 让它删一个测试子目录触发安全闸，看侧栏是否 blocked（要开 magpie，花费估计不到 1 美分）；④ 真实终端按键（Ctrl+B 前缀冲突、Ctrl+Shift+U、Shift+Tab、Ctrl+O）；⑤ Alma：先试 Linux 版（WSLg 显示），不行再说 `alma-server` 配 Windows 版（两条都没人实测过）。装完**先别宣布定制完成**：和他逐项过 v3 MCP（问接哪些服务）、v4 / v5 哪些做哪些砍，最后一起核对第 2–5 课（他 12-22 的要求）。
+D. （在 C 和逐项过完之后）**宣布“定制完成”**：A–C 做完后，我回头把 `docs/LESSON.md` / `docs/USAGE.md` 对着最终版本核一遍，再教他怎么合理用（课 2–5，他原来的计划是定制完再学；12-19 19:32 他让我定，我定的就是这个顺序）。他随时想试某一课就试（`docs/LESSON.md`），报摩擦就记 `FRICTION.md` 并插队。
 
 1. **（已完成，12-14 12:42）`compact-at 350k` 已开**：他贴回输出——16 个声明模型里补设 4 个（Claude 系）、11 个本来就设过（说明这条命令他之前跑过一遍）、1 个窗口 30 万的跳过；默认模型 MiniMax-M3.1-Flash 在 35 万压缩（FACTS N52，原文 `docs/evidence/compact-at-20261214.txt`）。`compact-at off` 只撤 pinew 写的这些。
 2. **（已完成，12-14）压缩真网关检查通过**：他跑了 `update && compact-check`，PASS（pi 1.8.0 · `magpie/minimax-code/MiniMax-M3.1-Flash` · n = 1：25,014 → 8,865 token，四个暗号一个没丢，11 秒、约 0.8 美分；FACTS N50，原文 `docs/evidence/compact-check-20261214.txt`）。工具设计见 CHANGELOG `[2.1.1]` 和 `tools/compact-check.py` 开头；`check.py` 组“compact check”8 项（含“模型名里带斜杠”）。
@@ -80,6 +80,7 @@ D. **宣布“定制完成”**：A–C 做完后，我回头把 `docs/LESSON.md
 - 12-11 问他的二选一（“最近有没有用 pi”）他答了：**最近基本没用 pi 做自己的事**，真正在做的是 DeepAgentsRefactor，用的是 Claude Code 桌面版；问题已关。
 - ~~一条命令（v2.1.12）：`update`~~ 被下面这条取代（`update` 只拉最新的 Release，一次拉到最新）。
 - 一条命令（v2.1.13）：`python3 ~/pinew/tools/pinew.py update`——不花 token、几秒，只换 `~/pinew` 这个克隆；拉完什么都不用做。**12-22 已在消息里给他**（假 HOME 里从 v2.1.10 重演过：拉到 `96794c7`，`update` 正常结束）；他回不回都不挡后面的工作。
+- herdr 带装第 ① 步（12-22 已在消息里给他）：`mkdir -p ~/.local/bin && curl … herdr-linux-x86_64 && sha256sum -c && chmod +x && herdr --version`（约 29 MB，只新增 `~/.local/bin/herdr` 一个文件；退回 = 删掉它）。
 - 其余没有。
 
 ## 开放问题（只有用户能答；一次一个，二选一；他没回就先做不依赖答案的部分）
@@ -139,3 +140,4 @@ D. **宣布“定制完成”**：A–C 做完后，我回头把 `docs/LESSON.md
 | 2026-12-20 | 主力工程师 session（云端会话） | 他 12-20 18:01 贴回 v2.1.10 的 `update && delegate-check` 输出：判 PARTIAL（真网关 · pi 1.8.0 · MiniMax-M3.1-Flash · n = 3 对 + 1 探针；$0.0529、192 秒）。我读数：助手按设计工作、追问 0.17 倍、主对话少背约 17k token；但 7.6 句追问回本（线 7）、5/6 次又派助手。决定：默认仍关，不改 `delegate.ts`；证据存 `docs/evidence/delegate-check-20261220.txt`，写 FACTS I13、手册 §5 的用法、HANDOFF 37（文字提示不是约束）；检查工具里的“估算”换成实测，结论里加“问细节时明说直接读文件”并去掉多余空格。发 v2.1.11。 |
 | 2026-12-21 | 主力工程师 session（云端会话） | 他 12-20 22:57 交来 Grok bot 写的文档（“可以参考，你还是自己决定”）。我当线索逐条复现：预设 `/new` 丢档（pi 1.5.0 / 1.8.0 / 1.10.0 都复现）和清档复活是真的，修了（`/new` 带着档位、清档下一回合写标记，N64）；`review` 档只读只靠提示词、和 `/review` 模板矛盾，实测 plan 模式的词表直接拿来用会误拦 8 条常见读命令又放过 `cat x | bash`，所以另写 `extensions/lib/readonly.ts`（145 条命令判定表 + 整条运行 + `/new` + `--continue`，N65）；plan + verify 叠加没有冲突（一次续跑带两条消息，N66）；验收测试对 make 的依赖修了（有 / 无 make 各 43 项通过）；delegate 清单那条没改（理由在 CHANGELOG）；README / STATE 的流水账收短。新增三组测试共 21 项，三个 pi 版本各 0 失败，故意弄坏的变体都被抓到。发 v2.1.12。下一件：压缩事实调查（下一步 B）。 |
 | 2026-12-22 | 主力工程师 session（云端会话） | 查 pi 的压缩机制（读 1.8.0 / 1.10.0 文档和代码 + 记日志的探针扩展，沙箱 · 模拟网关 · pi 1.5.0 / 1.8.0 / 1.10.0）：摘要请求不经过任何扩展钩子、摘要只看工具输出前 2000 字符、压缩不删会话记录、pi 把摘要花费记在压缩条目上（pinew 的 `/cost` 漏了）。做了 `compact-note.ts`（`context` 钩子给摘要补“旧对话在哪”）和 `/cost` 补账，新增 18 项测试，故意弄坏 4 处都抓到；发 v2.1.13。 |
+| 2026-12-22 午后 | 主力工程师 session（云端会话） | 他拍板装 herdr + Alma。读 herdr 安装脚本和相关源码；沙箱（低权限 + 断网）里用真的 herdr 0.9.5 二进制 + pi 1.8.0 + pinew 实测：安全闸弹窗时显示 blocked，去掉 `herdr-blocked.ts` 对照只显示 working；herdr 扩展对请求 +0（FACTS N69）。Alma 闭源、文档没提 WSL。开始带装第 1 步。 |

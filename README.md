@@ -6,7 +6,7 @@ pinew 是给 pi（pi.dev 终端 coding agent）做的定制包：在用户自己
 
 ## 状态
 
-- 当前版本 **v2.1.12**：修了预设的两处问题（`/new` 悄悄退回可写档；清档后 `--continue` 旧档复活），`review` 档（`prv`）的只读从“提示词里要求”改成代码拦写操作（不跑测试，只列出该跑哪些），补了 plan 模式 + `--verify` 叠加的测试，验收测试不再依赖 `make`。默认请求前缀 +0 token，`prv` 多约 25 token。细节：`CHANGELOG.md`、`docs/FACTS.md` N64–N66。
+- 当前版本 **v2.1.13**：长任务压缩后，模型会被告知完整旧对话存在哪个会话文件（摘要有损，记录没丢）；`/cost` 现在算进压缩摘要那次调用。默认请求前缀 +0 token，压缩后每个请求多约 176 token。上一版 v2.1.12 修了预设的两处问题、`review` 档改成代码拦写操作。细节：`CHANGELOG.md`、`docs/FACTS.md` N64–N68。
 - 默认关着的：子代理 `delegate`（在真网关上实测判 PARTIAL，什么时候值得开见 `docs/USAGE.md` §5、FACTS I13）和验证闭环 `--verify`。
 - 上次停在哪、下一步是什么：`docs/STATE.md`；每一版的变化和数字：`CHANGELOG.md`；怎么用：`docs/USAGE.md`。
 
@@ -67,6 +67,7 @@ pi 起不来：`pi -ne` 能进去（不加载扩展），然后跑 `doctor`；�
 | 安全带 | `extensions/safety-gate.ts` | 拦危险 bash（`rm -r`、sudo、`git reset --hard`…）、写 `.git/` `.env`、读密钥文件 | 0 |
 | 预算护栏 | `extensions/budget-guard.ts` | 一次运行输出 token / 调用次数 / 费用超限时提醒一次，再超则中止；v2.1.0 起分两档：`tight`（原数字，`quick` 预设用）和 `long`（默认，宽 5–7 倍）；`/budget` 查看 / 切换；数字写在 `config/budget.json`，可被 `~/.pi/agent/budget.json` 和项目 `.pi/budget.json` 覆盖 | 0 |
 | 预设 | `extensions/preset.ts` + `config/presets.json` | `pi --preset explore`（只读）、`deep`（高思考） | 0 |
+| 压缩后回查 | `extensions/compact-note.ts` | 上下文压缩后，在摘要末尾告诉模型完整旧对话在哪个会话文件、怎么只搜不整读；`PINEW_COMPACT_NOTE=off` 关 | 0（压缩后约 +176） |
 | 提示模板 | `prompts/` | `/init` `/review` `/commit` `/explain`（`/plan` 自 v1.4.0 起是计划模式扩展） | 0（用时 +40） |
 | 隐藏技能 | `skills/` | `/skill:debug`、`/skill:refactor`（只能手动触发） | 0（用时 +97） |
 

@@ -108,6 +108,7 @@ v1 明显的短板（用户的原话：“底座稳，但东西精简、配置�
 38. **pi 在 `/new`、resume、fork 时会重建扩展（内存状态没了），而且只在有回合时才把工具集记进会话**（v2.1.12，FACTS N64）：扩展里放在内存的状态（当前预设名之类）过不了 `/new`。要跨 `/new` 就放 `globalThis[Symbol.for("pinew.…")]`（同进程，不写盘）；要跨进程（`--continue`）就写会话条目，而且**条目要等下一回合再写**（`turn_start`），否则会话里的条目和 pi 自己记的工具集对不上（恢复出来一半是新档、一半是旧工具）。RPC 里 `/new` 还会让每个扩展的 `session_start` 跑两次（pi 1.5.0 上看到），处理函数要做到重复执行也没事，别指望“只通知一次”。
 39. **“只读”要用代码拦，不能只写在提示词里；通用的词表也不能直接拿来当护栏**（v2.1.12，FACTS N65）：review 档原来只靠提示词，还和 `/review` 模板互相矛盾（“别跑代码” / “能跑就跑测试”）；plan 模式的词表会误拦 `2>&1`、`grep "=>"`、路径里带 `code` 的命令，又放过 `cat x | bash`、`git branch newb`。现在的做法（`extensions/lib/readonly.ts`）：每条命令的第一个词走白名单 + 几个会写的参数，引号里的内容当数据；它是防误操作的护栏，不是沙箱。新加预设想要同样的约束，写 `"readOnlyBash": true`。
 40. **别人（包括别的模型）写的“下一步建议”文档，当线索不当命令**（v2.1.12）：Grok bot 给的那份文档，我逐条复现：`/new` 丢档、清档复活、review 只靠提示词是真的，修了；plan + verify 叠加没问题（补了测试）；验收测试依赖 make 是真的，修了；delegate 清单只记 `read` 路径是真的但不值得动，写进 CHANGELOG 的 “Considered and left alone”。每一条先复现、再决定做不做，不做的要写理由。
+41. **压缩那次调用对扩展是半透明的**（v2.1.13，FACTS N67、N68）：摘要请求不经过 `context` / `before_provider_request` / `after_provider_response`，扩展只能在 `session_before_compact`（取消或整个接管）和 `session_compact`（事后）介入；它的花费记在压缩条目的 `usage` 上而不是助手消息上，任何只数助手消息的累计都会漏掉它。要在压缩后给模型补话，用 `context` 钩子改“发出去的那份拷贝”，别写进会话（否则下一次压缩会把它总结进去、叠成两份）。
 
 ## 6. 十二条硬结论（摘要；证据、范围、n 在 `FACTS.md`）
 

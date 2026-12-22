@@ -295,19 +295,28 @@ class World:
         """One RPC session driven by a list of actions: a prompt (a slash command is done at its response), or "NEW" for pi's new_session (what `/new` does).
         session=True lets pi write its session file (into <agent dir>/sessions). steps/final: the mock's scripted tool calls (see step()); each prompt of a fresh
         conversation starts again at steps[0]. Returns the body of every model request made."""
+        return self.rpc_run(a, actions, args=args, session=session, timeout=timeout, steps=steps, final=final)[0]
+
+    def rpc_run(self, a, actions, args=(), session=False, timeout=60, steps=None, final="OK", env=None, cwd=None):
+        """rpc_script that also returns the events of every action, and understands "COMPACT" (pi's compact command, done at its response). Returns (bodies, events)."""
         self.set_script(steps or [], final)
         before = self.nlines()
-        r = Rpc(a, self.cwd, args=args, session=session)
+        r = Rpc(a, cwd or self.cwd, args=args, session=session, env=env)
+        evs = []
         try:
             for m in actions:
                 if m == "NEW":
                     r.request("new_session")
                     time.sleep(0.4)
+                elif m == "COMPACT":
+                    r._send({"type": "compact"})
+                    evs += r._read(lambda e: e.get("type") == "response" and e.get("command") == "compact", timeout)
+                    time.sleep(0.4)
                 else:
-                    r.prompt(m, timeout)
+                    evs += r.prompt(m, timeout)
         finally:
             r.close()
-        return [x.get("body", x) for x in self.rows_since(before)]
+        return [x.get("body", x) for x in self.rows_since(before)], evs
 
     def fresh(self):
         """A brand-new agent dir with pinew installed (shared by the read-only checks)."""
@@ -1156,6 +1165,171 @@ def c_cost(w):
         ok("cost (print mode): the stderr line has the documented shape", False, (cl, p.stderr[-300:], len(us)))
     p, rows = w.pi(a, [], prompt="hi", steps=[], env={"PINEW_COST_LINE": "off"})
     ok("cost (print mode): PINEW_COST_LINE=off writes nothing to stderr", "[cost]" not in p.stderr, p.stderr[-200:])
+
+
+# What the compaction note and the compaction line in /cost rest on (FACTS N67; pi 1.5.0, 1.8.0 and 1.10.0 behave alike here).
+NOTE_HEAD = "[pinew] The turns before this summary were compacted away."
+BIG_OUT = "python3 -c \"print(''.join(chr(97 + i % 26) for i in range(5000)))\""     # 5,000 characters: the summarizer reads only the first 2,000 of a tool result
+BIG_TAIL = "".join(chr(97 + i % 26) for i in range(3000, 5000))                      # characters 3000-4999 of that output: past what the summarizer saw
+COMPACT_SETTINGS = {"compaction": {"keepRecentTokens": 300}}                          # the mock conversation is tiny; with pi's 20k keep window there would be nothing to cut
+COMPACT_STEPS = [step(BIG_OUT), step("echo two"), step("echo three")]
+# For a conversation that is compacted twice: the first request of the prompts alpha, gamma and delta each gets one big tool output (the other prompts just get the final
+# text), whatever number of tool calls the conversation already holds after the first compaction (the mock picks its step by that number).
+TWICE_STEPS = [[dict(step("python3 -c \"print('%s' * 800)\"" % tag), when_last_user_contains=name) for name, tag in (("alpha", "A-"), ("gamma", "G-"), ("delta", "D-"))]] * 8
+NOTE_HARNESS = """
+const { noteFor } = await import(process.argv[2]);
+console.log(JSON.stringify(JSON.parse(process.argv[3]).map((p) => noteFor(p))));
+"""
+
+
+def msg_text(m):
+    c = m.get("content")
+    if isinstance(c, str):
+        return c
+    return "|".join((x.get("text") or "<%s>" % x.get("type")) if isinstance(x, dict) else str(x) for x in c)
+
+
+@check("compact note")
+def c_compact_note(w):
+    """compact-note.ts (v2.1.13): after a compaction the summary the model sees ends with a pointer to the session file, which still holds the whole earlier
+    conversation. The note is added to a COPY of the conversation by a `context` handler, so it is in every request after the compaction and nowhere else."""
+    import shlex
+
+    def setup(name):
+        a = w.agent(name, extra_settings=COMPACT_SETTINGS)
+        rc, out = w.pinew(a, "install")
+        if rc != 0:
+            raise RuntimeError("install failed:\n" + out)
+        return a
+
+    def run(a, actions, **kw):
+        return w.rpc_run(a, actions, steps=COMPACT_STEPS, final="FINAL", **kw)
+
+    first = lambda b: msg_text(b["messages"][0])
+    has = lambda b: NOTE_HEAD in json.dumps(b, ensure_ascii=False)
+    summary_at = lambda bodies: [i for i, b in enumerate(bodies) if not b.get("tools")]       # the summarizer is the one request that declares no tools
+
+    # (1) the default: a compaction in the middle of a session, then the same session resumed in a second process
+    a = setup("note-on")
+    b1, e1 = run(a, ["alpha task", "beta task", "COMPACT", "gamma task"], session=True)
+    b2, e2 = run(a, ["delta task"], args=("--continue",), session=True)
+    allb = b1 + b2
+    summ = summary_at(allb)
+    ok("compact note: the manual compaction made exactly one summary request (the one request without tools)", len(summ) == 1, "%d requests, no-tools at %s" % (len(allb), summ))
+    if len(summ) == 1:
+        s = summ[0]
+        pre, post = allb[:s], allb[s + 1:]
+        ok("compact note: every request after the compaction starts with the summary and carries the note exactly once",
+           bool(post) and all("<summary>" in first(b) and first(b).count(NOTE_HEAD) == 1 for b in post), [first(b)[-160:] for b in post[:1]])
+        ok("compact note: no request before the compaction carries it, and neither does the summary request (an uncompacted session pays 0 tokens)",
+           bool(pre) and not any(has(b) for b in pre) and not has(allb[s]))
+        ok("compact note: the requests of the resumed session (--continue) carry it too: it is derived from the session file, not remembered in memory",
+           bool(b2) and all(first(b).count(NOTE_HEAD) == 1 for b in b2))
+        files = sorted((a / "sessions").rglob("*.jsonl"))
+        m = re.search(r"saved in (\S+), one JSON entry", first(post[0]))
+        ok("compact note: the path in the note is the session file pi wrote", len(files) == 1 and bool(m) and m.group(1) == str(files[0]), "%s | %s" % (files, first(post[0])[-260:]))
+        ok("compact note: that file still holds what the summary lost (the end of the 5,000-character tool output, past the 2,000 characters the summarizer read)",
+           len(files) == 1 and BIG_TAIL in files[0].read_text(), files)
+        ok("compact note: system prompt and tool declarations are byte-identical in every request, before and after the compaction (only the first message changes)",
+           len({w.fingerprint(b, a)["sha256"] for b in allb if b.get("tools")}) == 1)
+
+        # (2) switched off: nothing anywhere, and the requests before the compaction are the same as with it on
+        a2 = setup("note-off")
+        b3, _ = run(a2, ["alpha task", "beta task", "COMPACT", "gamma task"], session=True, env={"PINEW_COMPACT_NOTE": "off"})
+        norm = lambda b: re.sub(r"toolu_\w+", "ID", json.dumps(b, sort_keys=True, ensure_ascii=False).replace(str(a2), "<A>").replace(str(a), "<A>"))
+        ok("compact note: PINEW_COMPACT_NOTE=off: no request carries it", bool(b3) and not any(has(b) for b in b3))
+        ok("compact note: before the compaction the requests are byte-identical with the note on and off (prefix cost 0)",
+           summary_at(b3) == [s] and [norm(b) for b in b3[:s]] == [norm(b) for b in b1[:s]], (summary_at(b3), s))
+
+    # (3) compacting again: one note, not two; the summarizer's second round (it gets the first summary as input) never sees the note
+    a3 = setup("note-twice")
+    b4, _ = w.rpc_run(a3, ["alpha task", "beta task", "COMPACT", "gamma task", "delta task", "COMPACT", "epsilon task"], steps=TWICE_STEPS, final="FINAL", session=True)
+    rounds, last_i = [], None                            # one compaction can need two summary requests (older turns + the cut-off start of the turn): group the consecutive ones
+    for i in summary_at(b4):
+        if last_i is not None and i == last_i + 1:
+            rounds[-1].append(i)
+        else:
+            rounds.append([i])
+        last_i = i
+    ok("compact note: a second compaction really happened (two groups of summary requests)", len(rounds) == 2, "%d requests, no-tools at %s" % (len(b4), summary_at(b4)))
+    if len(rounds) == 2:
+        comps = [json.loads(x) for f in sorted((a3 / "sessions").rglob("*.jsonl")) for x in f.read_text().splitlines() if '"type":"compaction"' in x.replace(" ", "")]
+        fed = bool(comps) and any(comps[0]["summary"] in msg_text(m) for i in rounds[1] for m in b4[i]["messages"])
+        ok("compact note: the second summarizer round is given the first summary as input (the reason it must never contain the note)", fed, [c["summary"][:80] for c in comps[:1]])
+        last = b4[rounds[1][-1] + 1:]
+        ok("compact note: after the second compaction the note is there once, and no summary request contains it",
+           bool(last) and all(first(b).count(NOTE_HEAD) == 1 for b in last) and not any(has(b4[i]) for r in rounds for i in r), [first(b)[-160:] for b in last[:1]])
+
+    # (4) no session file (pi --no-session): nothing to point at, nothing added, nothing breaks
+    a4 = setup("note-nosession")
+    b5, e5 = run(a4, ["alpha task", "beta task", "COMPACT", "gamma task"], session=False)
+    ok("compact note: with --no-session the compaction still works, no request carries the note, no extension error",
+       len(summary_at(b5)) == 1 and not any(has(b) for b in b5) and not [e for e in e5 if e.get("type") == "extension_error"], (len(b5), summary_at(b5)))
+
+    # (5) a path with a space: the example command in the note must work as printed
+    a5 = setup("note with space")
+    b6, _ = run(a5, ["alpha task", "beta task", "COMPACT", "gamma task"], session=True)
+    s6 = summary_at(b6)
+    files6 = sorted((a5 / "sessions").rglob("*.jsonl"))
+    mm = re.search(r"for example: (grep -n 'keyword' .*) \| cut -c1-400", first(b6[s6[0] + 1]) if len(s6) == 1 and s6[0] + 1 < len(b6) else "")
+    words = shlex.split(mm.group(1)) if mm else []
+    ok("compact note: a session path with a space is quoted, so the grep example splits into its four words and the last one is the file",
+       len(files6) == 1 and " " in str(files6[0]) and len(words) == 4 and words[3] == str(files6[0]), (words, files6))
+
+    # (6) the text itself, for paths a shell would act on
+    paths = ["/home/u/.pi/agent/sessions/--home-u-proj--/2026-12-21T10-00-00-000Z_abc.jsonl", "/tmp/a b/c.jsonl", "/tmp/it's here/x.jsonl", "/tmp/$HOME `id`/y;z&w|v>u<t.jsonl", "/tmp/日本語/x.jsonl"]
+    harness = w.dir / "note-harness.mjs"
+    harness.write_text(NOTE_HARNESS)
+    r = subprocess.run(["node", "--experimental-strip-types", "--no-warnings", str(harness), (REPO / "extensions" / "compact-note.ts").as_uri(), json.dumps(paths)],
+                       capture_output=True, text=True, timeout=120, cwd=str(w.dir))
+    try:
+        texts = json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        texts = []
+    bad = []
+    for p, t in zip(paths, texts):
+        e = re.search(r"for example: (grep -n 'keyword' .*) \| cut -c1-400", t)
+        ws = shlex.split(e.group(1)) if e else []
+        if not (len(ws) == 4 and ws[3] == p and t.startswith("\n\n" + NOTE_HEAD)):
+            bad.append((p, ws))
+    ok("compact note: the note is built right for %d odd paths (spaces, quotes, $, backticks, ; & | < >, non-ASCII): the example command always splits back into the exact path" % len(paths),
+       len(texts) == len(paths) and not bad, (bad, r.stderr[-300:]))
+
+
+@check("cost: compaction")
+def c_cost_compaction(w):
+    """/cost counts the summary call of a compaction the way pi's /session does. Before v2.1.13 it did not: pi writes that call's usage on the compaction entry,
+    not on an assistant message, so pinew saw only the assistant messages and the two totals drifted apart after every compaction."""
+    a = w.agent("cost-compact", extra_settings=COMPACT_SETTINGS)
+    rc, out = w.pinew(a, "install")
+    if rc != 0:
+        raise RuntimeError("install failed:\n" + out)
+    totals = r"输入 (\d+) \+ 命中 (\d+) \+ 写入 (\d+) · 输出 (\d+) · 命中 \d+% · 花费 ([0-9.]+)"
+
+    w.set_script(COMPACT_STEPS, "FINAL")
+    r = Rpc(a, w.cwd)
+    try:
+        r.prompt("alpha task", 60)
+        r.prompt("beta task", 60)
+        t0 = " ".join(notes(r.prompt("/cost")))
+        r._send({"type": "compact"})
+        evs = r._read(lambda e: e.get("type") == "response" and e.get("command") == "compact", 60)
+        time.sleep(0.4)
+        resp = next((e for e in evs if e.get("type") == "response" and e.get("command") == "compact"), {})
+        used = (resp.get("data") or {}).get("usage") or {}
+        r.prompt("gamma task", 60)
+        stats = r.request("get_session_stats")
+        t1 = " ".join(notes(r.prompt("/cost")))
+    finally:
+        r.close()
+    ok("cost: before any compaction the /cost text has no compaction part", bool(re.search(totals, t0)) and "压缩" not in t0, t0)
+    m = re.search(totals + r"（含 (\d+) 次压缩摘要 ([0-9.]+)）", t1)
+    tk = (stats or {}).get("tokens", {})
+    ok("cost: after a compaction /cost still equals pi's own get_session_stats, tokens and cost (the summary call is counted)",
+       bool(m) and bool(stats) and [int(x) for x in m.groups()[:4]] == [tk.get("input"), tk.get("cacheRead"), tk.get("cacheWrite"), tk.get("output")]
+       and abs(float(m.group(5)) - stats["cost"]) < 1e-6, "%s | %s" % (t1, stats))
+    ok("cost: /cost names the compaction part, and it is exactly the usage pi reported for the compaction",
+       bool(m) and int(m.group(6)) == 1 and abs(float(m.group(7)) - (used.get("cost") or {}).get("total", -1)) < 1e-6 and (used.get("input") or 0) > 0, "%s | %s" % (t1, used))
 
 
 @check("plan")

@@ -2,9 +2,9 @@
 
 **每个工作段结束前更新这一页**（它是下一个 session 接上的唯一入口）。只写现状和下一步，历史看 `git log` 和 `CHANGELOG.md`。
 
-- 最后更新：2026-12-21 · 更新者：主力工程师 session（云端会话）。**12-20 22:57 他交来一份 Grok bot 写的下一阶段文档（“可以参考，你还是自己决定”）**；我把它当线索，逐条自己复现、核实：预设的两处问题（`/new` 悄悄退回可写档、清档后 `--continue` 旧档复活）是真的，修了；`review` 档的“只读”只靠提示词、还和 `/review` 模板互相矛盾，改成代码拦；plan + verify 叠加没有冲突（补了测试）；验收测试对 `make` 的依赖是真的，修了；README / STATE 里上万字的流水账收短；`delegate` 清单那条看过没改（理由在 CHANGELOG）。发 **v2.1.12**（FACTS N64–N66）。更早的记录（v2.1.9 → v2.1.11：子代理检查，他 12-20 18:01 在真网关上跑出 PARTIAL）看下面的日志表、`CHANGELOG.md` 和 FACTS I11–I13。
-- 当前版本：**v2.1.12**（发版提交 `Release v2.1.12`；`package.json` 2.1.12；CHANGELOG `[2.1.12]`；比 v2.1.11 多：预设修正（`extensions/preset.ts`）、`review` 档的代码层只读（新 `extensions/lib/readonly.ts`、`config/presets.json`、`prompts/review.md`）、三个新测试组共 21 项、验收测试不再依赖 make、FACTS N64–N66、HANDOFF 38–40；负载指纹 `394d1014c31d` → `2923cba98f5e`，默认请求前缀 +0，`prv` 多约 25 token）。**他拉了 v2.1.12 之后会感觉到**：`pe` 里 `/new` 之后底栏还有 `preset:explore`（以前会悄悄退回可写档）；`/preset none` 回默认档，清掉之后 `--continue` 不会再把旧档带回来；`prv` 里写文件、跑测试、重定向这类命令会被拦，提示里写明能跑什么；别的一切照旧。**他累计会感觉到的**：`pq` 一切照旧；普通档的长任务不会在 60 次调用处被拦腰切断（150 次才提醒、400 次才停）；有 `/budget`；`compact-at 350k` 已开（15 个大窗口模型含默认的 MiniMax-M3.1-Flash 在 35 万压缩，FACTS N52）；`pinew.py status` 写的“已装 pinew v…”指的是装进 `~/.pi/agent` 的东西（AGENTS.md、设置、启动脚本），不是包版本。
-- 他的机器：pi **1.8.0**（12-08 升的；1.10.0 已出，他留在 1.8.0，1.10.0 只在沙箱 + 模拟网关上演练过，N62）；pinew 是 `~/pinew` 的 git 克隆，`python3 ~/pinew/tools/pinew.py update` 只拉最新的 `Release vX.Y.Z` 提交；他 12-20 18:01 在 v2.1.10（`update` nothing to do），**v2.1.11、v2.1.12 还没拉**。装进 `~/.pi/agent` 的东西最后一次变动在 v1.4.1，不需要重装。基线 v1.0.0 = `8e9114f`（哈希在 `docs/baseline/v1-SHA256SUMS.txt`，有意改动登记在 `docs/baseline/intentional-changes.txt`）。
+- 最后更新：2026-12-22 · 更新者：主力工程师 session（云端会话）。压缩事实调查做完（FACTS N67）：摘要请求不经过任何扩展钩子，摘要只看工具输出前 2000 字符，压缩不删会话记录。据此发 **v2.1.13**（N68）：压缩后在摘要末尾告诉模型完整旧对话在哪个文件、怎么只搜不整读；`/cost` 算进压缩摘要那次调用（以前漏了，和 `/session` 对不上）。更早的记录看下面的日志表、`CHANGELOG.md` 和 FACTS。
+- 当前版本：**v2.1.13**（发版提交 `Release v2.1.13`；`package.json` 2.1.13；CHANGELOG `[2.1.13]`；比 v2.1.12 多：新扩展 `extensions/compact-note.ts`、`extensions/cost-line.ts` 补账、两个新测试组 18 项、FACTS N67–N68、HANDOFF 41；负载指纹 `2923cba98f5e` → `6a758ac4603f`，默认请求前缀 +0，压缩后每个请求 +约 176 token）。**他拉了之后会感觉到**（从 v2.1.10 起累计）：长任务压缩后，模型手里有旧对话的文件位置；压缩后 `/cost` 和 `/session` 对得上，并写出压缩花了多少；`pe` 里 `/new` 后底栏还有 `preset:explore`；`/preset none` 回默认档且 `--continue` 不带回旧档；`prv` 里写文件 / 跑测试 / 重定向的命令会被拦并说明能跑什么。更早累计的：`pq` 照旧；普通档长任务 150 次调用才提醒、400 次才停；有 `/budget`；`compact-at 350k` 已开（N52）；`pinew.py status` 的“已装 pinew v…”指装进 `~/.pi/agent` 的东西，不是包版本。
+- 他的机器：pi **1.8.0**（12-08 升的；1.10.0 已出，他留在 1.8.0，1.10.0 只在沙箱 + 模拟网关上演练过，N62）；pinew 是 `~/pinew` 的 git 克隆，`python3 ~/pinew/tools/pinew.py update` 只拉最新的 `Release vX.Y.Z` 提交；他 12-20 18:01 在 v2.1.10（`update` nothing to do），**v2.1.11 – v2.1.13 还没拉**。装进 `~/.pi/agent` 的东西最后一次变动在 v1.4.1，不需要重装。基线 v1.0.0 = `8e9114f`（哈希在 `docs/baseline/v1-SHA256SUMS.txt`，有意改动登记在 `docs/baseline/intentional-changes.txt`）。
 - **会话环境（12-03 起）**：云端会话，`add_repo(…, access="push")` 成功，`git push origin HEAD:main` 能推（HANDOFF §5.23）；仓库是公开的，用户那边 `pinew.py update`（git 模式）直接拉，不用 tar.gz。沙箱：`. dev/env.sh` 后 `python3 tools/check.py`（pi 1.5.0 在 `/root/rt`；另有 `/root/rt-1.8.0`、`rt-1.9.0`、`rt-1.9.1`、`rt-1.10.0`，用 `PI_BIN=<目录>/node_modules/.bin/pi` 选版本；新会话里这些要重装，见 `dev/README.md`）。
 - 用户 WSL 上 pinew 的状态：**已装好**（11-26，FACTS M7），12-02 跑完 v2.0 第一次验收（FACTS N）；`collect-state` 12-03：pi 1.5.0、包登记 1 次、旧复制品 0、AGENTS.md/设置 in sync、`pq/pe/pd/prv` 在。他的项目在 WSL 盘：`~/pi`、`~/pinew`、`~/pi-practice`；归档放在 `/mnt/d/code/VisualStudioCode/AI/pi/pinew/`（FACTS M6）。
 
@@ -54,8 +54,8 @@
 ## 下一步（按顺序）
 
 A. **（已做，12-21）核实 Grok 文档里的隐患**：见上；发了 v2.1.12（FACTS N64–N66）。子代理检查（12-20，PARTIAL，FACTS I13）的决定不变：默认关，要挡“再派一次”得用代码约束并再量一次（约 5 美分），等他真开始用 `/delegate` 再说（HANDOFF 37）。
-B. **压缩事实调查（下一件，不依赖他）**：他最在意的是长任务上下文。查 pi 1.8.0 / 1.10.0 的压缩事件（`session_before_compact` 等）、`before_provider_request` 管不管摘要请求、`TOOL_RESULT_MAX_CHARS`（2000）、`customInstructions` 的作用；有了事实再决定要不要做“压缩后把会话文件路径写进摘要，让模型能回头查”和 `/context` 命令。每个数字带模型 + pi 版本 + n（沙箱 + 模拟网关，不花他的 token）。
-C. **herdr / Alma 实装 + 问他一个问题**：B 做完后问他“现在装 herdr / Alma 吗”和“v3 的 MCP 要接哪 1–2 个外部服务”（一次一个）；他想做时我陪着一步一步来（先说花费、先读源码再装；用 herdr 的 TUI，不用原生 Herdr 应用；Ctrl+B 前缀和 pi 的光标左移冲突要处理）；不催。
+B. **（已做，12-22）压缩事实调查**：FACTS N67；做了“压缩后提示会话文件”和 `/cost` 补账（v2.1.13，N68）。看过没做（理由在 N68）：budget-guard 数摘要调用、自定义摘要说明、压缩后自动重读文件、`/context`。真模型会不会去翻会话文件没量过（n = 0）：靠他日常 350k 压缩的使用 + `FRICTION.md`，不主动开真网关实验。
+C. **herdr / Alma 实装 + 问他一个问题**：B 做完了，现在问他“现在装 herdr / Alma 吗”和“v3 的 MCP 要接哪 1–2 个外部服务”（一次一个）；他想做时我陪着一步一步来（先说花费、先读源码再装；用 herdr 的 TUI，不用原生 Herdr 应用；Ctrl+B 前缀和 pi 的光标左移冲突要处理）；不催。
 D. **宣布“定制完成”**：A–C 做完后，我回头把 `docs/LESSON.md` / `docs/USAGE.md` 对着最终版本核一遍，再教他怎么合理用（课 2–5，他原来的计划是定制完再学；12-19 19:32 他让我定，我定的就是这个顺序）。他随时想试某一课就试（`docs/LESSON.md`），报摩擦就记 `FRICTION.md` 并插队。
 
 1. **（已完成，12-14 12:42）`compact-at 350k` 已开**：他贴回输出——16 个声明模型里补设 4 个（Claude 系）、11 个本来就设过（说明这条命令他之前跑过一遍）、1 个窗口 30 万的跳过；默认模型 MiniMax-M3.1-Flash 在 35 万压缩（FACTS N52，原文 `docs/evidence/compact-at-20261214.txt`）。`compact-at off` 只撤 pinew 写的这些。
@@ -78,7 +78,8 @@ D. **宣布“定制完成”**：A–C 做完后，我回头把 `docs/LESSON.md
 - ~~一个问题：WSL 还是原生 Windows~~ **已答（12-18 20:01）**：“Windows先不搬吧, 继续按WSL”。第二批 Windows 适配搁置，他说搬了再做。
 - ~~一个问题（可选）：herdr 探针脚本~~ **已答（12-18 13:03）**：他说“能成功运行就运行吧，不强求，你自己决定”；我跑了（pi 1.5.0 / 1.8.0 / 1.9.1，有桥 / 无桥各一次，都 6/6）并把脚本入库 `dev/herdr_e2e.py`（N60）。
 - 12-11 问他的二选一（“最近有没有用 pi”）他答了：**最近基本没用 pi 做自己的事**，真正在做的是 DeepAgentsRefactor，用的是 Claude Code 桌面版；问题已关。
-- 一条命令（v2.1.12）：`python3 ~/pinew/tools/pinew.py update`——不花 token、几秒，会一并拉到 v2.1.11 和 v2.1.12；拉完什么都不用做，下次开 `pe` / `prv` 就能感觉到上面写的变化。**12-21 17:5x 已在消息里给他**（假 HOME 里从 v2.1.10 重演过：拉到 `c718575`，`update` 正常结束，通过）；他回不回都不挡后面的工作。
+- ~~一条命令（v2.1.12）：`update`~~ 被下面这条取代（`update` 只拉最新的 Release，一次拉到最新）。
+- 一条命令（v2.1.13）：`python3 ~/pinew/tools/pinew.py update`——不花 token、几秒，只换 `~/pinew` 这个克隆；拉完什么都不用做。
 - 其余没有。
 
 ## 开放问题（只有用户能答；一次一个，二选一；他没回就先做不依赖答案的部分）
@@ -137,3 +138,4 @@ D. **宣布“定制完成”**：A–C 做完后，我回头把 `docs/LESSON.md
 | 2026-12-20 | 主力工程师 session（云端会话） | 在假 HOME 里完整重演他那条命令（update → delegate-check，7 秒，没留临时文件）；先用带斜杠的模型 id（`minimax-code/MiniMax-M3.1-Flash`，和他的真 id 同形）在沙箱里跑过，pi 1.5.0 / 1.8.0 / 1.10.0 都过，helper 正常启动。重演时脚本化模型的答案对不上随机日志，两组全答错，检查却判了 PASS——判定有漏洞：对照组自己答错时“没编造”是空话；助手组丢了第一问也没计入。补上两条规则 + 10 个测试（组 “delegate check” 22 项），故意弄坏 4 处每处都被抓到，发 v2.1.10（负载指纹不变 `394d1014c31d`）。 |
 | 2026-12-20 | 主力工程师 session（云端会话） | 他 12-20 18:01 贴回 v2.1.10 的 `update && delegate-check` 输出：判 PARTIAL（真网关 · pi 1.8.0 · MiniMax-M3.1-Flash · n = 3 对 + 1 探针；$0.0529、192 秒）。我读数：助手按设计工作、追问 0.17 倍、主对话少背约 17k token；但 7.6 句追问回本（线 7）、5/6 次又派助手。决定：默认仍关，不改 `delegate.ts`；证据存 `docs/evidence/delegate-check-20261220.txt`，写 FACTS I13、手册 §5 的用法、HANDOFF 37（文字提示不是约束）；检查工具里的“估算”换成实测，结论里加“问细节时明说直接读文件”并去掉多余空格。发 v2.1.11。 |
 | 2026-12-21 | 主力工程师 session（云端会话） | 他 12-20 22:57 交来 Grok bot 写的文档（“可以参考，你还是自己决定”）。我当线索逐条复现：预设 `/new` 丢档（pi 1.5.0 / 1.8.0 / 1.10.0 都复现）和清档复活是真的，修了（`/new` 带着档位、清档下一回合写标记，N64）；`review` 档只读只靠提示词、和 `/review` 模板矛盾，实测 plan 模式的词表直接拿来用会误拦 8 条常见读命令又放过 `cat x | bash`，所以另写 `extensions/lib/readonly.ts`（145 条命令判定表 + 整条运行 + `/new` + `--continue`，N65）；plan + verify 叠加没有冲突（一次续跑带两条消息，N66）；验收测试对 make 的依赖修了（有 / 无 make 各 43 项通过）；delegate 清单那条没改（理由在 CHANGELOG）；README / STATE 的流水账收短。新增三组测试共 21 项，三个 pi 版本各 0 失败，故意弄坏的变体都被抓到。发 v2.1.12。下一件：压缩事实调查（下一步 B）。 |
+| 2026-12-22 | 主力工程师 session（云端会话） | 查 pi 的压缩机制（读 1.8.0 / 1.10.0 文档和代码 + 记日志的探针扩展，沙箱 · 模拟网关 · pi 1.5.0 / 1.8.0 / 1.10.0）：摘要请求不经过任何扩展钩子、摘要只看工具输出前 2000 字符、压缩不删会话记录、pi 把摘要花费记在压缩条目上（pinew 的 `/cost` 漏了）。做了 `compact-note.ts`（`context` 钩子给摘要补“旧对话在哪”）和 `/cost` 补账，新增 18 项测试，故意弄坏 4 处都抓到；发 v2.1.13。 |

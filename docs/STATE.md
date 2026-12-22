@@ -2,7 +2,7 @@
 
 **每个工作段结束前更新这一页**（它是下一个 session 接上的唯一入口）。只写现状和下一步，历史看 `git log` 和 `CHANGELOG.md`。
 
-- 最后更新：2026-12-22 傍晚 · 更新者：主力工程师 session（云端会话）。herdr 带装中：他做完第 ① 步，第 ② 步已发给他，第 ③ 步在沙箱里预演过（见下一步 C）。此前：压缩事实调查做完（FACTS N67）：摘要请求不经过任何扩展钩子，摘要只看工具输出前 2000 字符，压缩不删会话记录。据此发 **v2.1.13**（N68）：压缩后在摘要末尾告诉模型完整旧对话在哪个文件、怎么只搜不整读；`/cost` 算进压缩摘要那次调用（以前漏了，和 `/session` 对不上）。更早的记录看下面的日志表、`CHANGELOG.md` 和 FACTS。
+- 最后更新：2026-12-22 傍晚 · 更新者：主力工程师 session（云端会话）。herdr 带装中：他做完第 ①② 步，第 ③ 步（真机验证 blocked）已发给他（见下一步 C）。此前：压缩事实调查做完（FACTS N67）：摘要请求不经过任何扩展钩子，摘要只看工具输出前 2000 字符，压缩不删会话记录。据此发 **v2.1.13**（N68）：压缩后在摘要末尾告诉模型完整旧对话在哪个文件、怎么只搜不整读；`/cost` 算进压缩摘要那次调用（以前漏了，和 `/session` 对不上）。更早的记录看下面的日志表、`CHANGELOG.md` 和 FACTS。
 - 当前版本：**v2.1.13**（发版提交 `Release v2.1.13`；`package.json` 2.1.13；CHANGELOG `[2.1.13]`；比 v2.1.12 多：新扩展 `extensions/compact-note.ts`、`extensions/cost-line.ts` 补账、两个新测试组 18 项、FACTS N67–N68、HANDOFF 41；负载指纹 `2923cba98f5e` → `6a758ac4603f`，默认请求前缀 +0，压缩后每个请求 +约 176 token）。**他拉了之后会感觉到**（从 v2.1.10 起累计）：长任务压缩后，模型手里有旧对话的文件位置；压缩后 `/cost` 和 `/session` 对得上，并写出压缩花了多少；`pe` 里 `/new` 后底栏还有 `preset:explore`；`/preset none` 回默认档且 `--continue` 不带回旧档；`prv` 里写文件 / 跑测试 / 重定向的命令会被拦并说明能跑什么。更早累计的：`pq` 照旧；普通档长任务 150 次调用才提醒、400 次才停；有 `/budget`；`compact-at 350k` 已开（N52）；`pinew.py status` 的“已装 pinew v…”指装进 `~/.pi/agent` 的东西，不是包版本。
 - 他的机器：pi **1.8.0**（12-08 升的；1.10.0 已出，他留在 1.8.0，1.10.0 只在沙箱 + 模拟网关上演练过，N62）；pinew 是 `~/pinew` 的 git 克隆，`python3 ~/pinew/tools/pinew.py update` 只拉最新的 `Release vX.Y.Z` 提交；他 12-20 18:01 在 v2.1.10（`update` nothing to do），**v2.1.11 – v2.1.13 还没拉**。装进 `~/.pi/agent` 的东西最后一次变动在 v1.4.1，不需要重装。基线 v1.0.0 = `8e9114f`（哈希在 `docs/baseline/v1-SHA256SUMS.txt`，有意改动登记在 `docs/baseline/intentional-changes.txt`）。
 - **会话环境（12-03 起）**：云端会话，`add_repo(…, access="push")` 成功，`git push origin HEAD:main` 能推（HANDOFF §5.23）；仓库是公开的，用户那边 `pinew.py update`（git 模式）直接拉，不用 tar.gz。沙箱：`. dev/env.sh` 后 `python3 tools/check.py`（pi 1.5.0 在 `/root/rt`；另有 `/root/rt-1.8.0`、`rt-1.9.0`、`rt-1.9.1`、`rt-1.10.0`，用 `PI_BIN=<目录>/node_modules/.bin/pi` 选版本；新会话里这些要重装，见 `dev/README.md`）。
@@ -57,8 +57,8 @@ A. **（已做，12-21）核实 Grok 文档里的隐患**：见上；发了 v2.1
 B. **（已做，12-22）压缩事实调查**：FACTS N67；做了“压缩后提示会话文件”和 `/cost` 补账（v2.1.13，N68）。看过没做（理由在 N68）：budget-guard 数摘要调用、自定义摘要说明、压缩后自动重读文件、`/context`。真模型会不会去翻会话文件没量过（n = 0）：靠他日常 350k 压缩的使用 + `FRICTION.md`，不主动开真网关实验。
 C. **herdr / Alma 实装（进行中，12-22 起）**：他 12-22 13:08 拍板装 herdr TUI + Alma，要求一步一步带装并真机验证 `herdr-blocked.ts`；18:02 补充：**终端版和图形界面都想试**，终端版用着舒服就只用它，看着累就用图形界面；他几乎没用过 pi / Claude Code 的终端版，要给按键小抄（Claude Code 终端版他 WSL 里装没装还不知道）。沙箱里已用真二进制跑通全链路（FACTS N69）。步骤（一次一条命令）：
    - ① ✔ 12-22 18:02 他贴回：herdr 0.9.5 装好、校验通过。
-   - ② `~/.local/bin/herdr integration install pi`——**已发给他，等输出**。
-   - ③ 先开 magpie；`mkdir -p ~/herdr-test/old && echo x > ~/herdr-test/old/a.txt && cd ~/herdr-test && ~/.local/bin/herdr`。首次启动：欢迎框按 Enter；随后弹出的设置页（Integrations）**按 Esc 关掉，别按 Enter**（Enter 会给它查到的其他 agent 装插件、改它们的配置；读源码得出，没在真界面点过）。窗格里敲 `pi`，对它说“执行这条命令：rm -rf old”（原样给命令，免得模型换成不触发安全闸的写法）；菜单开着时看侧栏是否红色 blocked，另开一个 WSL 标签跑 `~/.local/bin/herdr agent list | grep -o '"agent_status":"[a-z]*"'` 贴回来（不带路径和用户名）；按 Esc 拒绝。花费估计不到 1 美分。
+   - ② ✔ 12-22 18:07 他贴回：`installed pi integration to ~/.pi/agent/extensions/herdr-agent-state.ts`。
+   - ③ **已发给他（12-22 18:1x），等 `agent list` 的输出**：先开 magpie；`mkdir -p ~/herdr-test/old && echo x > ~/herdr-test/old/a.txt && cd ~/herdr-test && ~/.local/bin/herdr`。首次启动：欢迎框按 Enter；随后弹出的设置页（Integrations）**按 Esc 关掉，别按 Enter**（Enter 会给它查到的其他 agent 装插件、改它们的配置；读源码得出，没在真界面点过）。窗格里敲 `pi`，对它说“执行这条命令：rm -rf old”（原样给命令，免得模型换成不触发安全闸的写法）；菜单开着时看侧栏是否红色 blocked，另开一个 WSL 标签跑 `~/.local/bin/herdr agent list | grep -o '"agent_status":"[a-z]*"'` 贴回来（不带路径和用户名）；按 Esc 拒绝。花费估计不到 1 美分。
    - ④ 真实终端按键（Ctrl+B 前缀冲突、Ctrl+Shift+U、Shift+Tab、Ctrl+O）。herdr 默认接管鼠标，选中文字即复制；`Ctrl+B` 再按 `q` 脱离，`herdr server stop` 全停。
    - ⑤ Alma：先试 Linux 版（WSLg 显示），不行再说 `alma-server` 配 Windows 版（两条都没人实测过）。
    装完**先别宣布定制完成**：和他逐项过 v3 MCP（问接哪些服务）、v4 / v5 哪些做哪些砍，最后一起核对第 2–5 课（他 12-22 的要求）。
@@ -87,7 +87,8 @@ D. （在 C 和逐项过完之后）**宣布“定制完成”**：A–C 做完�
 - ~~一条命令（v2.1.12）：`update`~~ 被下面这条取代（`update` 只拉最新的 Release，一次拉到最新）。
 - 一条命令（v2.1.13）：`python3 ~/pinew/tools/pinew.py update`——不花 token、几秒，只换 `~/pinew` 这个克隆；拉完什么都不用做。**12-22 已在消息里给他**（假 HOME 里从 v2.1.10 重演过：拉到 `96794c7`，`update` 正常结束）；他回不回都不挡后面的工作。
 - ~~herdr 带装第 ① 步~~ **已做（12-22 18:02）**：他贴回输出，`herdr 0.9.5`、校验通过（下载 98 秒，约 300 KB/s）。
-- herdr 带装第 ② 步（12-22 18:05 已发给他）：`~/.local/bin/herdr integration install pi`——不花 token，只新增 `~/.pi/agent/extensions/herdr-agent-state.ts`；退回 = `herdr integration uninstall pi`。
+- ~~herdr 带装第 ② 步~~ **已做（12-22 18:07）**：只新增 `~/.pi/agent/extensions/herdr-agent-state.ts`；退回 = `herdr integration uninstall pi`。
+- herdr 带装第 ③ 步（12-22 傍晚已发给他）：开 magpie → 一条命令建 `~/herdr-test` 并开 `herdr` → 欢迎框 Enter、设置页 Esc → `pi` → 让它执行 `rm -rf old` → 菜单开着时另开标签查 `agent_status`（预期 blocked）→ Esc 拒绝。估计不到 1 美分（MiniMax-M3.1-Flash，真网关）。
 - 其余没有。
 
 ## 开放问题（只有用户能答；一次一个，二选一；他没回就先做不依赖答案的部分）

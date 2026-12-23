@@ -2,7 +2,7 @@
 
 **每个工作段结束前更新这一页**（它是下一个 session 接上的唯一入口）。只写现状和下一步，历史看 `git log` 和 `CHANGELOG.md`。
 
-- 最后更新：2026-12-22 傍晚 · 更新者：主力工程师 session（云端会话）。herdr 带装中：第 ①②③ 步完成，`herdr-blocked.ts` 已在他机器上确认有效；第 ④ 步（免费按键检查）已发给他（见下一步 C）。此前：压缩事实调查做完（FACTS N67）：摘要请求不经过任何扩展钩子，摘要只看工具输出前 2000 字符，压缩不删会话记录。据此发 **v2.1.13**（N68）：压缩后在摘要末尾告诉模型完整旧对话在哪个文件、怎么只搜不整读；`/cost` 算进压缩摘要那次调用（以前漏了，和 `/session` 对不上）。更早的记录看下面的日志表、`CHANGELOG.md` 和 FACTS。
+- 最后更新：2026-12-22 傍晚 · 更新者：主力工程师 session（云端会话）。herdr 带装中：第 ①–④ 步完成；第 ⑤ 步装 Alma，下载命令 12-23 已发给他（见下一步 C，FACTS N70）。此前：压缩事实调查做完（FACTS N67）：摘要请求不经过任何扩展钩子，摘要只看工具输出前 2000 字符，压缩不删会话记录。据此发 **v2.1.13**（N68）：压缩后在摘要末尾告诉模型完整旧对话在哪个文件、怎么只搜不整读；`/cost` 算进压缩摘要那次调用（以前漏了，和 `/session` 对不上）。更早的记录看下面的日志表、`CHANGELOG.md` 和 FACTS。
 - 当前版本：**v2.1.13**（发版提交 `Release v2.1.13`；`package.json` 2.1.13；CHANGELOG `[2.1.13]`；比 v2.1.12 多：新扩展 `extensions/compact-note.ts`、`extensions/cost-line.ts` 补账、两个新测试组 18 项、FACTS N67–N68、HANDOFF 41；负载指纹 `2923cba98f5e` → `6a758ac4603f`，默认请求前缀 +0，压缩后每个请求 +约 176 token）。**他拉了之后会感觉到**（从 v2.1.10 起累计）：长任务压缩后，模型手里有旧对话的文件位置；压缩后 `/cost` 和 `/session` 对得上，并写出压缩花了多少；`pe` 里 `/new` 后底栏还有 `preset:explore`；`/preset none` 回默认档且 `--continue` 不带回旧档；`prv` 里写文件 / 跑测试 / 重定向的命令会被拦并说明能跑什么。更早累计的：`pq` 照旧；普通档长任务 150 次调用才提醒、400 次才停；有 `/budget`；`compact-at 350k` 已开（N52）；`pinew.py status` 的“已装 pinew v…”指装进 `~/.pi/agent` 的东西，不是包版本。
 - 他的机器：pi **1.8.0**（12-08 升的；1.10.0 已出，他留在 1.8.0，1.10.0 只在沙箱 + 模拟网关上演练过，N62）；pinew 是 `~/pinew` 的 git 克隆，`python3 ~/pinew/tools/pinew.py update` 只拉最新的 `Release vX.Y.Z` 提交；他 12-20 18:01 在 v2.1.10（`update` nothing to do），**v2.1.11 – v2.1.13 还没拉**。装进 `~/.pi/agent` 的东西最后一次变动在 v1.4.1，不需要重装。基线 v1.0.0 = `8e9114f`（哈希在 `docs/baseline/v1-SHA256SUMS.txt`，有意改动登记在 `docs/baseline/intentional-changes.txt`）。
 - **会话环境（12-03 起）**：云端会话，`add_repo(…, access="push")` 成功，`git push origin HEAD:main` 能推（HANDOFF §5.23）；仓库是公开的，用户那边 `pinew.py update`（git 模式）直接拉，不用 tar.gz。沙箱：`. dev/env.sh` 后 `python3 tools/check.py`（pi 1.5.0 在 `/root/rt`；另有 `/root/rt-1.8.0`、`rt-1.9.0`、`rt-1.9.1`、`rt-1.10.0`，用 `PI_BIN=<目录>/node_modules/.bin/pi` 选版本；新会话里这些要重装，见 `dev/README.md`）。
@@ -59,8 +59,12 @@ C. **herdr / Alma 实装（进行中，12-22 起）**：他 12-22 13:08 拍板�
    - ① ✔ 12-22 18:02 他贴回：herdr 0.9.5 装好、校验通过。
    - ② ✔ 12-22 18:07 他贴回：`installed pi integration to ~/.pi/agent/extensions/herdr-agent-state.ts`。
    - ③ ✔ 12-22 22:51 他确认“都照做了，和你说的完全一样”（侧栏 blocked、查询结果 blocked、Esc 拒绝；没贴输出，FACTS N69 (10)）。当时的做法：先开 magpie；`mkdir -p ~/herdr-test/old && echo x > ~/herdr-test/old/a.txt && cd ~/herdr-test && ~/.local/bin/herdr`。首次启动：欢迎框按 Enter；随后弹出的设置页（Integrations）**按 Esc 关掉，别按 Enter**（Enter 会给它查到的其他 agent 装插件、改它们的配置；读源码得出，没在真界面点过）。窗格里敲 `pi`，对它说“执行这条命令：rm -rf old”（原样给命令，免得模型换成不触发安全闸的写法）；菜单开着时看侧栏是否红色 blocked，另开一个 WSL 标签跑 `~/.local/bin/herdr agent list | grep -o '"agent_status":"[a-z]*"'` 贴回来（不带路径和用户名）；按 Esc 拒绝。花费估计不到 1 美分。
-   - ④ **已发给他（12-22 晚），等回话**：herdr 里的 pi 按 Shift+Enter（换行）、Shift+Tab、Ctrl+Shift+U、Ctrl+O，都不调用模型、不改他保存的默认值（读 pi 1.8.0 代码确认）。herdr 默认接管鼠标，选中文字即复制；`Ctrl+B` 再按 `q` 脱离，`herdr server stop` 全停。
-   - ⑤ Alma：先试 Linux 版（WSLg 显示），不行再说 `alma-server` 配 Windows 版（两条都没人实测过）。
+   - ④ ✔ 12-23 07:54 他回“都行”：Shift+Enter、Shift+Tab、Ctrl+Shift+U 在 herdr 里都有反应。
+   - ⑤ Alma（进行中）。他 12-23 12:51 贴回：Ubuntu 24.04.4、x86_64、WSLg 有、盘空 937 GB、缺 libfuse.so.2（所以选 .deb，不用 AppImage）。沙箱已试过 0.4.2984（FACTS N70）。步骤：
+     - ⑤-1 下载并校验到 `~/alma-dl/alma-0.4.2984.deb`——**已发给他，等 `OK`**（约 304 MB）。
+     - ⑤-2 `cd ~/alma-dl && sudo apt install -y ./alma-0.4.2984.deb fonts-noto-cjk`（要他的 sudo 密码；末尾 “Download is performed unsandboxed” 提示无害）。撤销 `sudo apt remove alma`，用户数据见 N70 (2)。
+     - ⑤-3 先照常开 herdr 和里面的 pi，另开 WSL 标签敲 `alma`：欢迎页点右下 Skip；**别填 API key、别点 Set up / Install / Move to Herdr Core**；点左上 Herdr 页签；`Ctrl+,` → General 关 “Install Alma's skills for coding agents”，拉到底关 “Enable anonymous analytics”（Language 可选中文）；再跑 `ls ~/.pi/agent/extensions ~/.pi/agent/skills` 确认没有 alma-*。
+     - 窗口空白时再试 `WEBKIT_DISABLE_DMABUF_RENDERER=1 alma`（没验证过）。
    装完**先别宣布定制完成**：和他逐项过 v3 MCP（问接哪些服务）、v4 / v5 哪些做哪些砍，最后一起核对第 2–5 课（他 12-22 的要求）。
 D. （在 C 和逐项过完之后）**宣布“定制完成”**：A–C 做完后，我回头把 `docs/LESSON.md` / `docs/USAGE.md` 对着最终版本核一遍，再教他怎么合理用（课 2–5，他原来的计划是定制完再学；12-19 19:32 他让我定，我定的就是这个顺序）。他随时想试某一课就试（`docs/LESSON.md`），报摩擦就记 `FRICTION.md` 并插队。
 
@@ -151,3 +155,4 @@ D. （在 C 和逐项过完之后）**宣布“定制完成”**：A–C 做完�
 | 2026-12-22 午后 | 主力工程师 session（云端会话） | 他拍板装 herdr + Alma。读 herdr 安装脚本和相关源码；沙箱（低权限 + 断网）里用真的 herdr 0.9.5 二进制 + pi 1.8.0 + pinew 实测：安全闸弹窗时显示 blocked，去掉 `herdr-blocked.ts` 对照只显示 working；herdr 扩展对请求 +0（FACTS N69）。Alma 闭源、文档没提 WSL。开始带装第 1 步。 |
 | 2026-12-22 傍晚 | 主力工程师 session（云端会话） | 他 18:02 贴回第 ① 步成功，说终端版和图形界面都想试。发第 ② 步。沙箱预演第 ③ 步：手动敲 `pi` 也被 herdr 认出，idle → blocked → idle，`old/` 完好；首次启动画面读了源码（设置页要按 Esc）。 |
 | 2026-12-22 晚 | 主力工程师 session（云端会话） | 他 22:51 确认第 ③ 步和描述完全一致：真机上安全闸菜单开着时 herdr 显示 blocked。发第 ④ 步（按键检查，免费）。USAGE 的 herdr 一节补了首次启动要按 Esc。 |
+| 2026-12-23 | 主力工程师 session（云端会话） | 他确认第 ④ 步“都行”、贴回环境探测。Alma 0.4.2984 解包读代码 + 沙箱试跑（FACTS N70）：默认往 pi 里写扩展和 4 个 skill（一个开关可删干净）、默认发使用统计、对话里能点安全闸菜单。发了下载命令。USAGE 的 herdr / Alma 一节改写（原来“菜单在对话里看不到”的推断是错的）。 |

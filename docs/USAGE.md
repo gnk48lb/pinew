@@ -78,14 +78,16 @@ PINEW_VERIFY_TRUST=1 pd --verify -p "$(cat ~/pinew-runs/task.md)"
 
 ### 用 herdr（和它的图形界面 Alma）当界面
 
-herdr 是终端里的多 agent 窗格管理器，Alma 是它的图形客户端。pi 在里面就是一个**照常运行的终端程序**，`~/.pi/agent` 里的 AGENTS.md、扩展、预设原样生效。来源和没测的部分见 FACTS N59、N60：
+herdr 是终端里的多 agent 窗格管理器，Alma 是它的图形客户端。pi 在里面就是一个**照常运行的终端程序**，`~/.pi/agent` 里的 AGENTS.md、扩展、预设原样生效。来源和没测的部分见 FACTS N59、N60、N69、N70：
 
 - **herdr 默认不动 pi。** 只有你自己运行 `herdr integration install pi`，才会往 `~/.pi/agent/extensions/` 写**一个文件**（`herdr-agent-state.ts`，让它更准地显示“工作中 / 空闲”、能恢复会话）；`herdr integration uninstall pi` 删掉它。装不装都行；装了以后 pinew 的 `status` / `doctor` 照常（测过）。
 - **首次启动**：欢迎框按 `Enter`；接着弹出的设置页按 `Esc` 关掉。按 `Enter` 会给它查到的其他 agent（比如 Claude Code）也装插件、改它们的配置（读源码得出）。
 - **pinew 会告诉 herdr“我在等你”（v2.1.5；12-22 在 WSL2 真机上确认过，herdr 0.9.5 + pi 1.8.0）**：`extensions/herdr-blocked.ts` 在 herdr 窗格里把 pinew 的菜单（危险操作的“允许吗？”、计划模式的“下一步？”、验证的“运行这个命令吗？”）报成 blocked。**这要先装上面那个集成**，否则 herdr 收不到。装了以后，你走开时窗格显示“需要输入”而不是一直“工作中”，Alma 里它排在最前。标签只写 `Input required (select)` 这类固定文字，**不含命令内容**（herdr 会把标签放进通知）；在 herdr 之外这个文件什么都不做。herdr 对**当前标签页**不弹通知，所以你就在那个窗格里点菜单不会被吵到。
-- **启动**：窗格里就是你的 shell，想用预设就在里面敲 `pq` / `pe` / `pd` / `prv`，直接 `pi` 是默认档。Alma 新建 pi 窗格时跑的是不是 `pi`、能不能指定预设，**我没验证**。
+- **启动**：窗格里就是你的 shell，想用预设就在里面敲 `pq` / `pe` / `pd` / `prv`，直接 `pi` 是默认档。建议 pi 在 herdr 窗格里手动开（能用预设），Alma 只用来看和回复；从 Alma 里新开 pi 会带什么参数**我没验证**。
 - **键**：herdr 默认前缀键是 `Ctrl+B`（和 tmux 一样），pi 输入框里的 `Ctrl+B`（光标左移）会被它先接走，用 `←` 键即可，或在 herdr 配置里换前缀；它的文档说默认键位“前缀优先、不抢输入”，pi 的其余键应当照常——**Alma 里的 `Alt+Enter` / `Ctrl+Q` 我没逐个按过**，哪个没反应告诉我。
-- **菜单**要点一下才能继续。Alma 的对话视图读的是会话记录，菜单不在里面（我的推断，没验证），要切到“终端画面”再选。
+- **Alma 首次启动要做两件事**（0.4.2984，沙箱实测 12-23）：按 `Ctrl+,` 开设置 → General → 关掉 “Install Alma's skills for coding agents” → 拉到最底，关掉 “Enable anonymous analytics”。前者开着时它往 `~/.pi/agent/` 写一个扩展和 4 个 `alma-*` skill（装了 Claude Code 还写 `~/.claude/skills/`），平时开的 pi 系统提示也多约 2700 字符；关掉后这些文件会删掉。后者默认向 PostHog 发使用数据。同一页的 Language 可以选中文。
+- **Alma 里别点**：“Move to Herdr Core”（把聊天从你的 herdr 挪到它自带的那一套）、任何 “Set up” / “Install”（替你装 agent）。也**别在 Alma 自己的对话里配模型**：那是它自带的 agent，默认不问就执行工具。
+- **菜单**：pinew 的安全闸菜单在 Alma 的对话里直接显示成按钮，点 Deny 有效（沙箱实测，0.4.2984 + pi 1.8.0 + mock）。验证报告、计划提示在 Alma 里什么样没试过。
 
 ## 2. 长任务怎么交（照抄改字）
 
@@ -163,5 +165,5 @@ v2.1.5 起验证闭环也学会了分辨“**没跑起来**”：检查命令根
 - **计划模式、插话、验证闭环在你实际用的模型上（MiniMax 等）**：会不会按格式写计划、插话后多快改方向、检查失败后会不会凭输出修好——`python3 ~/pinew/tools/live-check.py` 会各跑一次（v2.1.3 起）。**真网关上 4 次完整运行的结果（12-15，pi 1.8.0 · MiniMax-M3.1-Flash，FACTS N56）**：验证闭环 4/4、插话 4/4 通过；计划模式 2 次通过、2 次模型漏标最后一步的 `[DONE:n]`（v2.1.4 起漏标时会提醒一次，还不标就关掉进度跟踪并提示；12-16 和 12-18 各复测 1 次，模型都是自己标全的，提醒这条路径还没在真模型上走过）；验证闭环 4/4 的收尾报告只提了最后那处修复、没提主要改动的文件（v2.1.4 起回传消息里加了一句要求；12-16 复测 1 次，报告这次同时提了两个文件；12-18 再复测 1 次（v2.1.5，FACTS N60），又提了两个文件，累计 2 次，仍是小样本）——所以走开用法读完收尾报告后，改动清单以 `git diff --stat` 为准。只有一个模型、一个 pi 版本的数据。`delegate`（子 agent）在 MiniMax 上会不会老实用，还没有这样的检查。
 - **哪个模型更适合你的项目**：编码质量很大程度由模型决定，pinew 改不了；目前没有数据说哪个更好。我打算后面用你的项目做一个小的对比方法，到时再请你点头。
 - **搬回 Windows**：pi 在 Windows 原生用 Git Bash。`/verify` 已改成用 pi 自己的那个 shell（在沙箱里模拟 Windows 的做法测过，随下一个版本到你那里）；启动脚本、安装器、其余扩展都没在原生 Windows 上测过，清单和风险排序在 `docs/WINDOWS.md`。WSL 里一切照旧。要搬之前我先做一次体检。
-- **GUI（herdr + Alma）**：读了 herdr 的源码和文档，pinew 补了“在等你”的桥接，并在伪终端里用 herdr 官方的 pi 扩展 + 假的 herdr socket 验证过（pi 1.5.0 / 1.8.0 / 1.9.1 各 n = 1：有桥会报 blocked、没桥看不见；FACTS N59、N60）。**没测的**：真正的 herdr 程序、Alma 本身（只读到公开说明）、Alma 新建 pi 窗格时跑什么命令、Alma 怎么显示 pinew 写进会话的自定义消息（验证报告、计划提示）、Windows。你开始用以后，哪里别扭直接告诉我。
+- **GUI（herdr + Alma）**：herdr 0.9.5 加 pinew 的“在等你”桥接在 WSL2 真机上确认过（12-22）。Alma 0.4.2984 只在沙箱里试过（虚拟屏 + mock：能看到 pi、能点安全闸菜单，FACTS N70）。**没测的**：WSLg 上的显示和中文字体、从 Alma 里新开 pi、验证报告和计划提示在 Alma 里的样子、Windows。哪里别扭直接告诉我。
 - **走开用法在你的真网关上**：写法和终端汇报都是沙箱 + 模拟网关测的。真网关上一个几十分钟的任务中途断线或超时，`-p` 怎么收场没见过；第一次请挑一个小任务，并把终端里的 `[…]` 行贴给我。

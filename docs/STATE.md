@@ -2,7 +2,7 @@
 
 **每个工作段结束前更新这一页**（它是下一个 session 接上的唯一入口）。只写现状和下一步，历史看 `git log` 和 `CHANGELOG.md`。
 
-- 最后更新：2026-12-22 傍晚 · 更新者：主力工程师 session（云端会话）。herdr 带装中：第 ①–④ 步完成；Alma 他试后不用了（12-23 13:32），删除命令已发给他；之后只用 herdr 或直接开 pi（见下一步 C，FACTS N70）。此前：压缩事实调查做完（FACTS N67）：摘要请求不经过任何扩展钩子，摘要只看工具输出前 2000 字符，压缩不删会话记录。据此发 **v2.1.13**（N68）：压缩后在摘要末尾告诉模型完整旧对话在哪个文件、怎么只搜不整读；`/cost` 算进压缩摘要那次调用（以前漏了，和 `/session` 对不上）。更早的记录看下面的日志表、`CHANGELOG.md` 和 FACTS。
+- 最后更新：2026-12-23 傍晚 · 更新者：主力工程师 session（云端会话）。herdr 装好并真机验证；Alma 他试后不用，已清理（12-23 13:37）。现在按他 12-22 的要求**逐项过 v3 / v4 / v5**（见下一步 C）：v3 已问他要不要联网搜索，等回答。此前：压缩事实调查做完（FACTS N67）：摘要请求不经过任何扩展钩子，摘要只看工具输出前 2000 字符，压缩不删会话记录。据此发 **v2.1.13**（N68）：压缩后在摘要末尾告诉模型完整旧对话在哪个文件、怎么只搜不整读；`/cost` 算进压缩摘要那次调用（以前漏了，和 `/session` 对不上）。更早的记录看下面的日志表、`CHANGELOG.md` 和 FACTS。
 - 当前版本：**v2.1.13**（发版提交 `Release v2.1.13`；`package.json` 2.1.13；CHANGELOG `[2.1.13]`；比 v2.1.12 多：新扩展 `extensions/compact-note.ts`、`extensions/cost-line.ts` 补账、两个新测试组 18 项、FACTS N67–N68、HANDOFF 41；负载指纹 `2923cba98f5e` → `6a758ac4603f`，默认请求前缀 +0，压缩后每个请求 +约 176 token）。**他拉了之后会感觉到**（从 v2.1.10 起累计）：长任务压缩后，模型手里有旧对话的文件位置；压缩后 `/cost` 和 `/session` 对得上，并写出压缩花了多少；`pe` 里 `/new` 后底栏还有 `preset:explore`；`/preset none` 回默认档且 `--continue` 不带回旧档；`prv` 里写文件 / 跑测试 / 重定向的命令会被拦并说明能跑什么。更早累计的：`pq` 照旧；普通档长任务 150 次调用才提醒、400 次才停；有 `/budget`；`compact-at 350k` 已开（N52）；`pinew.py status` 的“已装 pinew v…”指装进 `~/.pi/agent` 的东西，不是包版本。
 - 他的机器：pi **1.8.0**（12-08 升的；1.10.0 已出，他留在 1.8.0，1.10.0 只在沙箱 + 模拟网关上演练过，N62）；pinew 是 `~/pinew` 的 git 克隆，`python3 ~/pinew/tools/pinew.py update` 只拉最新的 `Release vX.Y.Z` 提交；他 12-20 18:01 在 v2.1.10（`update` nothing to do），**v2.1.11 – v2.1.13 还没拉**。装进 `~/.pi/agent` 的东西最后一次变动在 v1.4.1，不需要重装。基线 v1.0.0 = `8e9114f`（哈希在 `docs/baseline/v1-SHA256SUMS.txt`，有意改动登记在 `docs/baseline/intentional-changes.txt`）。
 - **会话环境（12-03 起）**：云端会话，`add_repo(…, access="push")` 成功，`git push origin HEAD:main` 能推（HANDOFF §5.23）；仓库是公开的，用户那边 `pinew.py update`（git 模式）直接拉，不用 tar.gz。沙箱：`. dev/env.sh` 后 `python3 tools/check.py`（pi 1.5.0 在 `/root/rt`；另有 `/root/rt-1.8.0`、`rt-1.9.0`、`rt-1.9.1`、`rt-1.10.0`，用 `PI_BIN=<目录>/node_modules/.bin/pi` 选版本；新会话里这些要重装，见 `dev/README.md`）。
@@ -55,17 +55,11 @@
 
 A. **（已做，12-21）核实 Grok 文档里的隐患**：见上；发了 v2.1.12（FACTS N64–N66）。子代理检查（12-20，PARTIAL，FACTS I13）的决定不变：默认关，要挡“再派一次”得用代码约束并再量一次（约 5 美分），等他真开始用 `/delegate` 再说（HANDOFF 37）。
 B. **（已做，12-22）压缩事实调查**：FACTS N67；做了“压缩后提示会话文件”和 `/cost` 补账（v2.1.13，N68）。看过没做（理由在 N68）：budget-guard 数摘要调用、自定义摘要说明、压缩后自动重读文件、`/context`。真模型会不会去翻会话文件没量过（n = 0）：靠他日常 350k 压缩的使用 + `FRICTION.md`，不主动开真网关实验。
-C. **herdr / Alma 实装（进行中，12-22 起）**：他 12-22 13:08 拍板装 herdr TUI + Alma，要求一步一步带装并真机验证 `herdr-blocked.ts`；18:02 补充：**终端版和图形界面都想试**，终端版用着舒服就只用它，看着累就用图形界面；他几乎没用过 pi / Claude Code 的终端版，要给按键小抄（Claude Code 终端版他 WSL 里装没装还不知道）。沙箱里已用真二进制跑通全链路（FACTS N69）。步骤（一次一条命令）：
-   - ① ✔ 12-22 18:02 他贴回：herdr 0.9.5 装好、校验通过。
-   - ② ✔ 12-22 18:07 他贴回：`installed pi integration to ~/.pi/agent/extensions/herdr-agent-state.ts`。
-   - ③ ✔ 12-22 22:51 他确认“都照做了，和你说的完全一样”（侧栏 blocked、查询结果 blocked、Esc 拒绝；没贴输出，FACTS N69 (10)）。当时的做法：先开 magpie；`mkdir -p ~/herdr-test/old && echo x > ~/herdr-test/old/a.txt && cd ~/herdr-test && ~/.local/bin/herdr`。首次启动：欢迎框按 Enter；随后弹出的设置页（Integrations）**按 Esc 关掉，别按 Enter**（Enter 会给它查到的其他 agent 装插件、改它们的配置；读源码得出，没在真界面点过）。窗格里敲 `pi`，对它说“执行这条命令：rm -rf old”（原样给命令，免得模型换成不触发安全闸的写法）；菜单开着时看侧栏是否红色 blocked，另开一个 WSL 标签跑 `~/.local/bin/herdr agent list | grep -o '"agent_status":"[a-z]*"'` 贴回来（不带路径和用户名）；按 Esc 拒绝。花费估计不到 1 美分。
-   - ④ ✔ 12-23 07:54 他回“都行”：Shift+Enter、Shift+Tab、Ctrl+Shift+U 在 herdr 里都有反应。
-   - ⑤ Alma（进行中）。他 12-23 12:51 贴回：Ubuntu 24.04.4、x86_64、WSLg 有、盘空 937 GB、缺 libfuse.so.2（所以选 .deb，不用 AppImage）。沙箱已试过 0.4.2984（FACTS N70）。步骤：
-     - ⑤-1 ✔ 12-23 13:01 他贴回 `alma-0.4.2984.deb: OK`（289 MiB，2 分 4 秒，约 2.3 MiB/s）。
-     - ⑤-2 ✔ 12-23 13:05 他贴回安装日志：成功（9 个新包，下载 95.5 MB，占盘 931 MB）。当时的命令：`cd ~/alma-dl && sudo apt update && sudo apt install -y ./alma-0.4.2984.deb fonts-noto-cjk`（要他的 sudo 密码；末尾 “Download is performed unsandboxed” 提示无害）。撤销 `sudo apt remove alma`，用户数据见 N70 (2)。
-     - ⑤-3 ✔ 他 12-23 13:32：“alma 的使用体验不好，我不用了，还是就用 herdr 或者原装 pi 吧”（没说具体哪里不好）。当时发的步骤：herdr 和里面的 pi 照常开着；另开标签 `/usr/bin/alma`（首次启动后直接敲 `alma` 是它装的命令行工具，不是界面）→ 欢迎页 Skip → `Ctrl+,` → General 关 “Install Alma's skills for coding agents”、拉到底关 “Enable anonymous analytics” → 左上 Herdr 页签 → 别填 API key、别点 Set up / Install / Move to Herdr Core → 在消息框里试用 Windows 输入法打中文（不发送），回话。
-     - ⑤-4 **删除命令已发给他，等输出**（沙箱演练过）：`pkill` 掉 Alma → `sudo apt remove -y alma` → 删 pi / Claude Code 里的 `alma-*`、它的数据目录和 `~/alma-dl` → 末尾应只有“清理完成”。字体和 webkit 库留着无害。删完让他把开着的 pi 退掉重开。
-   装完**先别宣布定制完成**：和他逐项过 v3 MCP（问接哪些服务）、v4 / v5 哪些做哪些砍，最后一起核对第 2–5 课（他 12-22 的要求）。
+C. **逐项过 v3 / v4 / v5（进行中；他 12-22 13:08 的要求：过完之前不宣布“定制完成”）**。一次只问一项。下面的“建议”是草案，没和他过的不算定。
+   - **v3 外部服务（12-23 傍晚已问，等回答）**：建议只加**联网搜索**一项，首选 magpie 自带的（FACTS N72：默认关；后端、是否另收费、pi 在 WSL 里怎么接都没查清）；备选 Exa 的免钥匙远程 MCP（查询会发给第三方）。GitHub 用 `git` / `gh` 命令行，不接 MCP；浏览器自动化、文档查询类 MCP 砍。他同意后的第一步是在他机器上跑一条只读命令看 magpie 有什么（`magpie tools`），再决定怎么接，接之前在沙箱量前缀代价。
+   - **v4 长任务（待过）**：压缩阈值 / 预算两档 / 压缩后提示会话文件已做。剩下：交接 `handoff.ts`、后台长跑（建议砍，没有依据）；完成通知（他习惯“给一个提示、读最后输出”，可能有用，先查 herdr 自带的提醒够不够）。
+   - **v5 自适应（待过）**：开局按首条消息自动选档（建议砍，`pq/pe/pd/prv` 和 Ctrl+Shift+U 够用）；按项目配置（`.pi/verify.json`、`.pi/presets.json` 已有，视为做完）；换模型时的“重测套件”（已有 `measure-tiers.py` / `compact-check.py` / `live-check.py`，建议只补一页“换模型后按顺序跑哪三条”）。
+   - herdr / Alma 的记录：FACTS N69–N71；装法和撤法在 `git log` 里 12-22 / 12-23 的 STATE。
 D. （在 C 和逐项过完之后）**宣布“定制完成”**：A–C 做完后，我回头把 `docs/LESSON.md` / `docs/USAGE.md` 对着最终版本核一遍，再教他怎么合理用（课 2–5，他原来的计划是定制完再学；12-19 19:32 他让我定，我定的就是这个顺序）。他随时想试某一课就试（`docs/LESSON.md`），报摩擦就记 `FRICTION.md` 并插队。
 
 1. **（已完成，12-14 12:42）`compact-at 350k` 已开**：他贴回输出——16 个声明模型里补设 4 个（Claude 系）、11 个本来就设过（说明这条命令他之前跑过一遍）、1 个窗口 30 万的跳过；默认模型 MiniMax-M3.1-Flash 在 35 万压缩（FACTS N52，原文 `docs/evidence/compact-at-20261214.txt`）。`compact-at off` 只撤 pinew 写的这些。
@@ -157,3 +151,4 @@ D. （在 C 和逐项过完之后）**宣布“定制完成”**：A–C 做完�
 | 2026-12-22 晚 | 主力工程师 session（云端会话） | 他 22:51 确认第 ③ 步和描述完全一致：真机上安全闸菜单开着时 herdr 显示 blocked。发第 ④ 步（按键检查，免费）。USAGE 的 herdr 一节补了首次启动要按 Esc。 |
 | 2026-12-23 | 主力工程师 session（云端会话） | 他确认第 ④ 步“都行”、贴回环境探测。Alma 0.4.2984 解包读代码 + 沙箱试跑（FACTS N70）：默认往 pi 里写扩展和 4 个 skill（一个开关可删干净）、默认发使用统计、对话里能点安全闸菜单。发了下载命令。USAGE 的 herdr / Alma 一节改写（原来“菜单在对话里看不到”的推断是错的）。 |
 | 2026-12-23 午后 | 主力工程师 session（云端会话） | 他试了 Alma，体验不好，决定不用。发删除命令；USAGE 里 Alma 的说明撤掉。下一步：逐项过 v3 MCP、v4 / v5。 |
+| 2026-12-23 傍晚 | 主力工程师 session（云端会话） | 他 13:37 回“清理完成”（Alma 删干净）。开始逐项过：查了 pi 1.8.0 的 MCP 文档和公开资料（FACTS N72），问 v3 要不要联网搜索。只动文档。 | 等他回答 v3，然后过 v4、v5 |

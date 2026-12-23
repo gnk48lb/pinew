@@ -2,7 +2,7 @@
 
 **每个工作段结束前更新这一页**（它是下一个 session 接上的唯一入口）。只写现状和下一步，历史看 `git log` 和 `CHANGELOG.md`。
 
-- 最后更新：2026-12-22 傍晚 · 更新者：主力工程师 session（云端会话）。herdr 带装中：第 ①–④ 步完成；第 ⑤ 步装 Alma，下载已完成、安装命令 12-23 13:0x 已发给他（见下一步 C，FACTS N70）。此前：压缩事实调查做完（FACTS N67）：摘要请求不经过任何扩展钩子，摘要只看工具输出前 2000 字符，压缩不删会话记录。据此发 **v2.1.13**（N68）：压缩后在摘要末尾告诉模型完整旧对话在哪个文件、怎么只搜不整读；`/cost` 算进压缩摘要那次调用（以前漏了，和 `/session` 对不上）。更早的记录看下面的日志表、`CHANGELOG.md` 和 FACTS。
+- 最后更新：2026-12-22 傍晚 · 更新者：主力工程师 session（云端会话）。herdr 带装中：第 ①–④ 步完成；第 ⑤ 步：Alma 已装上（12-23 13:05），首次启动步骤已发给他（见下一步 C，FACTS N70）。此前：压缩事实调查做完（FACTS N67）：摘要请求不经过任何扩展钩子，摘要只看工具输出前 2000 字符，压缩不删会话记录。据此发 **v2.1.13**（N68）：压缩后在摘要末尾告诉模型完整旧对话在哪个文件、怎么只搜不整读；`/cost` 算进压缩摘要那次调用（以前漏了，和 `/session` 对不上）。更早的记录看下面的日志表、`CHANGELOG.md` 和 FACTS。
 - 当前版本：**v2.1.13**（发版提交 `Release v2.1.13`；`package.json` 2.1.13；CHANGELOG `[2.1.13]`；比 v2.1.12 多：新扩展 `extensions/compact-note.ts`、`extensions/cost-line.ts` 补账、两个新测试组 18 项、FACTS N67–N68、HANDOFF 41；负载指纹 `2923cba98f5e` → `6a758ac4603f`，默认请求前缀 +0，压缩后每个请求 +约 176 token）。**他拉了之后会感觉到**（从 v2.1.10 起累计）：长任务压缩后，模型手里有旧对话的文件位置；压缩后 `/cost` 和 `/session` 对得上，并写出压缩花了多少；`pe` 里 `/new` 后底栏还有 `preset:explore`；`/preset none` 回默认档且 `--continue` 不带回旧档；`prv` 里写文件 / 跑测试 / 重定向的命令会被拦并说明能跑什么。更早累计的：`pq` 照旧；普通档长任务 150 次调用才提醒、400 次才停；有 `/budget`；`compact-at 350k` 已开（N52）；`pinew.py status` 的“已装 pinew v…”指装进 `~/.pi/agent` 的东西，不是包版本。
 - 他的机器：pi **1.8.0**（12-08 升的；1.10.0 已出，他留在 1.8.0，1.10.0 只在沙箱 + 模拟网关上演练过，N62）；pinew 是 `~/pinew` 的 git 克隆，`python3 ~/pinew/tools/pinew.py update` 只拉最新的 `Release vX.Y.Z` 提交；他 12-20 18:01 在 v2.1.10（`update` nothing to do），**v2.1.11 – v2.1.13 还没拉**。装进 `~/.pi/agent` 的东西最后一次变动在 v1.4.1，不需要重装。基线 v1.0.0 = `8e9114f`（哈希在 `docs/baseline/v1-SHA256SUMS.txt`，有意改动登记在 `docs/baseline/intentional-changes.txt`）。
 - **会话环境（12-03 起）**：云端会话，`add_repo(…, access="push")` 成功，`git push origin HEAD:main` 能推（HANDOFF §5.23）；仓库是公开的，用户那边 `pinew.py update`（git 模式）直接拉，不用 tar.gz。沙箱：`. dev/env.sh` 后 `python3 tools/check.py`（pi 1.5.0 在 `/root/rt`；另有 `/root/rt-1.8.0`、`rt-1.9.0`、`rt-1.9.1`、`rt-1.10.0`，用 `PI_BIN=<目录>/node_modules/.bin/pi` 选版本；新会话里这些要重装，见 `dev/README.md`）。
@@ -62,9 +62,9 @@ C. **herdr / Alma 实装（进行中，12-22 起）**：他 12-22 13:08 拍板�
    - ④ ✔ 12-23 07:54 他回“都行”：Shift+Enter、Shift+Tab、Ctrl+Shift+U 在 herdr 里都有反应。
    - ⑤ Alma（进行中）。他 12-23 12:51 贴回：Ubuntu 24.04.4、x86_64、WSLg 有、盘空 937 GB、缺 libfuse.so.2（所以选 .deb，不用 AppImage）。沙箱已试过 0.4.2984（FACTS N70）。步骤：
      - ⑤-1 ✔ 12-23 13:01 他贴回 `alma-0.4.2984.deb: OK`（289 MiB，2 分 4 秒，约 2.3 MiB/s）。
-     - ⑤-2 **已发给他，等输出**：`cd ~/alma-dl && sudo apt update && sudo apt install -y ./alma-0.4.2984.deb fonts-noto-cjk`（要他的 sudo 密码；末尾 “Download is performed unsandboxed” 提示无害）。撤销 `sudo apt remove alma`，用户数据见 N70 (2)。
-     - ⑤-3 先照常开 herdr 和里面的 pi，另开 WSL 标签敲 `alma`：欢迎页点右下 Skip；**别填 API key、别点 Set up / Install / Move to Herdr Core**；点左上 Herdr 页签；`Ctrl+,` → General 关 “Install Alma's skills for coding agents”，拉到底关 “Enable anonymous analytics”（Language 可选中文）；再跑 `ls ~/.pi/agent/extensions ~/.pi/agent/skills` 确认没有 alma-*。
-     - 窗口空白时再试 `WEBKIT_DISABLE_DMABUF_RENDERER=1 alma`（没验证过）。
+     - ⑤-2 ✔ 12-23 13:05 他贴回安装日志：成功（9 个新包，下载 95.5 MB，占盘 931 MB）。当时的命令：`cd ~/alma-dl && sudo apt update && sudo apt install -y ./alma-0.4.2984.deb fonts-noto-cjk`（要他的 sudo 密码；末尾 “Download is performed unsandboxed” 提示无害）。撤销 `sudo apt remove alma`，用户数据见 N70 (2)。
+     - ⑤-3 **已发给他，等回话**：herdr 和里面的 pi 照常开着；另开标签 `/usr/bin/alma`（首次启动后直接敲 `alma` 是它装的命令行工具，不是界面）→ 欢迎页 Skip → `Ctrl+,` → General 关 “Install Alma's skills for coding agents”、拉到底关 “Enable anonymous analytics” → 左上 Herdr 页签 → 别填 API key、别点 Set up / Install / Move to Herdr Core → 在消息框里试用 Windows 输入法打中文（不发送），回话。
+     - ⑤-4（下一条）核对残留：`find ~/.pi/agent ~/.claude -name 'alma*' 2>/dev/null | grep . || echo clean`。窗口空白时再试 `WEBKIT_DISABLE_DMABUF_RENDERER=1 /usr/bin/alma`（没验证过）。中文打不进的话：见 FACTS N71，多半建议他用终端版。
    装完**先别宣布定制完成**：和他逐项过 v3 MCP（问接哪些服务）、v4 / v5 哪些做哪些砍，最后一起核对第 2–5 课（他 12-22 的要求）。
 D. （在 C 和逐项过完之后）**宣布“定制完成”**：A–C 做完后，我回头把 `docs/LESSON.md` / `docs/USAGE.md` 对着最终版本核一遍，再教他怎么合理用（课 2–5，他原来的计划是定制完再学；12-19 19:32 他让我定，我定的就是这个顺序）。他随时想试某一课就试（`docs/LESSON.md`），报摩擦就记 `FRICTION.md` 并插队。
 

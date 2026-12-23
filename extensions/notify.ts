@@ -15,23 +15,33 @@ import { release } from "node:os";
 import { basename } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-// Windows shows a pop-up reliably only for an application it knows. This is Windows PowerShell's own ID, present on every machine.
-const APP_ID = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe";
+// The name Windows prints above the pop-up. It is not a registered application ID; it showed on the machine this was built for (and pi's own
+// example relies on the same thing). If a Windows stays silent, Windows PowerShell's own registered ID is the dependable one:
+// {1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe
+const APP_ID = "pi";
 // Used when Windows programs are not on PATH inside WSL.
 const FULL_PATH = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
 
-/** Text that goes inside a PowerShell '...' string. PowerShell reads the curly quotes as quotes too, so all of them are removed. */
-const clean = (s: string) => s.replace(/['\u2018\u2019\u201a\u201b\r\n]/g, "").slice(0, 200);
+/**
+ * Text for the toast XML, which itself sits inside a PowerShell '...' string. All quote characters go (PowerShell reads the curly ones as quotes
+ * too, and a " could be eaten on the way through the Windows command line), control characters are not allowed in XML, and &, <, > are escaped.
+ */
+const clean = (s: string) =>
+	s.replace(/['"\u2018\u2019\u201a\u201b\u201c\u201d\u201e\x00-\x1f]/g, "").slice(0, 200).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-function toastScript(title: string, body: string): string {
-	const t = "Windows.UI.Notifications";
+/**
+ * The XML is loaded from a string: filling Windows' template node by node makes Windows PowerShell 5.1 report "Collection was modified" while it
+ * still walks the node list, and with errors set to stop (so that /notify test can report them) no pop-up would appear.
+ */
+export function toastScript(title: string, body: string): string {
+	const xml = `<toast><visual><binding template=''ToastText02''><text id=''1''>${clean(title)}</text><text id=''2''>${clean(body)}</text></binding></visual></toast>`;
 	return [
 		`$ErrorActionPreference = 'Stop'`,
-		`[${t}.ToastNotificationManager, ${t}, ContentType = WindowsRuntime] > $null`,
-		`$x = [${t}.ToastNotificationManager]::GetTemplateContent([${t}.ToastTemplateType]::ToastText02)`,
-		`$x.GetElementsByTagName('text')[0].AppendChild($x.CreateTextNode('${clean(title)}')) > $null`,
-		`$x.GetElementsByTagName('text')[1].AppendChild($x.CreateTextNode('${clean(body)}')) > $null`,
-		`[${t}.ToastNotificationManager]::CreateToastNotifier('${APP_ID}').Show([${t}.ToastNotification]::new($x))`,
+		`[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null`,
+		`[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null`,
+		`$x = New-Object Windows.Data.Xml.Dom.XmlDocument`,
+		`$x.LoadXml('${xml}')`,
+		`[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('${APP_ID}').Show([Windows.UI.Notifications.ToastNotification]::new($x))`,
 	].join("; ");
 }
 
@@ -73,7 +83,7 @@ export default function (pi: ExtensionAPI) {
 	let lastStop: string | undefined; // how the latest low-level run ended
 	let waiting: ReturnType<typeof setTimeout> | undefined;
 
-	const heading = (ctx: any) => `pi · ${basename(ctx?.cwd ?? process.cwd()) || "/"}`;
+	const heading = (ctx: any) => basename(ctx?.cwd ?? process.cwd()) || "/";
 	const notify = (title: string, body: string) => {
 		if (on && supported) send(title, body);
 	};

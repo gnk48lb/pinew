@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.2.0] - 2026-12-23
+
+A Windows pop-up when a long task ends or a dialog is waiting, so you can go do something else. It was the one item of the long-task candidates the user picked (session handoff and a background-run tool are dropped).
+
+Added
+- `extensions/notify.ts`: on Windows and WSL, a toast when a run of 60 s or more ends (done, or stopped on an error) and when a confirmation dialog has been open for 10 s. A run you stop yourself is silent. `/notify test|on|off`; `PI_NOTIFY=0` turns it off; `PI_NOTIFY_MIN_SECONDS` / `PI_NOTIFY_WAIT_SECONDS` change the times. The pop-up carries the project folder's name and fixed text, never the prompt or a command. No tool and no message, so the model request is unchanged.
+- herdr's own notifications were not enough: herdr 0.9.5 does not reach the Windows desktop from WSL (read from its source, FACTS N73).
+
+Measured
+- 13 checks against the mock gateway with a stand-in `powershell.exe`, pi 1.5.0, 1.8.0, 1.9.1 and 1.10.0.
+- A first version of the toast script was tried on the user's Windows (2026-12-23, n=1): both ways of naming the application showed a pop-up, and filling the XML node by node raised an error there, so the script now loads the XML from a string. That final script has not run on a real Windows yet: `/notify test` is the check.
+
+prefix: +0 tokens; payload fingerprint 5f2e7d9dd321.
+
 ## [2.1.13] - 2026-12-22
 
 What a long session loses at a compaction, and what `/cost` forgot about it. Found by reading pi's compaction code and docs and then watching it on the mock gateway with a logging probe (FACTS N67, N68; pi 1.5.0, 1.8.0 and 1.10.0 behave alike). The payload changes (the new `extensions/compact-note.ts`, `extensions/cost-line.ts`), so the fingerprint changes: 6a758ac4603f (config b2030d2b0f5e, extensions 3251cf9af65d, prompts 3a81c4f8a6a2, skills cbb9b55cfe0b; v2.1.12 was 2923cba98f5e). Default request prefix: +0 tokens/request (a session that has not been compacted sends exactly the same requests as v2.1.12, checked byte for byte with the new extension on and off; after a compaction the summary carries one paragraph of about 176 tokens, counted at 4 characters per token, once per request, next to a summary of thousands).

@@ -31,6 +31,7 @@ import tarfile
 import tempfile
 import time
 import urllib.request
+import xml.dom.minidom
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -1894,17 +1895,28 @@ def check_notify(w):
         time.sleep(0.4)
         return log.read_text().splitlines() if log.exists() else []
 
-    folder = w.dir / "notify it's $HOME \u2018x\u2019"       # quotes and a $ in the folder name: the name goes into a PowerShell '...' string
+    folder = w.dir / 'notify it\'s $HOME <a&b> \u2018x\u2019 "y"'      # the name goes into XML inside a PowerShell '...' string
     folder.mkdir()
+
+    def texts(script):
+        """The two lines Windows will show: take the XML literal out of the script as PowerShell reads it ('' is one quote), then parse it."""
+        m = re.search(r"\$x\.LoadXml\('(.*)'\); \[Windows", script)
+        try:
+            dom = xml.dom.minidom.parseString(m.group(1).replace("''", "'"))
+        except Exception as e:  # noqa: BLE001
+            return ["not XML: %s" % e]
+        return ["".join(c.data for c in t.childNodes) for t in dom.getElementsByTagName("text")]
     slow = [dict(step("true"), delay=1.3)]
 
     log, env = setup(PI_NOTIFY_MIN_SECONDS="1")
     p, rows = w.pi(a, prompt="SECRET-PROMPT-TEXT", steps=slow, cwd=folder, env=env)
     got = toasts(log, 1)
     ok("notify: a run longer than the threshold asks for one pop-up that says the task ended and how long it took (print mode)",
-       p.returncode == 0 and len(got) == 1 and "任务结束（用时 " in got[0] and "CreateToastNotifier(" in got[0], got or p.stderr[-300:])
-    ok("notify: the pop-up names the project folder with every quote character removed, and never carries the prompt",
-       len(got) == 1 and "CreateTextNode('pi · notify its $HOME x')" in got[0] and "SECRET-PROMPT-TEXT" not in got[0], got)
+       p.returncode == 0 and len(got) == 1 and texts(got[0])[-1].startswith("任务结束（用时 ") and "CreateToastNotifier('pi')" in got[0], got or p.stderr[-300:])
+    ok("notify: the pop-up is headed by the project folder's name (quote characters removed, <&> kept as text), and never carries the prompt",
+       len(got) == 1 and texts(got[0])[0] == "notify its $HOME <a&b> x y" and "SECRET-PROMPT-TEXT" not in got[0], got and (texts(got[0]), got[0]))
+    ok("notify: the script holds no double quote (the Windows command line would eat it) and the XML is loaded from a string, not built node by node",
+       len(got) == 1 and '"' not in got[0] and "LoadXml(" in got[0] and "GetTemplateContent" not in got[0], got)
 
     log, env = setup()
     w.pi(a, steps=slow, env=env)
@@ -1958,7 +1970,7 @@ def check_notify(w):
     rpc_run(env, "delete the old dir", [step("rm -rf old")], answer_after=1.5, cwd=victim)
     got = toasts(log, 1)
     ok("notify: a dialog left open longer than the wait asks for one 'waiting for you' pop-up, without the command text",
-       len(got) == 1 and "在等你确认" in got[0] and "rm -rf" not in got[0], got)
+       len(got) == 1 and texts(got[0])[-1] == "在等你确认" and "rm -rf" not in got[0], got)
 
     log, env = setup(PI_NOTIFY_WAIT_SECONDS="1")
     rpc_run(env, "delete the old dir", [step("rm -rf old"), dict(step("true"), delay=2.5)], cwd=victim)     # the run goes on well past the wait
@@ -1980,12 +1992,12 @@ def check_notify(w):
     finally:
         fail(0)
     got = toasts(log, 1)
-    ok("notify: a run that ends on a gateway error says it stopped on an error, not that the task ended", len(got) == 1 and "出错停下了" in got[0], got)
+    ok("notify: a run that ends on a gateway error says it stopped on an error, not that the task ended", len(got) == 1 and texts(got[0])[-1].startswith("出错停下了（用时 "), got)
 
     log, env = setup()
     evs = rpc_run(env, "/notify test", [])
     got = toasts(log, 1)
-    ok("notify: /notify test asks for one pop-up right away and says it was sent", len(got) == 1 and "这是一条测试提醒" in got[0] and any("发出去了" in n for n in notes(evs)), (got, notes(evs)))
+    ok("notify: /notify test asks for one pop-up right away and says it was sent", len(got) == 1 and texts(got[0])[-1] == "这是一条测试提醒" and any("发出去了" in n for n in notes(evs)), (got, notes(evs)))
 
     log, env = setup(PINEW_TOAST_FAIL="1")
     evs = rpc_run(env, "/notify test", [])

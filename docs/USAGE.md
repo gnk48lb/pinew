@@ -134,6 +134,13 @@ v2.1.5 起验证闭环也学会了分辨“**没跑起来**”：检查命令根
 
 `/budget` 看当前档位和这一轮用了多少；`/budget tight`、`/budget long` 切换；`/budget off` 暂时关。想永久改数字：写 `~/.pi/agent/budget.json`（全局）或项目里的 `.pi/budget.json`，只写要改的那几项，`null` = 不限；格式看包里的 `config/budget.json`。**为什么 `long` 这么宽**：你在 Claude Code 里 22% 的运行超过旧的“30 次提醒”、10.5% 超过旧的“60 次就停”（FACTS N46、N49）。**代价**：模型“想个不停”时，`long` 下可能跑很久才被切（按旧数据外推约 1–2 小时、不到 $1，没实测）；不放心无人看管时就用 `pq`，或开局 `PI_BUDGET_PROFILE=tight pi`。
 
+### 走开也不用盯着：Windows 弹窗提醒（v2.2.0）
+
+- 超过 60 秒的任务结束时（出错停下也算），或者确认框 10 秒没人点时，右下角弹一条通知：标题上方是 `pi`，第一行是项目文件夹名，第二行是“任务结束（用时 …）”“出错停下了（用时 …）”或“在等你确认”。通知里不带你的提示词、命令和文件内容。不花 token。
+- 你自己按 `Esc` 停掉的不弹；确认框 10 秒内点掉的也不弹。
+- `/notify test` 立刻发一条试试（失败会显示原因）；`/notify off` 只关本次会话；一直关：启动前设 `PI_NOTIFY=0`。改时间：`PI_NOTIFY_MIN_SECONDS`、`PI_NOTIFY_WAIT_SECONDS`。
+- 只在 Windows / WSL 上有。没弹出来：按 `Win+N` 看通知中心，再查 Windows 设置里的“通知”和“勿扰”。没测过的：Windows 原生的 pi；在 herdr 里脱离、并关掉启动它的那个窗口之后还弹不弹。
+
 ## 4. 上下文变长了怎么办
 
 - 不用管：pi 在上下文快满时自己压缩（压缩 = 把旧的部分写成摘要、保留最近的，**不删原始记录**）。但 pi 默认要到“窗口 − 16,384”才压，你的 1M 窗口模型就是约 103 万——基本等于不压。
@@ -143,7 +150,7 @@ v2.1.5 起验证闭环也学会了分辨“**没跑起来**”：检查命令根
 
 ## 5. 命令速查
 
-`/preset`（或 `Ctrl+Shift+U` 轮换；`/preset none` 回默认档）· `/plan` `/todos` · `/verify` · `/undo` · `/budget` · `/cost` · `/delegate`（派一个子 agent 去查东西；默认关（你的网关上实测过，**一般别开**，FACTS I13），`pi --delegate` 开，每次请求多约 100 token；**带 `--tools` 白名单时要写成 `--tools read,delegate --delegate`**，不然 delegate 会被一起挡掉、中途 `/delegate on` 也加不上，FACTS I11） · `/model`（换模型，会断一次缓存） · `/thinking` 或 `Shift+Tab`（换思考档） · `/new` `/resume` `pi --continue` · 提示模板 `/review` `/commit` `/explain` `/init` · 技能 `/skill:debug` `/skill:refactor`。
+`/preset`（或 `Ctrl+Shift+U` 轮换；`/preset none` 回默认档）· `/plan` `/todos` · `/verify` · `/undo` · `/budget` · `/notify` · `/cost` · `/delegate`（派一个子 agent 去查东西；默认关（你的网关上实测过，**一般别开**，FACTS I13），`pi --delegate` 开，每次请求多约 100 token；**带 `--tools` 白名单时要写成 `--tools read,delegate --delegate`**，不然 delegate 会被一起挡掉、中途 `/delegate on` 也加不上，FACTS I11） · `/model`（换模型，会断一次缓存） · `/thinking` 或 `Shift+Tab`（换思考档） · `/new` `/resume` `pi --continue` · 提示模板 `/review` `/commit` `/explain` `/init` · 技能 `/skill:debug` `/skill:refactor`。
 
 **想知道它在你的模型上到底行不行**：`python3 ~/pinew/tools/live-check.py`（验证闭环、插话、计划模式各跑一次，输出每项 PASS / PARTIAL / FAIL；前三项实测不到 1 美分、不到一分钟——pi 1.8.0 + MiniMax-M3.1-Flash、真网关、6 次完整运行，每次 16–20 次请求、$0.0030–0.0034，换更贵或更慢的模型会按比例变。v2.1.5 起多第四项 `unattended`（走开用法遇到“先给计划、等确认”的项目规则会不会停在计划；deep 档跑一到两次，12-18 实测第一次：7 次请求、26 秒、$0.0019，模型没停；四项一起 23 次请求、$0.0049、合计约 1 分钟，同一模型和版本，n = 1，FACTS N60）；只跑某几项：`live-check.py verify steer`；先加 `--dry-run` 看它要做什么，不发请求）；自动压缩用 `python3 ~/pinew/tools/compact-check.py`。
 

@@ -21,6 +21,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import socket
@@ -1861,6 +1862,144 @@ console.log(JSON.stringify(out));
                                           ["herdr:blocked", {"active": True, "label": "Input required (dialog)"}]], o)
     ok("herdr bridge (unit): the dialog title (it can hold a command line) never reaches the label", "rm -rf" not in json.dumps(em) and "secret" not in json.dumps(em), em)
     ok("herdr bridge (unit): a broken event bus never throws into the dialog", o.get("throwing") == "no exception", o.get("throwing"))
+
+
+@check("notify")
+def check_notify(w):
+    """extensions/notify.ts: a Windows pop-up when a long run ends or a dialog waits. A fake `powershell.exe` on PATH records the script pi would run, so
+    this checks when pi asks for a pop-up and what text it carries, not that Windows shows it (that needs the real machine)."""
+    a = w.agent("notify")
+    w.pinew(a, "install")
+    stub = w.dir / "notify-bin"
+    stub.mkdir()
+    exe = stub / "powershell.exe"
+    exe.write_text('#!/bin/sh\nfor a; do last=$a; done\nprintf \'%s\\n\' "$last" >> "$PINEW_TOASTS"\n'
+                   'if [ -n "$PINEW_TOAST_FAIL" ]; then echo "boom: no notifier" >&2; exit 1; fi\nexit 0\n')
+    exe.chmod(0o755)
+    count = [0]
+
+    def setup(**extra):
+        count[0] += 1
+        log = w.dir / ("toasts-%d.txt" % count[0])
+        env = {"PATH": str(stub) + os.pathsep + os.environ["PATH"], "PINEW_TOASTS": str(log), "WSL_DISTRO_NAME": "pinew-test", "PI_NOTIFY": "",
+               "PI_NOTIFY_MIN_SECONDS": "", "PI_NOTIFY_WAIT_SECONDS": "", "HERDR_ENV": ""}
+        env.update(extra)
+        return log, env
+
+    def toasts(log, expect=0, patience=3.0):
+        """The pop-ups asked for so far. powershell runs on its own, so wait a moment for the expected number (and a bit longer to see extra ones)."""
+        end = time.time() + patience
+        while time.time() < end and (not log.exists() or len(log.read_text().splitlines()) < expect):
+            time.sleep(0.05)
+        time.sleep(0.4)
+        return log.read_text().splitlines() if log.exists() else []
+
+    folder = w.dir / "notify it's $HOME \u2018x\u2019"       # quotes and a $ in the folder name: the name goes into a PowerShell '...' string
+    folder.mkdir()
+    slow = [dict(step("true"), delay=1.3)]
+
+    log, env = setup(PI_NOTIFY_MIN_SECONDS="1")
+    p, rows = w.pi(a, prompt="SECRET-PROMPT-TEXT", steps=slow, cwd=folder, env=env)
+    got = toasts(log, 1)
+    ok("notify: a run longer than the threshold asks for one pop-up that says the task ended and how long it took (print mode)",
+       p.returncode == 0 and len(got) == 1 and "任务结束（用时 " in got[0] and "CreateToastNotifier(" in got[0], got or p.stderr[-300:])
+    ok("notify: the pop-up names the project folder with every quote character removed, and never carries the prompt",
+       len(got) == 1 and "CreateTextNode('pi · notify its $HOME x')" in got[0] and "SECRET-PROMPT-TEXT" not in got[0], got)
+
+    log, env = setup()
+    w.pi(a, steps=slow, env=env)
+    ok("notify: a run shorter than 60 s (the default) asks for nothing", toasts(log) == [], toasts(log))
+
+    log, env = setup(PI_NOTIFY_MIN_SECONDS="0", PI_NOTIFY="0")
+    w.pi(a, steps=slow, env=env)
+    ok("notify: PI_NOTIFY=0 turns it off", toasts(log) == [], toasts(log))
+
+    if "microsoft" not in platform.release().lower() and sys.platform.startswith("linux"):
+        log, env = setup(PI_NOTIFY_MIN_SECONDS="0", WSL_DISTRO_NAME="")
+        w.pi(a, steps=slow, env=env)
+        ok("notify: plain Linux (no WSL) asks for nothing", toasts(log) == [], toasts(log))
+
+    def rpc_run(env, msg, steps, answer_after=None, abort_on_tool=False, cwd=None):
+        """One RPC prompt. Dialogs are denied after `answer_after` seconds; with abort_on_tool the run is aborted while its first tool is running."""
+        w.set_script(steps)
+        r = Rpc(a, cwd or w.cwd, env=env)
+        evs, started, deadline = [], False, time.time() + 60
+        try:
+            r._send({"type": "prompt", "message": msg})
+            while time.time() < deadline:
+                line = r.p.stdout.readline()
+                if not line:
+                    break
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                evs.append(ev)
+                t = ev.get("type")
+                if t == "extension_ui_request" and ev.get("method") == "select":
+                    time.sleep(answer_after or 0)
+                    r.p.stdin.write(json.dumps({"type": "extension_ui_response", "id": ev["id"], "value": "Deny"}) + "\n")
+                    r.p.stdin.flush()
+                if t == "tool_execution_start" and abort_on_tool:
+                    time.sleep(0.3)
+                    r._send({"type": "abort"})
+                if t == "agent_start":
+                    started = True
+                if (msg.startswith("/") and t == "response") or (started and t == "agent_settled"):
+                    break
+            time.sleep(0.6)
+        finally:
+            r.close()
+        return evs
+
+    victim = w.dir / "notify-victim"
+    (victim / "old").mkdir(parents=True)
+    log, env = setup(PI_NOTIFY_WAIT_SECONDS="0.3")
+    rpc_run(env, "delete the old dir", [step("rm -rf old")], answer_after=1.5, cwd=victim)
+    got = toasts(log, 1)
+    ok("notify: a dialog left open longer than the wait asks for one 'waiting for you' pop-up, without the command text",
+       len(got) == 1 and "在等你确认" in got[0] and "rm -rf" not in got[0], got)
+
+    log, env = setup(PI_NOTIFY_WAIT_SECONDS="1")
+    rpc_run(env, "delete the old dir", [step("rm -rf old"), dict(step("true"), delay=2.5)], cwd=victim)     # the run goes on well past the wait
+    ok("notify: a dialog answered in time asks for nothing, even while the run goes on", toasts(log) == [], toasts(log))
+
+    log, env = setup(PI_NOTIFY_MIN_SECONDS="0")
+    rpc_run(env, "do something slow", [step("sleep 5")], abort_on_tool=True)
+    ok("notify: a run you stop yourself (abort) asks for nothing", toasts(log) == [], toasts(log))
+
+    b = w.agent("notify-err", extra_settings={"retry": {"enabled": False}})
+    w.pinew(b, "install")
+    log, env = setup(PI_NOTIFY_MIN_SECONDS="0")
+    fail = lambda n: urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/__fail?n=%d" % (w.port, n), method="POST"), timeout=5).read()
+    w.set_script([])
+    fail(-1)
+    try:
+        subprocess.run([PI, "-p", "hi", "--no-session"], cwd=str(w.cwd), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=240,
+                       env=dict(os.environ, PI_CODING_AGENT_DIR=str(b), PI_OFFLINE="1", **env))
+    finally:
+        fail(0)
+    got = toasts(log, 1)
+    ok("notify: a run that ends on a gateway error says it stopped on an error, not that the task ended", len(got) == 1 and "出错停下了" in got[0], got)
+
+    log, env = setup()
+    evs = rpc_run(env, "/notify test", [])
+    got = toasts(log, 1)
+    ok("notify: /notify test asks for one pop-up right away and says it was sent", len(got) == 1 and "这是一条测试提醒" in got[0] and any("发出去了" in n for n in notes(evs)), (got, notes(evs)))
+
+    log, env = setup(PINEW_TOAST_FAIL="1")
+    evs = rpc_run(env, "/notify test", [])
+    ok("notify: when powershell fails, /notify test shows its first error line", any("弹窗没发出去" in n and "boom: no notifier" in n for n in notes(evs)), notes(evs))
+
+    log, env = setup(PI_NOTIFY_MIN_SECONDS="0")
+    w.set_script(slow)
+    r = Rpc(a, w.cwd, env=env)
+    try:
+        r.prompt("/notify off")
+        r.prompt("go")
+    finally:
+        r.close()
+    ok("notify: /notify off silences this session", toasts(log) == [], toasts(log))
 
 
 @check("windows readiness")

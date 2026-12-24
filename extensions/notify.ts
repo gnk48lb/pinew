@@ -11,7 +11,7 @@
  * - The pop-up holds the project folder's name and fixed text: never the prompt, a command or a file. 0 prompt tokens (no tool, no message).
  */
 import { execFile } from "node:child_process";
-import { release } from "node:os";
+import { homedir, release } from "node:os";
 import { basename } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -83,7 +83,10 @@ export default function (pi: ExtensionAPI) {
 	let lastStop: string | undefined; // how the latest low-level run ended
 	let waiting: ReturnType<typeof setTimeout> | undefined;
 
-	const heading = (ctx: any) => basename(ctx?.cwd ?? process.cwd()) || "/";
+	const heading = (ctx: any) => {
+		const cwd = ctx?.cwd ?? process.cwd();
+		return cwd === homedir() ? "~" : basename(cwd) || "/"; // the home folder is named after the user: show ~
+	};
 	const notify = (title: string, body: string) => {
 		if (on && supported) send(title, body);
 	};

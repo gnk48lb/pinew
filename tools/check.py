@@ -1918,6 +1918,13 @@ def check_notify(w):
     ok("notify: the script holds no double quote (the Windows command line would eat it) and the XML is loaded from a string, not built node by node",
        len(got) == 1 and '"' not in got[0] and "LoadXml(" in got[0] and "GetTemplateContent" not in got[0], got)
 
+    home = w.dir / "notify-home-of-someone"
+    home.mkdir()
+    log, env = setup(PI_NOTIFY_MIN_SECONDS="1", HOME=str(home))
+    w.pi(a, steps=slow, cwd=home, env=env)
+    got = toasts(log, 1)
+    ok("notify: in the home folder the heading is ~, not the folder's name (it is the user's name)", len(got) == 1 and texts(got[0])[0] == "~" and "someone" not in got[0], got)
+
     log, env = setup()
     w.pi(a, steps=slow, env=env)
     ok("notify: a run shorter than 60 s (the default) asks for nothing", toasts(log) == [], toasts(log))
@@ -4968,7 +4975,7 @@ def c_inst_fresh(w):
     ok("installer/fresh: install succeeds, AGENTS.md placed, package registered once", rc == 0 and (a / "AGENTS.md").is_file()
        and json.loads((a / "settings.json").read_text())["packages"] == [os.path.relpath(str(w.repo), str(a))], out[-400:])
     rc, out = w.pinew(a, "install")
-    ok("installer/fresh: a second install is a no-op", rc == 0 and "Everything is up to date" in out, out[-300:])
+    ok("installer/fresh: a second install is a no-op", rc == 0 and "Nothing to change in the agent folder" in out, out[-300:])
     rc, out = w.pinew(a, "undo")
     ok("installer/fresh: undo returns the agent dir byte for byte (settings.json included)", rc == 0 and w.tree(a) == t0, out[-400:])
 
@@ -5342,7 +5349,7 @@ def c_inst_launchers(w):
     rc, out = w.pinew(a, "--bin-dir", str(bd), "status", "--json")
     ok("installer/launchers: status reports them", json.loads(out)["launchers"] == {"pq": "ok", "pd": "ok", "prv": "ok"}, out[-300:])
     rc, out = w.pinew(a, "--bin-dir", str(bd), "install")
-    ok("installer/launchers: a later plain install keeps them and has nothing to do", rc == 0 and "Everything is up to date" in out, out[-300:])
+    ok("installer/launchers: a later plain install keeps them and has nothing to do", rc == 0 and "Nothing to change in the agent folder" in out, out[-300:])
     (a / "auth.json").unlink()                    # pi creates it on its first run (FACTS F16); not ours, not part of the comparison
     rc, out = w.pinew(a, "--bin-dir", str(bd), "undo")
     ok("installer/launchers: undo removes the scripts it wrote and only those", rc == 0 and sorted(os.listdir(str(bd))) == b0 and w.tree(a) == t0, out[-400:])
@@ -5377,6 +5384,9 @@ def c_inst_status(w):
     d = json.loads(out)
     ok("installer/status: after install: no copies, registered once, one transaction", not d["copies"] and d["registered"]["count"] == 1
        and len(d["transactions"]) == 1 and d["transactions"][0]["state"] == "installed")
+    rc, again = w.pinew(a, "install")
+    ok("installer: with nothing to change, the last line does not claim there is nothing to do (an update may just have moved the code: restart pi)",
+       rc == 0 and "结论：你的配置不用改" in again and "重开正在跑的 pi" in again and "什么都不用做" not in again, again[-300:])
     rc, human = w.pinew(a, "status")
     ok("installer/status: right after an install the conclusion is just `已装好 pinew vX.Y.Z` (no version explanation)", rc == 0 and "结论：已装好 pinew v" in human and "安装记录还是" not in human, human[-200:])
     # after `update` moved the repo to a newer release the install record can be older (nothing placed in the agent dir changed): say so instead of looking like a failed update

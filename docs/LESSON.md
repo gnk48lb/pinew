@@ -17,6 +17,8 @@
 
 ## 第 1 课：只读提问，认识界面（约 5 分钟，不改任何文件，估计不到 1 美分）
 
+✔ 你 12-19 做过了，不用重做。
+
 ```
 cd ~/pinew
 pe
@@ -50,7 +52,8 @@ pq
 1. `/verify <这个项目的检查命令>`，然后 `/verify run`：先**手动跑一次**，看它在 pi 里能不能过。通过会提示 `验证通过：…`，不过会给出退出码和最后几行输出——此时别让模型改，先处理项目自己的问题。
 2. 把任务按三行写好再发：`目标：… / 做完的标准：<那条检查命令> / 范围：只动 …，不要动 …`。
 3. 看：状态栏出现 `verify:运行中 0:07 …`；检查没过时，输出会交给模型接着修（最多 2 轮）；两轮都没修好会明说“仍然没过”。
-4. 做完以后：另开一个终端窗口运行 `git diff --stat` 和 `git diff`，**读一遍**；然后回 pi 输入 `/undo`，再 `git status`：应当干净了。再 `/undo redo` 可以把改动请回来。
+4. 做完以后：另开一个终端窗口运行 `git diff --stat` 和 `git diff`，**读一遍**；然后回 pi 输入 `/undo`，再 `git status`：应当干净了（跑检查自己生成的缓存目录不算，比如 `__pycache__/`）。再 `/undo redo` 可以把改动请回来。
+5. 收尾：改动想留就在那个终端里 `git commit -am practice`；不想留就再输入一次 `/undo`。第 3 课要从干净的 `git status` 开始。
 
 **学到的**：验证闭环；永远读 diff；`/undo` 是你的安全绳。
 
@@ -68,7 +71,7 @@ nano ~/pinew-runs/task.md                                                  # 写
 PINEW_VERIFY_TRUST=1 pd --verify -p "$(cat ~/pinew-runs/task.md)" > ~/pinew-runs/report.md 2> ~/pinew-runs/run.log
 ```
 
-终端会安静到结束。回来以后：
+终端会安静到结束。超过 1 分钟的话，结束时右下角会弹通知（标题上方是 `pi`），这段时间可以去做别的。回来以后：
 
 1. `cat ~/pinew-runs/report.md ~/pinew-runs/run.log`：`report.md` 是最后一条汇报，`run.log` 里是 `[verify]`、`[cost]` 几行（`[verify] STILL FAILING` 的话，汇报里写的“完成”别信；出现 `check NOT RUN` 说明验证没跑，这次的“通过”不算数）；
 2. `git diff --stat`，再**自己跑一遍**检查命令；
@@ -82,7 +85,7 @@ PINEW_VERIFY_TRUST=1 pd --verify -p "$(cat ~/pinew-runs/task.md)" > ~/pinew-runs
 
 1. **插话**：它干活的时候直接输入一句话（例：`别动 X 文件，先做 Y`），按 `Enter`。它做完手上这一轮工具调用就会看到，预算不会重置（插话这条路径在真网关上实测过 6 次，都是 4 项自动检查里的一项：pi 1.8.0 · MiniMax-M3.1-Flash，插话后它下一两步里改了方向，FACTS N56、N57、N60；**键本身你来按**）。
 2. **停**：`Esc`。排队的消息会回到输入框；之后接着说一句，或者 `/undo`。
-3. **先看计划**：`/plan <任务>`（只读写出带编号的计划），菜单里选「执行计划（跟踪进度）」才开始改；「修改计划」可以让它改计划；「留在计划模式」继续讨论。`/todos` 看进度。
+3. **先看计划**：`/plan <任务>`（只读写出带编号的计划），菜单里选「执行计划（跟踪进度）」才开始改；「修改计划」可以让它改计划；「留在计划模式」继续讨论。`/todos` 看进度。菜单 10 秒没点，右下角会弹“在等你确认”。
 4. **预算**：`/budget` 看当前档位和这一轮用了多少；到提醒线它只提醒你一次（不是切断）。上下文变长了不用管，pi 会自己压缩（你这里设在 35 万）。
 
 **学到的**：中途怎么纠正它，而不是等它跑完再重来。
@@ -91,6 +94,6 @@ PINEW_VERIFY_TRUST=1 pd --verify -p "$(cat ~/pinew-runs/task.md)" > ~/pinew-runs
 
 你说过 pi 像年轻的瘦马、Claude Code 像力气大的老马，长途谁占优——这个问题只有这样才有答案。拿第 2 课那种小事，在两边各做一次（每次从练习分支的同一个起点开始），记三个数：**用时、花费、一次过没过**（pi 看 `[cost]` / 状态栏，Claude Code 看你网关的账单）。贴给我，我记进 FACTS，再据此改“什么任务给谁”的建议。**目前没有任何这样的数据**，我不会替你下结论。
 
-## 装了 herdr / Alma 以后
+## 在 herdr 里做
 
-课程不变，在 herdr 的窗格里照做。要让 herdr / Alma 在 pinew 的菜单（危险操作的“允许吗？”等）弹出时显示“需要输入”，先运行 `herdr integration install pi`（它只往 `~/.pi/agent/extensions/` 加一个文件，`herdr integration uninstall pi` 删掉）；详见 `USAGE.md`「用 herdr（和它的图形界面 Alma）当界面」。出了问题看 `USAGE.md` 第 6 节。
+课程不变，在 herdr 的窗格里照做。集成你已经装过（12-22），pinew 的菜单弹出时窗格会显示“需要输入”。细节见 `USAGE.md`「用 herdr 当界面」；出了问题看 `USAGE.md` 第 6 节。

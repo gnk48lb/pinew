@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.2.1] - 2026-12-24
+
+The wrap-up of the v2 line: two small repairs and the documents brought up to date with what was decided and confirmed. No new features.
+
+Fixed
+- `update`: after pulling a new release the last line still said "already the latest, nothing to do" (it comes from `install`, which `update` runs next, and only the agent folder was unchanged). It now says that the configuration needs no change and that a running pi must be restarted if the version moved. Seen in a sandbox rehearsal of v2.1.13 → v2.2.0.
+- Notification: pi opened in the home folder put that folder's name, which is the user name, at the top of the pop-up. It now shows `~`.
+
+Documents
+- `docs/LESSON.md`: lessons 2 to 4 walked through against this version on the mock gateway (pi 1.8.0, n = 1 each): the on-screen texts they quote, the plan menu's three choices and its pop-up, `/undo`, redo and undo again, the walk-away command line and `pi -c` after it. Added: caches a check creates do not count as a dirty tree, how to close lesson 2 before lesson 3, and the pop-ups. The last section is about herdr only (the user tried Alma and dropped it).
+- `docs/USAGE.md`, `README.md`: brought up to date (pop-up, home folder, what was cut).
+
+Tests
+- `tools/check.py`: 2 new checks (heading in the home folder; the last line of an install with nothing to change); 2 older checks follow the new wording.
+- Full gate `--release` on pi 1.5.0: 468 checks, 0 failed; full run on pi 1.8.0: 467 checks, 0 failed (mock gateway).
+
+prefix: +0 tokens; payload fingerprint b0064c2a78a2 (config b2030d2b0f5e, extensions 0bdf04a51158, prompts 3a81c4f8a6a2, skills cbb9b55cfe0b; v2.2.0 was 5f2e7d9dd321).
+
 ## [2.2.0] - 2026-12-23
 
 A Windows pop-up when a long task ends or a dialog is waiting, so you can go do something else. It was the one item of the long-task candidates the user picked (session handoff and a background-run tool are dropped).

@@ -1296,8 +1296,8 @@ def run_install(ctx, args):
         raise Stop("cannot install:\n  " + "\n  ".join(plan["problems"]))
     show_plan(ctx, plan, args.dry_run)
     if not plan["ops"]:
-        say("\nEverything is up to date; nothing to do.")
-        say("结论：已经是最新，什么都不用做。")
+        say("\nNothing to change in the agent folder.")
+        say("结论：你的配置不用改。刚才要是更新了版本（上面有 moving to），重开正在跑的 pi 才生效。")
         return 0
     say("\n" + zh_plan_summary(plan))
     if args.dry_run:

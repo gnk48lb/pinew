@@ -2,7 +2,7 @@
 
 **每个工作段结束前更新这一页**（它是下一个 session 接上的唯一入口）。只写现状和下一步，历史看 `git log` 和 `CHANGELOG.md`。
 
-- 最后更新：2026-12-23 深夜 · 更新者：主力工程师 session（云端会话）。**发了 v2.2.0：跑完弹 Windows 通知**（v4 唯一做的一项）。等他 `update` 后在 pi 里 `/notify test`（正式脚本还没在真机上跑过），然后过 v5。此前：压缩事实调查做完（FACTS N67）：摘要请求不经过任何扩展钩子，摘要只看工具输出前 2000 字符，压缩不删会话记录。据此发 **v2.1.13**（N68）：压缩后在摘要末尾告诉模型完整旧对话在哪个文件、怎么只搜不整读；`/cost` 算进压缩摘要那次调用（以前漏了，和 `/session` 对不上）。更早的记录看下面的日志表、`CHANGELOG.md` 和 FACTS。
+- 最后更新：2026-12-24 上午 · 更新者：主力工程师 session（云端会话）。v2.2.0 的弹窗在他机器上弹出来了（`/notify test`，12-24 09:52），v4 收尾。v5 已给建议、等他回答（见下一步 C）。此前：压缩事实调查做完（FACTS N67）：摘要请求不经过任何扩展钩子，摘要只看工具输出前 2000 字符，压缩不删会话记录。据此发 **v2.1.13**（N68）：压缩后在摘要末尾告诉模型完整旧对话在哪个文件、怎么只搜不整读；`/cost` 算进压缩摘要那次调用（以前漏了，和 `/session` 对不上）。更早的记录看下面的日志表、`CHANGELOG.md` 和 FACTS。
 - 当前版本：**v2.1.13**（发版提交 `Release v2.1.13`；`package.json` 2.1.13；CHANGELOG `[2.1.13]`；比 v2.1.12 多：新扩展 `extensions/compact-note.ts`、`extensions/cost-line.ts` 补账、两个新测试组 18 项、FACTS N67–N68、HANDOFF 41；负载指纹 `2923cba98f5e` → `6a758ac4603f`，默认请求前缀 +0，压缩后每个请求 +约 176 token）。**他拉了之后会感觉到**（从 v2.1.10 起累计）：长任务压缩后，模型手里有旧对话的文件位置；压缩后 `/cost` 和 `/session` 对得上，并写出压缩花了多少；`pe` 里 `/new` 后底栏还有 `preset:explore`；`/preset none` 回默认档且 `--continue` 不带回旧档；`prv` 里写文件 / 跑测试 / 重定向的命令会被拦并说明能跑什么。更早累计的：`pq` 照旧；普通档长任务 150 次调用才提醒、400 次才停；有 `/budget`；`compact-at 350k` 已开（N52）；`pinew.py status` 的“已装 pinew v…”指装进 `~/.pi/agent` 的东西，不是包版本。
 - 他的机器：pi **1.8.0**（12-08 升的；1.10.0 已出，他留在 1.8.0，1.10.0 只在沙箱 + 模拟网关上演练过，N62）；pinew 是 `~/pinew` 的 git 克隆，`python3 ~/pinew/tools/pinew.py update` 只拉最新的 `Release vX.Y.Z` 提交；他 12-20 18:01 在 v2.1.10（`update` nothing to do），**v2.1.11 – v2.1.13 还没拉**。装进 `~/.pi/agent` 的东西最后一次变动在 v1.4.1，不需要重装。基线 v1.0.0 = `8e9114f`（哈希在 `docs/baseline/v1-SHA256SUMS.txt`，有意改动登记在 `docs/baseline/intentional-changes.txt`）。
 - **会话环境（12-03 起）**：云端会话，`add_repo(…, access="push")` 成功，`git push origin HEAD:main` 能推（HANDOFF §5.23）；仓库是公开的，用户那边 `pinew.py update`（git 模式）直接拉，不用 tar.gz。沙箱：`. dev/env.sh` 后 `python3 tools/check.py`（pi 1.5.0 在 `/root/rt`；另有 `/root/rt-1.8.0`、`rt-1.9.0`、`rt-1.9.1`、`rt-1.10.0`，用 `PI_BIN=<目录>/node_modules/.bin/pi` 选版本；新会话里这些要重装，见 `dev/README.md`）。
@@ -60,9 +60,10 @@ C. **逐项过 v3 / v4 / v5（进行中；他 12-22 13:08 的要求：过完之�
    - **v4 长任务：✔ 定了**（他 12-23 18:14 回“可以，就这么定吧”）：做“跑完提醒”；交接 `handoff.ts`、后台长跑不做。
      - v2.2.0 已发：`extensions/notify.ts`（超过 60 秒的运行结束、或确认框 10 秒没人点时弹通知；`/notify test|on|off`；prefix +0；指纹 `5f2e7d9dd321`）。
      - 他 18:38 的试弹结果：A（应用名 `pi`）和 B（PowerShell 的 ID）**都弹了**；同时报 “Collection was modified” 红字（逐个节点填 XML 引起）。正式脚本改成从字符串 `LoadXml`、应用名用 `pi`（FACTS N73）。
-     - **等他**：`python3 ~/pinew/tools/pinew.py update`，开 pi 敲 `/notify test`。弹出且没红字 → v4 收尾；报错 → `/notify test` 会显示第一行错误，照着修。
-     - 小毛病（下次发版顺手改）：`update` 拉到新版本后，结尾仍写“已经是最新，什么都不用做”（`tools/pinew.py`），应改成提示重启 pi。12-24 演练 v2.1.13 → v2.2.0 更新时看到。
-   - **v5 自适应（待过）**：开局按首条消息自动选档（建议砍，`pq/pe/pd/prv` 和 Ctrl+Shift+U 够用）；按项目配置（`.pi/verify.json`、`.pi/presets.json` 已有，视为做完）；换模型时的“重测套件”（已有 `measure-tiers.py` / `compact-check.py` / `live-check.py`，建议只补一页“换模型后按顺序跑哪三条”）。
+     - ✔ 12-24 09:52 他回报 `/notify test` 弹出来了（应用名 `pi`，中文正常；n=1）。v4 收尾。
+     - 小毛病（下次发版顺手改）：`update` 拉到新版本后，结尾仍写“已经是最新，什么都不用做”（`tools/pinew.py`），应改成提示重启 pi。12-24 演练 v2.1.13 → v2.2.0 更新时看到。同一次发版可顺手：在主目录开 pi 时弹窗标题显示 `~` 而不是主目录名（`extensions/notify.ts`）。
+   - **v5 自适应（12-24 上午已问，等回答）**：建议一个新功能都不做——按首条消息自动选档砍（`pq/pe/pd/prv`、Ctrl+Shift+U 一步就到）；按项目配置已经有（`.pi/presets.json`、`.pi/verify.json`、`.pi/budget.json`）；换模型后的重测只在 USAGE 补一小段（模型加进 `models.json` 后重跑 `compact-at`，再跑 `live-check.py`）。
+     过完 v5 之后：按他 12-22 的话，定收不收尾，最后一起核对文档上第 2–5 课（`docs/LESSON.md`）。
    - herdr / Alma 的记录：FACTS N69–N71；装法和撤法在 `git log` 里 12-22 / 12-23 的 STATE。
 D. （在 C 和逐项过完之后）**宣布“定制完成”**：A–C 做完后，我回头把 `docs/LESSON.md` / `docs/USAGE.md` 对着最终版本核一遍，再教他怎么合理用（课 2–5，他原来的计划是定制完再学；12-19 19:32 他让我定，我定的就是这个顺序）。他随时想试某一课就试（`docs/LESSON.md`），报摩擦就记 `FRICTION.md` 并插队。
 
@@ -159,3 +160,4 @@ D. （在 C 和逐项过完之后）**宣布“定制完成”**：A–C 做完�
 | 2026-12-23 晚 | 主力工程师 session（云端会话） | 他回“不要”联网搜索 → v3 砍掉（ROADMAP §5）。读 herdr 0.9.5 的提醒代码和 pi 的 `notify.ts`，给出 v4 建议（只做跑完提醒），问他行不行。只动文档。 | 等他回答 v4，然后过 v5 |
 | 2026-12-23 晚（续） | 主力工程师 session（云端会话） | 他同意 v4 只做跑完提醒。发试弹命令；写 `extensions/notify.ts` 和 12 项测试（沙箱、模拟网关、假 powershell；pi 1.5.0 / 1.8.0 / 1.9.1 / 1.10.0 全过；整套 464 项在 1.5.0、1.8.0 上 0 失败）。没发版。 | 等试弹结果 → 发 v2.2.0 → 过 v5 |
 | 2026-12-23 深夜 | 主力工程师 session（云端会话） | 他贴回试弹结果（两条都弹 + 红字）。改用 `LoadXml`，测试加到 13 项（pi 1.5.0 / 1.8.0 / 1.9.1 / 1.10.0 全过），USAGE 加弹窗一节，发 v2.2.0。 | 等他 `update` + `/notify test` → 过 v5 |
+| 2026-12-24 上午 | 主力工程师 session（云端会话） | 他更新到 v2.2.0，`/notify test` 弹出来了 → v4 收尾。给出 v5 建议（不做新功能，只补“换模型后做什么”），问他。只动文档。 | 等他回答 v5 → 定收尾 → 核对第 2–5 课 |

@@ -10,7 +10,7 @@ Added
 
 Measured
 - 13 checks against the mock gateway with a stand-in `powershell.exe`, pi 1.5.0, 1.8.0, 1.9.1 and 1.10.0.
-- A first version of the toast script was tried on the user's Windows (2026-12-23, n=1): both ways of naming the application showed a pop-up, and filling the XML node by node raised an error there, so the script now loads the XML from a string. That final script has not run on a real Windows yet: `/notify test` is the check.
+- A first version of the toast script was tried on the user's Windows (2026-12-23, n=1): both ways of naming the application showed a pop-up, and filling the XML node by node raised an error there, so the script now loads the XML from a string. The final script then showed its pop-up on the user's Windows from `/notify test` (2026-12-24, n=1).
 
 prefix: +0 tokens; payload fingerprint 5f2e7d9dd321.
 

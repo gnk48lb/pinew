@@ -61,6 +61,7 @@ C. **逐项过 v3 / v4 / v5（进行中；他 12-22 13:08 的要求：过完之�
      - v2.2.0 已发：`extensions/notify.ts`（超过 60 秒的运行结束、或确认框 10 秒没人点时弹通知；`/notify test|on|off`；prefix +0；指纹 `5f2e7d9dd321`）。
      - 他 18:38 的试弹结果：A（应用名 `pi`）和 B（PowerShell 的 ID）**都弹了**；同时报 “Collection was modified” 红字（逐个节点填 XML 引起）。正式脚本改成从字符串 `LoadXml`、应用名用 `pi`（FACTS N73）。
      - **等他**：`python3 ~/pinew/tools/pinew.py update`，开 pi 敲 `/notify test`。弹出且没红字 → v4 收尾；报错 → `/notify test` 会显示第一行错误，照着修。
+     - 小毛病（下次发版顺手改）：`update` 拉到新版本后，结尾仍写“已经是最新，什么都不用做”（`tools/pinew.py`），应改成提示重启 pi。12-24 演练 v2.1.13 → v2.2.0 更新时看到。
    - **v5 自适应（待过）**：开局按首条消息自动选档（建议砍，`pq/pe/pd/prv` 和 Ctrl+Shift+U 够用）；按项目配置（`.pi/verify.json`、`.pi/presets.json` 已有，视为做完）；换模型时的“重测套件”（已有 `measure-tiers.py` / `compact-check.py` / `live-check.py`，建议只补一页“换模型后按顺序跑哪三条”）。
    - herdr / Alma 的记录：FACTS N69–N71；装法和撤法在 `git log` 里 12-22 / 12-23 的 STATE。
 D. （在 C 和逐项过完之后）**宣布“定制完成”**：A–C 做完后，我回头把 `docs/LESSON.md` / `docs/USAGE.md` 对着最终版本核一遍，再教他怎么合理用（课 2–5，他原来的计划是定制完再学；12-19 19:32 他让我定，我定的就是这个顺序）。他随时想试某一课就试（`docs/LESSON.md`），报摩擦就记 `FRICTION.md` 并插队。

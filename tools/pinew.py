@@ -193,6 +193,29 @@ def git(root, *a, timeout=30):
         return 127, ""
 
 
+def fetch_releases(repo):
+    """`git fetch` for `update`, saying first that it may take a while. None when it worked, otherwise why it did not (one line).
+
+    The wait used to be silent, and a failure was followed by the usual "nothing to change" ending, as if the check had been made."""
+    try:
+        limit = float(os.environ.get("PINEW_FETCH_TIMEOUT") or 60)           # the env var is for the tests and very slow links
+    except ValueError:
+        limit = 60.0
+    say("正在连接 GitHub 查有没有新版本（最多等 %g 秒；不想等可以按 Ctrl+C）…" % limit)
+    try:
+        r = subprocess.run(["git", "-C", str(repo), "fetch", "--tags", "--quiet"], capture_output=True, text=True, timeout=limit,
+                           env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))   # never stop to ask for a password
+    except subprocess.TimeoutExpired:
+        return "%g 秒没有回应" % limit
+    except OSError as e:
+        return str(e)
+    if r.returncode == 0:
+        return None
+    lines = [ln.strip() for ln in (r.stderr or "").splitlines() if ln.strip()]
+    why = next((ln for ln in lines if ln.startswith(("fatal:", "error:"))), lines[0] if lines else "git exit %d" % r.returncode)
+    return re.sub(r"//[^/@\s]+@", "//***@", why)                              # an address can carry a password or token
+
+
 def package_json(root):
     p = Path(root) / "package.json"
     try:
@@ -1254,9 +1277,7 @@ def cmd_update(ctx, args):
     rc, out = git(r, "status", "--porcelain", "--untracked-files=no")        # untracked files (arena output, notes) do not block a fast-forward
     if out.strip():
         raise dirty_clone_stop(r, out)
-    rc, _ = git(r, "fetch", "--tags", "--quiet", timeout=90)
-    if rc != 0:
-        say("note: git fetch failed (offline?); using what is already here")
+    problem = fetch_releases(r)
     marks = release_markers(r)
     if not marks:
         raise Stop("no release marker found (a tag vX.Y.Z or a commit titled 'Release vX.Y.Z')")
@@ -1268,6 +1289,12 @@ def cmd_update(ctx, args):
     else:
         pick = marks[-1]
     rc, head = git(r, "rev-parse", "HEAD")
+    if problem and pick[2] == head and not args.to:
+        say("没连上 GitHub（%s），这次没查到有没有新版本。" % problem)
+        say("结论：什么都没改，你现在还是 v%s。网络通了再跑一次 update。" % package_json(r).get("version"))
+        return 1
+    if problem:
+        say("没连上 GitHub（%s）；下面用的是之前下载过的版本。" % problem)
     if pick[2] == head:
         say("already at v%s" % pick[1])
         if not args.dry_run:

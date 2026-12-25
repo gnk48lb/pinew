@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.2.2] - 2026-12-25
+
+The last wrap-up release: two small things the lesson walkthrough turned up, and the guides updated to what the user ran on his own machine.
+
+Fixed
+- `update`: contacting GitHub printed nothing, for up to 90 seconds when the network was down, and a failed fetch still ended with the usual "your configuration needs no change" as if a check had been made. The user hit this when WSL could not reach GitHub. It now says it is connecting, waits at most 60 seconds (`PINEW_FETCH_TIMEOUT`), never stops to ask for a password, and on failure says why, that nothing was checked and that nothing was changed (exit 1). A newer release that was already downloaded is still installed, with a note.
+- `/todos` after a finished plan said there were no plan steps yet; it now says the list is cleared when a plan is done.
+
+Documents
+- `docs/USAGE.md`, `docs/LESSON.md`: steering, `Esc` and the walk-away run are no longer listed as untried (the user did them on 2026-12-25, FACTS N75, N76); read the "assumptions" part of a report, and watch a plan for things the task did not ask for.
+
+Tests
+- `tools/check.py`: 4 new checks (GitHub unreachable; a connection that never answers; offline with a downloaded release; `/todos` after a finished plan). All four fail on the previous code.
+- Full gate `--release` on pi 1.5.0: 472 checks, 0 failed; full run on pi 1.8.0: 471 checks, 0 failed (mock gateway).
+
+prefix: +0 tokens; payload fingerprint 14bebaaf09db (config b2030d2b0f5e, extensions 40a799898006, prompts 3a81c4f8a6a2, skills cbb9b55cfe0b; v2.2.1 was b0064c2a78a2).
+
 ## [2.2.1] - 2026-12-24
 
 The wrap-up of the v2 line: two small repairs and the documents brought up to date with what was decided and confirmed. No new features.

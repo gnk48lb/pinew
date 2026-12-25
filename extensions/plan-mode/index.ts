@@ -203,7 +203,7 @@ export default function planModeExtension(pi: ExtensionAPI): void {
 		description: "Show current plan todo list",
 		handler: async (_args, ctx) => {
 			if (todoItems.length === 0) {
-				ctx.ui.notify("还没有计划步骤。先用 /plan 让它出一份计划", "info");
+				ctx.ui.notify("现在没有进行中的计划（做完后清单会清空，进度要在它执行时看）。要出新计划用 /plan", "info");
 				return;
 			}
 			const list = todoItems.map((item, i) => `${i + 1}. ${item.completed ? "✓" : "○"} ${item.text}`).join("\n");

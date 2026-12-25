@@ -2,9 +2,9 @@
 
 **每个工作段结束前更新这一页**（它是下一个 session 接上的唯一入口）。只写现状和下一步，历史看 `git log` 和 `CHANGELOG.md`。
 
-- 最后更新：2026-12-24 傍晚 · 更新者：主力工程师 session（云端会话）。**收尾版 v2.2.1 已发**（他 12-24 09:56：“行，你收尾吧，按你说的来”）。v3 不做、v4 只做弹窗、v5 不做新功能（他逐项定过，见下面 C）。**下一步：和他一起过 `docs/LESSON.md` 第 2–5 课。**更早的记录看下面的日志表、`CHANGELOG.md` 和 FACTS。
-- 当前版本：**v2.2.1**（发版提交 `Release v2.2.1`；`package.json` 2.2.1；负载指纹 `b0064c2a78a2`；默认请求前缀 +0）。全套检查：pi 1.5.0 `--release` 468 项、pi 1.8.0 467 项，0 失败（模拟网关）。**他从 v2.2.0 拉到这一版会感觉到**：在主目录开的 pi，弹窗第一行显示 `~`；`update` 结尾不再写“什么都不用做”，而是提醒重开正在跑的 pi；`docs/LESSON.md` 按现在的版本核过。
-- 他的机器：pi **1.8.0**（1.10.0 已出，他留在 1.8.0）；pinew 是 `~/pinew` 的 git 克隆，`python3 ~/pinew/tools/pinew.py update` 只拉最新的 `Release vX.Y.Z` 提交；12-24 上午他在 v2.2.0（`/notify test` 弹出来了）。装进 `~/.pi/agent` 的东西最后一次变动在 v1.4.1，不需要重装；herdr 0.9.5 和它的 pi 集成扩展装过（12-22），Alma 已卸。基线 v1.0.0 = `8e9114f`（哈希在 `docs/baseline/v1-SHA256SUMS.txt`，有意改动登记在 `docs/baseline/intentional-changes.txt`）。
+- 最后更新：2026-12-25 上午 · 更新者：主力工程师 session（云端会话）。**定制收尾完成**：第 2–4 课他在真机上走通（FACTS N75、N76），第 5 课他 12-25 07:59 定不做（“不做了，你收尾吧”），收尾版 v2.2.2 已发。之后只按他报的摩擦改。更早的记录看下面的日志表、`CHANGELOG.md` 和 FACTS。
+- 当前版本：**v2.2.2**（发版提交 `Release v2.2.2`；`package.json` 2.2.2；负载指纹 `14bebaaf09db`；默认请求前缀 +0）。**他从 v2.2.1 拉到这一版会感觉到**：`update` 连 GitHub 前会说一声、连不上会直说（注意：拉这一版本身用的还是旧脚本，从下一次起生效）；计划做完后 `/todos` 的提示说清楚了；手册和课文按他实测的结果改过。
+- 他的机器：pi **1.8.0**（1.10.0 已出，他留在 1.8.0）；pinew 是 `~/pinew` 的 git 克隆，`python3 ~/pinew/tools/pinew.py update` 只拉最新的 `Release vX.Y.Z` 提交；12-24 18:16 拉到 v2.2.1；电脑上有练习项目 `~/pinew-practice` 和 `~/pinew-runs`（可删）。装进 `~/.pi/agent` 的东西最后一次变动在 v1.4.1，不需要重装；herdr 0.9.5 和它的 pi 集成扩展装过（12-22），Alma 已卸。基线 v1.0.0 = `8e9114f`（哈希在 `docs/baseline/v1-SHA256SUMS.txt`，有意改动登记在 `docs/baseline/intentional-changes.txt`）。
 - **会话环境（12-03 起）**：云端会话，`add_repo(…, access="push")` 成功，`git push origin HEAD:main` 能推（HANDOFF §5.23）；仓库是公开的，用户那边 `pinew.py update`（git 模式）直接拉，不用 tar.gz。沙箱：`. dev/env.sh` 后 `python3 tools/check.py`（pi 1.5.0 在 `/root/rt`；另有 `/root/rt-1.8.0`、`rt-1.9.0`、`rt-1.9.1`、`rt-1.10.0`，用 `PI_BIN=<目录>/node_modules/.bin/pi` 选版本；新会话里这些要重装，见 `dev/README.md`）。
 - 用户 WSL 上 pinew 的状态：**已装好**（11-26，FACTS M7），12-02 跑完 v2.0 第一次验收（FACTS N）；`collect-state` 12-03：pi 1.5.0、包登记 1 次、旧复制品 0、AGENTS.md/设置 in sync、`pq/pe/pd/prv` 在。他的项目在 WSL 盘：`~/pi`、`~/pinew`、`~/pi-practice`；归档放在 `/mnt/d/code/VisualStudioCode/AI/pi/pinew/`（FACTS M6）。
 
@@ -53,9 +53,9 @@
 
 ## 下一步（按顺序）
 
-A. **和他一起过 `docs/LESSON.md` 第 2–5 课**（第 1 课 12-19 做过）。**进度（12-25 早）**：第 2 课完成；第 3 课的走开用法跑通（FACTS N75，练习项目 `~/pinew-practice`，他说“先不用自己项目”），复核和 `pi -c` + `/undo` 做完；第 4 课（计划 / 插话 / 预算 / 急停）也走通（FACTS N76）。剩第 5 课（可选，和 Claude Code 对比），问他做不做。一次一步：他在自己机器上做、贴回屏幕上的字，花一点真 token（第 2 课估计不到 2 美分）。课里引用的提示文字 12-24 在沙箱里对过（FACTS N74）；真机上没见过的：`-p` 走开用法结束时的弹窗。别扭处记 `FRICTION.md` 并插队。
-B. **之后只按他报的摩擦改**。**待修（下次发版带上）**：`/todos` 在计划做完后说“还没有计划步骤”（应说明清单做完就清空）；LESSON 第 4 课补“看计划时留意它有没有自己编需求”“`/todos` 要在跑的时候看”；`update` 连 GitHub 时不出声，连不上时结尾仍像查过了（FRICTION 12-24；他当时 WSL 连不上 GitHub，重启后好了，12-24 18:16 已在 v2.2.1）。计划里没有别的功能：v3（MCP / 联网搜索）不做；v4 只做“跑完提醒”（交接 `handoff.ts`、后台长跑不做）；v5 不做（USAGE 只补了“换模型以后做两件事”）。见 ROADMAP §5。
-C. **记录**：他 12-22 13:08 要求 v3 / v4 / v5 逐项过完才算定制完成——12-24 过完：v3 他 12-23 18:12 回“不要”；v4 他 12-23 18:14 回“可以，就这么定吧”（v2.2.0，12-24 09:52 真机确认）；v5 他 12-24 09:54 回“好，就这么定吧”。herdr / Alma 的记录：FACTS N69–N71。
+A. **没有排队的功能。** 他说哪里别扭，记 `FRICTION.md`，当场修、发版（发版步骤：CHANGELOG + `check.py --release` + 提交标题 `Release vX.Y.Z`）。“继续”时如果他没带问题来，问一句最近用得怎么样，别自己开新功能。
+B. **定稿时的结论**（都在 ROADMAP §5 和 FACTS）：v3（MCP / 联网搜索）不做；v4 只做“跑完提醒”；v5 不做；第 5 课（和 Claude Code 对比）他不做，所以“什么任务给谁”仍然没有任何对比数据。
+C. **换了模型时**要做两件事：`docs/USAGE.md`「换模型以后做两件事」。
 D. 低优先级、没人要、没依据的（想到再说，不主动做）：N39 路由小实验（要他的网关，约 $0.1）；安全带拦截日志；`session-stats` 错误分类；核实他用的模型的真实上下文窗口；子代理第二轮（默认关，等他真开始用 `/delegate`）。
 
 ## 等用户的
@@ -76,7 +76,8 @@ D. 低优先级、没人要、没依据的（想到再说，不主动做）：N3
 - ~~herdr 带装第 ① 步~~ **已做（12-22 18:02）**：他贴回输出，`herdr 0.9.5`、校验通过（下载 98 秒，约 300 KB/s）。
 - ~~herdr 带装第 ② 步~~ **已做（12-22 18:07）**：只新增 `~/.pi/agent/extensions/herdr-agent-state.ts`；退回 = `herdr integration uninstall pi`。
 - ~~herdr 带装第 ③ 步~~ **已做（12-22 22:51）**：开 magpie → 一条命令建 `~/herdr-test` 并开 `herdr` → 欢迎框 Enter、设置页 Esc → `pi` → 让它执行 `rm -rf old` → 菜单开着时另开标签查 `agent_status`（预期 blocked）→ Esc 拒绝。估计不到 1 美分（MiniMax-M3.1-Flash，真网关）。
-- 一条命令（v2.2.1）：`python3 ~/pinew/tools/pinew.py update`——不花 token、几秒，只换 `~/pinew` 这个克隆；拉完重开正在跑的 pi。之后开始第 2 课。
+- ~~一条命令（v2.2.1）：`update`~~ 12-24 18:16 跑过（先重启电脑修好了 WSL 的网络）。
+- 一条命令（v2.2.2）：`python3 ~/pinew/tools/pinew.py update`——不花 token、几秒。不急，下次开 pi 前跑一次就行。
 
 ## 开放问题（只有用户能答；一次一个，二选一；他没回就先做不依赖答案的部分）
 

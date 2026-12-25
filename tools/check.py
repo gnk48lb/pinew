@@ -1474,6 +1474,8 @@ const out = {};
   await x.fire("agent_end", { messages: [x.asst("[DONE:3]")] });
   out.complete = { nudged: !!r1?.continue, sent: x.sent.filter((s) => s.m?.customType === "plan-complete").length, status: x.status["plan-mode"] ?? null, saved: x.entries.at(-1).data,
                    settle_after: (await x.settle()) === undefined };
+  await x.commands.todos.handler("", x.ctx);
+  out.todos_after = x.notes.at(-1)?.m;
   await x.start("again");
   await x.tag("[DONE:1]");
   const again = await x.settle();
@@ -1527,6 +1529,8 @@ console.log(JSON.stringify(out));
        "gets its own reminder (the one-reminder flag is per execution)",
        k.get("nudged") is True and k.get("sent") == 1 and k.get("status") is None and k.get("saved", {}).get("executing") is False and k.get("settle_after") is True
        and (o.get("second_plan") or {}).get("nudged") is True and (o.get("second_plan") or {}).get("names") == ["plan-mode-nudge"] and "第 2、3 步" in (o.get("second_plan") or {}).get("note", ""), (k, o.get("second_plan")))
+    ok("plan tracking: /todos after a finished plan says the list is cleared, not that there never was a plan",
+       "清空" in (o.get("todos_after") or ""), o.get("todos_after"))
     ok("plan tracking: nothing is said when there is nothing to say: all steps tagged in the first run, no plan at all, or plan mode itself (not executing)",
        o.get("quiet") == {"all_tagged": True, "no_plan": True, "plan_mode_only": True}, o.get("quiet"))
     src = (REPO / "extensions" / "plan-mode" / "index.ts").read_text(encoding="utf-8")
@@ -5285,6 +5289,29 @@ def c_inst_git(w):
     rc, out = w.pinew(a, "update", repo=inst)
     ok("installer/git: untracked files (arena output) do not block the update, and `status` does not call that dirty",
        rc == 0 and g(inst, "rev-parse", "HEAD") == rel2 and "uncommitted" not in w.pinew(a, "status", repo=inst)[1], out[-400:])
+    g(inst, "remote", "set-url", "origin", str(w.dir / "no-such-repo.git"))                   # the network is down
+    rc, out = w.pinew(a, "update", repo=inst)
+    ok("installer/git: when GitHub cannot be reached, update says so and does not claim anything was checked",
+       rc == 1 and "正在连接 GitHub" in out and "没连上 GitHub" in out and "什么都没改" in out and "already at" not in out
+       and "Nothing to change" not in out and g(inst, "rev-parse", "HEAD") == rel2, out[-500:])
+    srv = socket.socket()                                                                      # takes connections, never answers
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(8)
+    g(inst, "remote", "set-url", "origin", "http://127.0.0.1:%d/pinew.git" % srv.getsockname()[1])
+    t0 = time.time()
+    rc, out = w.pinew(a, "update", repo=inst, env={"PINEW_FETCH_TIMEOUT": "3"})
+    ok("installer/git: a connection that never answers ends at the time limit, with the reason",
+       rc == 1 and "3 秒没有回应" in out and time.time() - t0 < 30, "%.0f s %s" % (time.time() - t0, out[-500:]))
+    srv.close()
+    g(inst, "remote", "set-url", "origin", str(remote))
+    g(work, "commit", "--allow-empty", "-m", "Release v1.2.1")
+    g(work, "push", "origin", "main")
+    rel3 = g(work, "rev-parse", "HEAD")
+    g(inst, "fetch")                                                                           # downloaded, not yet applied
+    g(inst, "remote", "set-url", "origin", str(w.dir / "no-such-repo.git"))
+    rc, out = w.pinew(a, "update", repo=inst)
+    ok("installer/git: offline, a release that was already downloaded is still installed, and it says so",
+       rc == 0 and "没连上 GitHub" in out and "moving to v1.2.1" in out and g(inst, "rev-parse", "HEAD") == rel3, out[-600:])
 
 
 @check("installer: refusals")

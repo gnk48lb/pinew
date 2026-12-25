@@ -6,7 +6,7 @@ pinew 是给 pi（pi.dev 终端 coding agent）做的定制包：在用户自己
 
 ## 状态
 
-- 当前版本 **v2.2.1**（收尾版）：长任务跑完、或停下来等确认时弹 Windows 通知（v2.2.0 起）；默认请求前缀和 v2.1 一样（新增 +0 token）。细节：`CHANGELOG.md`、`docs/FACTS.md` N72–N73。计划里的 v3（MCP）和 v4 / v5 的其余项，用户决定不做（`docs/ROADMAP.md` §5）。
+- 当前版本 **v2.2.2**（收尾版，2026-12-25 定稿）：长任务跑完、或停下来等确认时弹 Windows 通知（v2.2.0 起）；默认请求前缀和 v2.1 一样（新增 +0 token）。细节：`CHANGELOG.md`、`docs/FACTS.md` N72–N76。计划里的 v3（MCP）和 v4 / v5 的其余项，用户决定不做（`docs/ROADMAP.md` §5）。
 - 默认关着的：子代理 `delegate`（在真网关上实测判 PARTIAL，什么时候值得开见 `docs/USAGE.md` §5、FACTS I13）和验证闭环 `--verify`。
 - 上次停在哪、下一步是什么：`docs/STATE.md`；每一版的变化和数字：`CHANGELOG.md`；怎么用：`docs/USAGE.md`。
 

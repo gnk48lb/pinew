@@ -81,7 +81,8 @@ D. 低优先级、没人要、没依据的（想到再说，不主动做）：N3
 - ~~Windows 第 ① 步（只读）~~ 12-26 23:02 做了（FACTS N79：Git 在 D 盘、Node 是 nvm4w、没装过 pi）。
 - ~~Windows 第 ② 步（装 pi）~~ 12-26 23:08 做完（pi 1.12.0、Node 24.14.1、Git 2.53，N79）。
 - ~~Windows 第 ③ 步（magpie 配模型）~~ 12-26 23:12 做完：magpie 的 14 个模型都在，默认 `magpie/minimax-code/MiniMax-M3.1-Flash`（N78 的做法在他机器上成立）。
-- **Windows 第 ④⑤⑥ 步合成一条（改 `~\pinew` 和 `~\.pi\agent`、不花钱）**：`git clone … $HOME\pinew; if ($?) { … install --create --launchers; if ($?) { … compact-at 350k } }`，贴回输出。之后是 ⑦ 验收（doctor、`pq/pe/pd/prv`、安全门确认框、`/undo`、`/notify test`、`!uname -s`）。
+- ~~Windows 第 ④⑤⑥ 步~~ 12-26 23:15 做完：`install --create --launchers` 读回核对过，`compact-at 350k` 设了 14 个模型。
+- **Windows 第 ⑦ 步 验收（花一点点模型费用，只动 `~\pi-practice\win`）**：doctor → `pq` → `!uname -s`（应是 `MINGW64…`）、`/notify test`、`rm -rf old` 看确认框（Allow once）、`/undo`。过了就把结果记进 FACTS，搬家结束。
 
 ## 开放问题（只有用户能答；一次一个，二选一；他没回就先做不依赖答案的部分）
 

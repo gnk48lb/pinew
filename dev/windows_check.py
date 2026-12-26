@@ -354,6 +354,11 @@ def section_launchers(pi, mock):
     rows = mock.rows(n)
     ok("launcher: a multi-line task goes through `pd -p \"@task.md\"` (PowerShell needs the quotes)",
        res[0] == 0 and rows and "第二行" in request_text(rows[-1]), both(res))
+    mock.say("好的，做完了")
+    res = ps('cmd /c "pd -p @task.md --no-session > report.md 2> run.log"; exit $LASTEXITCODE', cwd=d)
+    got = (d / "report.md").read_bytes() if (d / "report.md").exists() else b""
+    ok("launcher: a report redirected through `cmd /c` is UTF-8 (PowerShell 5.1's own `>` would write UTF-16)",
+       res[0] == 0 and "好的，做完了" in got.decode("utf-8", "replace"), both(res) + "\n" + repr(got[:200]))
 
 
 def section_gate(pi, mock):

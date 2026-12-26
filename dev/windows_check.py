@@ -464,6 +464,19 @@ def section_verify(pi, mock):
        res[0] == 0 and log.count("run") == 2 and (d / "state.txt").read_text().strip() == "fixed" and len(rows) == 4 and "[verify] passed" in res[2], both(res))
 
 
+def section_delegate(pi, mock):
+    head("delegate (a second pi as a read-only helper)")
+    d = project("wc-delegate", {"notes.txt": b"first line of the notes\r\nsecond line\r\n"})
+    mock.say("HELPER SAYS DONE", [[dict(tool("delegate", task="HELPER-TASK: read notes.txt and report its first line"), when_last_user_contains="use the helper"),
+                                   dict(tool("read", path="notes.txt"), when_last_user_contains="HELPER-TASK")]])
+    n = mock.count()
+    res = run([pi, "-p", "use the helper to read notes.txt", "--no-session", "--delegate"], cwd=d)
+    rows = mock.rows(n)
+    last = request_text(rows[-1]) if rows else ""
+    ok("delegate: the helper starts as its own pi, reads notes.txt and reports back",
+       res[0] == 0 and len(rows) == 4 and "HELPER SAYS DONE" in last and "files the helper read: notes.txt" in last, both(res) + "\n%d requests" % len(rows))
+
+
 def section_tools(pi, mock):
     head("notify, preflight, state collector")
     d = project("wc-misc", {"calc.py": b"print(1)\n"})
@@ -524,7 +537,8 @@ def main():
         section_agent_config()
         mock = Mock()
         sections = [lambda: section_install(pi), lambda: section_launchers(pi, mock), lambda: section_gate(pi, mock), section_gate_paths,
-                    lambda: section_undo(pi, mock), lambda: section_verify(pi, mock), lambda: section_tools(pi, mock), lambda: section_update(origin)]
+                    lambda: section_undo(pi, mock), lambda: section_verify(pi, mock), lambda: section_delegate(pi, mock), lambda: section_tools(pi, mock),
+                    lambda: section_update(origin)]
         for s in sections:
             try:
                 s()

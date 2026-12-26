@@ -61,9 +61,10 @@ def tail(text, n=12):
     return "\n".join((text or "").splitlines()[-n:])
 
 
-def run(argv, cwd=None, env=None, timeout=300):
+def run(argv, cwd=None, env=None, timeout=300, type_in=None):
+    stdin = {"input": type_in} if type_in is not None else {"stdin": subprocess.DEVNULL}
     try:
-        r = subprocess.run(argv, cwd=str(cwd) if cwd else None, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, **UTF8)
+        r = subprocess.run(argv, cwd=str(cwd) if cwd else None, env=env, capture_output=True, timeout=timeout, **stdin, **UTF8)
         return r.returncode, r.stdout or "", r.stderr or ""
     except subprocess.TimeoutExpired as e:
         return 124, str(e.stdout or ""), "timed out after %d s: %s" % (timeout, argv)
@@ -71,10 +72,11 @@ def run(argv, cwd=None, env=None, timeout=300):
         return 127, "", str(e)
 
 
-def ps(script, cwd=None, env=None, timeout=300):
+def ps(script, cwd=None, env=None, timeout=300, type_in=None):
     # Windows PowerShell 5.1 started from PowerShell 7 (the workflow's shell) inherits PS7's PSModulePath and cannot load its own modules
     env = {k: v for k, v in (env or os.environ).items() if k.upper() != "PSMODULEPATH"}
-    return run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], cwd=cwd, env=env, timeout=timeout)
+    argv = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass"] + ([] if type_in is not None else ["-NonInteractive"])
+    return run(argv + ["-Command", script], cwd=cwd, env=env, timeout=timeout, type_in=type_in)
 
 
 def both(rc_out_err):
@@ -243,11 +245,13 @@ def section_pi():
     before = user_path()
     try:
         src = urllib.request.urlopen("https://pi.dev/install.ps1", timeout=60).read().decode("utf-8", "replace")
-        hits = [l.strip() for l in src.splitlines() if re.search(r"Read-Host|\$env:PI_|SetValue|SetEnvironmentVariable|PromptForChoice|agent\\bin|current-version", l)]
-        info("install.ps1 lines of interest", "\n      | " + "\n      | ".join(hits[:30]))
+        lines = src.splitlines()
+        hits = [i for i, l in enumerate(lines) if re.search(r"Read-Host|to your user PATH|Add-.*UserPath|IsInputRedirected|UserInteractive", l)]
+        near = sorted({j for i in hits for j in range(max(0, i - 3), min(len(lines), i + 4))})
+        info("install.ps1 around its questions", "\n      | " + "\n      | ".join("%d %s" % (j + 1, lines[j].rstrip()[:200]) for j in near[:90]))
     except OSError as e:
         info("could not read install.ps1", e)
-    res = ps("irm https://pi.dev/install.ps1 | iex", timeout=900)
+    res = ps("irm https://pi.dev/install.ps1 | iex", timeout=900, type_in="y\ny\ny\n")     # a user answering Y to its questions
     ok("pi: the official installer (irm https://pi.dev/install.ps1 | iex) finishes", res[0] == 0, both(res))
     info("installer said", "\n      | " + "\n      | ".join(tail(res[1] + res[2], 15).splitlines()))
     after = user_path()
@@ -258,6 +262,12 @@ def section_pi():
     spots = [HOME / ".pi" / "agent" / "bin" / "pi.cmd", Path(os.environ.get("APPDATA", "")) / "npm" / "pi.cmd"]
     info("pi.cmd on disk", [str(p).replace(str(HOME), "~") for p in spots if p.is_file()])
     ok("pi: `pi` is found on PATH in a new terminal", bool(pi), os.environ["PATH"])
+    if not pi:                                                    # run the other sections anyway: one run should show everything
+        for p in spots:
+            if p.is_file():
+                os.environ["PATH"] = str(p.parent) + ";" + os.environ["PATH"]
+                pi = str(p)
+                break
     if pi:
         info("pi is", pi.replace(str(HOME), "~"))
         res = run([pi, "--version"])

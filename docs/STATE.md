@@ -80,7 +80,8 @@ D. 低优先级、没人要、没依据的（想到再说，不主动做）：N3
 - ~~一条命令（v2.2.2）：WSL 里 `update`~~ 被搬 Windows 取代（不急；他哪天在 WSL 里跑 `update` 会直接拉到最新版）。
 - ~~Windows 第 ① 步（只读）~~ 12-26 23:02 做了（FACTS N79：Git 在 D 盘、Node 是 nvm4w、没装过 pi）。
 - ~~Windows 第 ② 步（装 pi）~~ 12-26 23:08 做完（pi 1.12.0、Node 24.14.1、Git 2.53，N79）。
-- **Windows 第 ③ 步（magpie 配模型，改 `~\.pi\agent` 下的两个文件、不花钱）**：magpie Agent 页 Pi 行选 `MiniMax-M3.1-Flash`，再跑 `pi --list-models magpie; Get-Content $HOME\.pi\agent\settings.json` 贴回（`settings.json` 里没有 key；`models.json` 不要贴）。之后是 ④ clone、⑤ install、⑥ compact-at、⑦ 验收（含 `!uname -s`）。
+- ~~Windows 第 ③ 步（magpie 配模型）~~ 12-26 23:12 做完：magpie 的 14 个模型都在，默认 `magpie/minimax-code/MiniMax-M3.1-Flash`（N78 的做法在他机器上成立）。
+- **Windows 第 ④⑤⑥ 步合成一条（改 `~\pinew` 和 `~\.pi\agent`、不花钱）**：`git clone … $HOME\pinew; if ($?) { … install --create --launchers; if ($?) { … compact-at 350k } }`，贴回输出。之后是 ⑦ 验收（doctor、`pq/pe/pd/prv`、安全门确认框、`/undo`、`/notify test`、`!uname -s`）。
 
 ## 开放问题（只有用户能答；一次一个，二选一；他没回就先做不依赖答案的部分）
 

@@ -72,6 +72,8 @@ def run(argv, cwd=None, env=None, timeout=300):
 
 
 def ps(script, cwd=None, env=None, timeout=300):
+    # Windows PowerShell 5.1 started from PowerShell 7 (the workflow's shell) inherits PS7's PSModulePath and cannot load its own modules
+    env = {k: v for k, v in (env or os.environ).items() if k.upper() != "PSMODULEPATH"}
     return run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], cwd=cwd, env=env, timeout=timeout)
 
 
@@ -253,6 +255,8 @@ def section_pi():
     have = os.environ["PATH"].split(";")
     os.environ["PATH"] = ";".join([e for e in after.split(";") if e and e not in have] + have)   # what a new terminal sees
     pi = shutil.which("pi.cmd") or shutil.which("pi.exe") or shutil.which("pi")
+    spots = [HOME / ".pi" / "agent" / "bin" / "pi.cmd", Path(os.environ.get("APPDATA", "")) / "npm" / "pi.cmd"]
+    info("pi.cmd on disk", [str(p).replace(str(HOME), "~") for p in spots if p.is_file()])
     ok("pi: `pi` is found on PATH in a new terminal", bool(pi), os.environ["PATH"])
     if pi:
         info("pi is", pi.replace(str(HOME), "~"))
@@ -499,10 +503,13 @@ def main():
     if os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true":
         print("windows_check.py runs only on a GitHub Actions Windows runner (it writes into the home folder)")
         return 2
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # the runner's code page cannot print Chinese
     mock = None
     try:
         section_facts()
         pi = section_pi()
+        if not pi:
+            raise RuntimeError("no pi: the sections that drive it cannot run")
         origin = section_clone()
         section_agent_config()
         mock = Mock()
@@ -519,9 +526,9 @@ def main():
         if mock:
             mock.stop()
         emit("")
-        emit("%d checks, %d failed%s" % (sum(1 for l in LINES if l.startswith(("PASS  ", "FAIL  "))), len(FAILS), (": " + " | ".join(FAILS)) if FAILS else ""))
-        report = "\n".join(LINES).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-        print("::%s title=windows report::%s" % ("error" if FAILS else "notice", report), flush=True)
+        summary = "%d checks, %d failed%s" % (sum(1 for l in LINES if l.startswith(("PASS  ", "FAIL  "))), len(FAILS), (": " + " | ".join(FAILS)) if FAILS else "")
+        emit(summary)
+        print("::%s title=windows check::%s" % ("error" if FAILS else "notice", summary.replace("%", "%25")), flush=True)
     return 1 if FAILS else 0
 
 

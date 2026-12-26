@@ -6,7 +6,7 @@ pinew 是给 pi（pi.dev 终端 coding agent）做的定制包：在用户自己
 
 ## 状态
 
-- 当前版本 **v2.2.2**（收尾版，2026-12-25 定稿）：长任务跑完、或停下来等确认时弹 Windows 通知（v2.2.0 起）；默认请求前缀和 v2.1 一样（新增 +0 token）。细节：`CHANGELOG.md`、`docs/FACTS.md` N72–N76。计划里的 v3（MCP）和 v4 / v5 的其余项，用户决定不做（`docs/ROADMAP.md` §5）。
+- 当前版本 **v2.3.0**（2026-12-26）：**原生 Windows 可以装了**（安装和从 WSL 搬过去的步骤：`docs/WINDOWS.md`）；默认请求前缀和 v2.2 一样（新增 +0 token）。细节：`CHANGELOG.md`。计划里的 v3（MCP）和 v4 / v5 的其余项，用户决定不做（`docs/ROADMAP.md` §5）。
 - 默认关着的：子代理 `delegate`（在真网关上实测判 PARTIAL，什么时候值得开见 `docs/USAGE.md` §5、FACTS I13）和验证闭环 `--verify`。
 - 上次停在哪、下一步是什么：`docs/STATE.md`；每一版的变化和数字：`CHANGELOG.md`；怎么用：`docs/USAGE.md`。
 
@@ -56,6 +56,8 @@ python3 ~/pinew/tools/pinew.py update --dry-run   # 升级先看计划（只读�
 python3 ~/pinew/tools/pinew.py update             # 真升级。没网或拉不下来时：update --from auto --inbox <放 pinew-*.tar.gz 的文件夹>（归档模式）
 python3 ~/pinew/tools/pinew.py undo                # 退回最近一次安装/同步；代码退回：update --from ~/pinew.prev-<时间> --allow-downgrade
 ```
+
+原生 Windows 上把 `python3 ~/pinew/…` 写成 `py $HOME\pinew\…`（`docs/WINDOWS.md`）。
 
 pi 起不来：`pi -ne` 能进去（不加载扩展），然后跑 `doctor`；或直接 `pinew.py undo`。改过的 `AGENTS.md`/设置只会被提示，不会被覆盖。
 

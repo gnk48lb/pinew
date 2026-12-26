@@ -1,5 +1,32 @@
 # Changelog
 
+## [2.3.0] - 2026-12-26
+
+Native Windows. The user is moving pi from WSL back to Windows: the installer, the four launchers, the safety gate, `/undo`, `/verify`, the helper and the scripts now work there, checked on a real Windows runner with a mock model. On WSL and Linux nothing changes in daily use.
+
+Added
+- `pinew.py install --launchers` on Windows writes `pq.cmd`, `pe.cmd`, `pd.cmd`, `prv.cmd` next to `pi` (already on PATH), usable from PowerShell and cmd.
+- `.github/workflows/windows.yml` + `dev/windows_check.py`: on a GitHub Windows machine, the official pi installer, a clone, install / status / compact-at / doctor, the launchers, the safety gate, `/undo`, `/verify`, the delegate helper, `/notify test`, preflight, collect-state, session-stats, `update` and `undo --all`.
+- `.gitattributes`: every file is checked out with LF endings.
+- `docs/WINDOWS.md`: how to move from WSL, what was and was not tried. The model settings are written by magpie itself (no key files to copy).
+
+Changed
+- Safety gate: Windows delete, disk, registry, power, process-kill and environment-dump commands are caught; pi's optional `powershell` tool goes through the gate; Git Bash drive paths (`/c/...`) and letter case are understood; a quoted path with spaces is judged whole; from the file tools `/tmp/x` means `C:\tmp\x` and asks.
+- Read-only presets and plan mode refuse the `powershell` tool; `/verify` counts its use as a change.
+- `pinew.py`, `preflight.py`, `collect-state.py`: run under Windows Python (UTF-8 input and output, `pi.cmd`, Git Bash found the way pi finds it, no early return from `update`).
+
+Fixed
+- `/undo`: with `core.autocrlf` on (Git for Windows default), restoring could change the line endings of a file; snapshots and restores are now byte for byte.
+- `/undo`: a file another program holds open (Windows) is reported as left over instead of stopping the restore.
+
+Tests
+- `tools/check.py`: new groups `undo: line endings` and `windows: gate and launchers`.
+- Windows runner (pi 1.12.0, mock gateway, Windows Server 2025, PowerShell 5.1): 54 checks, 0 failed.
+- Full gate `--release` on pi 1.5.0: 479 checks, 0 failed; full run on pi 1.8.0: 478 checks, 0 failed; on pi 1.12.0: 478 checks, 3 failed, all three the byte-for-byte golden request checks recorded on 1.5.0 (pi 1.9.1 and later add a `model` section to the system prompt). Mock gateway.
+- Not tried: the user's own machine, a real model, the interactive screen (keys, dialogs), whether the pop-up appears on Windows.
+
+prefix: +0 tokens; payload fingerprint 2dd8432f72ae (config b2030d2b0f5e, extensions a2968ff9d212, prompts 3a81c4f8a6a2, skills cbb9b55cfe0b; v2.2.2 was 14bebaaf09db).
+
 ## [2.2.2] - 2026-12-25
 
 The last wrap-up release: two small things the lesson walkthrough turned up, and the guides updated to what the user ran on his own machine.

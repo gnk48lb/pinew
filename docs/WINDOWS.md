@@ -6,7 +6,9 @@
 
 **测过**：GitHub 提供的真 Windows 机器（Windows Server 2025、Windows PowerShell 5.1、Git 2.56.1、Python 3.12 / 3.15、pi 1.12.0 用官方安装器装），**模型是模拟的**（不花钱、不需要 key）。脚本 `dev/windows_check.py`，任务 `.github/workflows/windows.yml`；以后改扩展、安装器、预检脚本时会自动重跑。覆盖：官方安装器装 pi → 按用户的做法 `git clone` → `pinew.py install / status / compact-at / doctor / update / undo` → 四个启动命令（PowerShell 和 cmd）→ 安全拦截（含 `/c/...` 写法、大小写、pi 的 `powershell` 工具、读 `.ssh`）→ `/undo` 按字节还原（Git 自动换行转换开着）→ `/verify`（Git Bash）→ 子代理 → `/notify test` → 预检、状态收集、会话统计。
 
-**没测**：第 2 节第 3 步（magpie 给 Windows 版 pi 写配置是按 magpie 的源码写的，没在它的界面上点过）；真网关（magpie）；交互界面里的按键和确认框长什么样；Windows 弹窗是否真的弹出来（测试机没有桌面通知）；中文系统代码页的终端（测试机是英文系统，输出一律按 UTF-8 处理）；Windows 11 家用版上的差异。
+**测过（用户的真机，2026-12-26）**：按第 2 节走完（pi 1.12.0、magpie 真网关，n = 1）：magpie 的 Pi 行写配置、clone / 安装 / `compact-at 350k`、`doctor`、bash 是 Git Bash、`/notify test` 弹窗出现、中文输出正常、删文件夹加改文件后 `/undo` 恢复（FACTS N79、N80）。
+
+**没测**：安全门确认框在真机交互界面里的样子（待他确认）；交互界面里的其他按键；`pe` / `pd` / `prv` 在他机器上单独启动；长任务和自动压缩；子代理和 `/verify` 在他机器上。
 
 ## 2. 从 WSL 搬过来（一步一步；每步跑完看结果再下一步）
 

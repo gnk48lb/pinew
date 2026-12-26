@@ -2,9 +2,9 @@
 
 **每个工作段结束前更新这一页**（它是下一个 session 接上的唯一入口）。只写现状和下一步，历史看 `git log` 和 `CHANGELOG.md`。
 
-- 最后更新：2026-12-26 深夜 · 更新者：主力工程师 session（云端会话）。**原生 Windows 版已发（v2.3.0）**：他 12-25 14:54 要把 pi 从 WSL 搬回 Windows（不用 herdr）。代码在真 Windows 测试机上用模拟模型检查过（FACTS N77），**他的机器上还没装**。下一步 = 带他按 `docs/WINDOWS.md` §2 一步一步装并验收。更早的记录看下面的日志表、`CHANGELOG.md` 和 FACTS。
+- 最后更新：2026-12-26 23:30（台北）· 更新者：主力工程师 session（云端会话）。**他的 Windows 机器上已装好 v2.3.0 并做了验收**（FACTS N79、N80）：体检、Git Bash、弹窗、`/undo` 都对；**只差一句：`rm -rf` 前的安全门确认框有没有出现**（已问）。更早的记录看下面的日志表、`CHANGELOG.md` 和 FACTS。
 - 当前版本：**v2.3.0**（发版提交 `Release v2.3.0`；`package.json` 2.3.0；负载指纹 `2dd8432f72ae`；默认请求前缀 +0）。**他会感觉到**：Windows 上能装能用（启动命令是 `.cmd`，安全门认 Windows 写法）；WSL 里日常用法不变，只是 `/undo` 在开了 git 换行转换的项目里也按原样还原。
-- 他的机器：pi **1.8.0**（1.10.0 已出，他留在 1.8.0）；pinew 是 `~/pinew` 的 git 克隆，`python3 ~/pinew/tools/pinew.py update` 只拉最新的 `Release vX.Y.Z` 提交；12-24 18:16 拉到 v2.2.1；电脑上有练习项目 `~/pinew-practice` 和 `~/pinew-runs`（可删）。装进 `~/.pi/agent` 的东西最后一次变动在 v1.4.1，不需要重装；herdr 0.9.5 和它的 pi 集成扩展装过（12-22），Alma 已卸。基线 v1.0.0 = `8e9114f`（哈希在 `docs/baseline/v1-SHA256SUMS.txt`，有意改动登记在 `docs/baseline/intentional-changes.txt`）。
+- 他的机器（两套各自独立，`update` 要分别跑）：**原生 Windows**（12-26 起，不用 herdr）pi **1.12.0**，pinew 是 `~\pinew` 的 git 克隆，更新用 `py $HOME\pinew\tools\pinew.py update`，练习文件夹 `~\pi-practice\win`（可删）。**WSL**（Linux 项目用）：pi **1.8.0**（他留在 1.8.0）；pinew 是 `~/pinew` 的 git 克隆，`python3 ~/pinew/tools/pinew.py update` 只拉最新的 `Release vX.Y.Z` 提交；12-24 18:16 拉到 v2.2.1；电脑上有练习项目 `~/pinew-practice` 和 `~/pinew-runs`（可删）。装进 `~/.pi/agent` 的东西最后一次变动在 v1.4.1，不需要重装；herdr 0.9.5 和它的 pi 集成扩展装过（12-22），Alma 已卸。基线 v1.0.0 = `8e9114f`（哈希在 `docs/baseline/v1-SHA256SUMS.txt`，有意改动登记在 `docs/baseline/intentional-changes.txt`）。
 - **会话环境（12-03 起）**：云端会话，`add_repo(…, access="push")` 成功，`git push origin HEAD:main` 能推（HANDOFF §5.23）；仓库是公开的，用户那边 `pinew.py update`（git 模式）直接拉，不用 tar.gz。沙箱：`. dev/env.sh` 后 `python3 tools/check.py`（pi 1.5.0 在 `/root/rt`；`/root/rt-1.7.0`…`rt-1.12.0` 用 `RT=<目录> && . dev/env.sh` 选版本；新会话里这些要重装，见 `dev/README.md`）。Windows 检查：`.github/workflows/windows.yml` 在 GitHub 的机器上跑 `dev/windows_check.py`（改到扩展 / 安装器 / 预检时自动跑，或 `gh workflow run windows.yml`），结果 `gh api repos/gnk48lb/pinew/actions/runs`，日志 `…/actions/jobs/<id>/logs`。
 - 用户 WSL 上 pinew 的状态：**已装好**（11-26，FACTS M7），12-02 跑完 v2.0 第一次验收（FACTS N）；`collect-state` 12-03：pi 1.5.0、包登记 1 次、旧复制品 0、AGENTS.md/设置 in sync、`pq/pe/pd/prv` 在。他的项目在 WSL 盘：`~/pi`、`~/pinew`、`~/pi-practice`；归档放在 `/mnt/d/code/VisualStudioCode/AI/pi/pinew/`（FACTS M6）。
 
@@ -53,7 +53,7 @@
 
 ## 下一步（按顺序）
 
-A. **带他在 Windows 上装并验收**（`docs/WINDOWS.md` §2，**一次一条命令**，每条先说花不花钱、改不改机器）：① 只读看一眼 → ② 装 pi → ③ magpie 的 Pi 行选模型 → ④ clone → ⑤ install → ⑥ compact-at 350k → ⑦ 验收（doctor、`pq/pe/pd/prv`、一次安全门确认框、一次 `/undo`、`/notify test`）。他报的问题记 `FRICTION.md`、当场修、发版（CHANGELOG + `check.py --release` + 提交标题 `Release vX.Y.Z`）。没有排队的新功能。
+A. **收尾搬家**：等他答确认框那一句。出现过 → 补进 N80，搬家结束；**没出现 → 这是安全问题，插队查**（`safety-gate.ts` 的 `ctx.ui.select` 在 Windows 交互界面里的表现，让他贴屏幕）。之后没有排队的功能；他日常用起来报的问题记 `FRICTION.md`、当场修、发版（CHANGELOG + `check.py --release` + 提交标题 `Release vX.Y.Z`）。
 B. **定稿时的结论**（都在 ROADMAP §5 和 FACTS）：v3（MCP / 联网搜索）不做；v4 只做“跑完提醒”；v5 不做；第 5 课（和 Claude Code 对比）他不做，所以“什么任务给谁”仍然没有任何对比数据。
 C. **换了模型时**要做两件事：`docs/USAGE.md`「换模型以后做两件事」。
 D. 低优先级、没人要、没依据的（想到再说，不主动做）：N39 路由小实验（要他的网关，约 $0.1）；安全带拦截日志；`session-stats` 错误分类；核实他用的模型的真实上下文窗口；子代理第二轮（默认关，等他真开始用 `/delegate`）。
@@ -82,7 +82,7 @@ D. 低优先级、没人要、没依据的（想到再说，不主动做）：N3
 - ~~Windows 第 ② 步（装 pi）~~ 12-26 23:08 做完（pi 1.12.0、Node 24.14.1、Git 2.53，N79）。
 - ~~Windows 第 ③ 步（magpie 配模型）~~ 12-26 23:12 做完：magpie 的 14 个模型都在，默认 `magpie/minimax-code/MiniMax-M3.1-Flash`（N78 的做法在他机器上成立）。
 - ~~Windows 第 ④⑤⑥ 步~~ 12-26 23:15 做完：`install --create --launchers` 读回核对过，`compact-at 350k` 设了 14 个模型。
-- **Windows 第 ⑦ 步 验收（花一点点模型费用，只动 `~\pi-practice\win`）**：doctor → `pq` → `!uname -s`（应是 `MINGW64…`）、`/notify test`、`rm -rf old` 看确认框（Allow once）、`/undo`。过了就把结果记进 FACTS，搬家结束。
+- ~~Windows 第 ⑦ 步 验收~~ 12-26 23:20 做了（FACTS N80）。**只差一句**：第 3 条里模型删 `old` 之前，有没有弹出让他选 Allow once 的确认框。
 
 ## 开放问题（只有用户能答；一次一个，二选一；他没回就先做不依赖答案的部分）
 
@@ -92,7 +92,7 @@ D. 低优先级、没人要、没依据的（想到再说，不主动做）：N3
 - ~~`pi --list-models` 有没有更便宜的备选模型~~：已看（FACTS M5），没有便宜一截的，不加便宜档。**可选**：要不要一个“强档”（kimi-k3.1-pro，贵约 15 倍，换模型会断缓存）？默认不加。
 - （可选）旧仓库 `gnk48lb/pi` 归档；GitHub 上的 `auto-tag.yml`。都不影响功能。
 
-- 顺手项（下次发版带上）：克隆比最新 `Release` 提交还靠前时（发版后我又推过文档），`update` 会说一句“moving to vX”但其实什么都没变；应改成“已经是 vX”。
+- 顺手项（下次发版带上）：(1) 克隆比最新 `Release` 提交还靠前时（发版后我又推过文档），`update` 会说一句“moving to vX”但其实什么都没变；应改成“已经是 vX”。(2) `doctor` 的 `16 loaded, 15 expected from pinew` 看着像对不上（多的是 pi 自带的 `/llama`）；应直接写“pinew 的 15 个都在”。
 
 ## 工作段日志
 
@@ -155,3 +155,4 @@ D. 低优先级、没人要、没依据的（想到再说，不主动做）：N3
 | 2026-12-24 上午 | 主力工程师 session（云端会话） | 他更新到 v2.2.0，`/notify test` 弹出来了 → v4 收尾。给出 v5 建议（不做新功能，只补“换模型后做什么”），问他。只动文档。 | 等他回答 v5 → 定收尾 → 核对第 2–5 课 |
 | 2026-12-24 上午（续） | 主力工程师 session（云端会话） | v5 他同意不做新功能；USAGE 加“换模型以后做两件事”（沙箱确认 `compact-at` 重跑只补新模型）。问要不要收尾。只动文档。 | 等他回答 → 收尾版本 → 核对第 2–5 课 |
 | 2026-12-25～26 | 主力工程师 session（云端会话） | 他要把 pi 搬回 Windows（不用 herdr）→ 移植安装器、启动脚本（`.cmd`）、安全门、`/undo`、预检；加 `dev/windows_check.py` + `windows.yml`（真 Windows 测试机，模拟模型，pi 1.12.0，54 项全过，N77）；读 magpie 源码确认它会自己给 Windows 版 pi 写模型配置（N78）。发 v2.3.0。 | 等他跑 Windows 第 ① 步（只读） |
+| 2026-12-26 晚 | 主力工程师 session（云端会话） | 带他在 Windows 上走完 ①–⑦（装 pi 1.12.0、magpie 配模型、clone、install、`compact-at 350k`、验收），记 FACTS N78–N80。只动文档。 | 等他答确认框那一句 → 搬家结束 |

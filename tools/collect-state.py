@@ -23,7 +23,7 @@ SECRET = re.compile(r"(api[_-]?key|token|secret|password|authorization)", re.I)
 
 def sh(cmd, timeout=20):
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
         return (r.stdout + r.stderr).strip()
     except Exception as e:  # noqa: BLE001
         return "(failed: %s)" % e
@@ -44,7 +44,7 @@ def redact(o):
 
 def load_json(p):
     try:
-        return json.loads(Path(p).read_text())
+        return json.loads(Path(p).read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return None
     except Exception as e:  # noqa: BLE001
@@ -52,6 +52,8 @@ def load_json(p):
 
 
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # piped on Windows, Python would use the code page
     print("== 1. machine")
     print("os      :", platform.platform())
     print("python  :", sys.version.split()[0])
@@ -70,7 +72,7 @@ def main():
     sums = REPO / "docs" / "baseline" / "v1-SHA256SUMS.txt"
     base = {}
     if sums.is_file():
-        for line in sums.read_text().splitlines():
+        for line in sums.read_text(encoding="utf-8").splitlines():
             h, _, rel = line.partition("  ")
             base[rel.lstrip("./")] = h
     installed = ["AGENTS.md", "presets.json"] + sorted(r for r in base if r.split("/")[0] in ("extensions", "prompts", "skills"))

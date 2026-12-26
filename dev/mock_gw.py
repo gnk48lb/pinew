@@ -111,7 +111,7 @@ def load_script(names=None):
     if not SCRIPT_PATH or not os.path.exists(SCRIPT_PATH):
         return DEFAULT_SCRIPT, "Done."
     try:
-        data = json.load(open(SCRIPT_PATH))
+        data = json.load(open(SCRIPT_PATH, encoding="utf-8"))
     except Exception:  # noqa
         return DEFAULT_SCRIPT, "Done."
     if isinstance(data, dict) and "by_tools" in data:     # lab test extension: pick the script by which tools the request offers
@@ -242,7 +242,7 @@ class H(BaseHTTPRequestHandler):
                 HASHES.clear()
                 SEQ[0] = 0
                 FAIL[0] = 0
-                open(LOG, "w").close()
+                open(LOG, "w", encoding="utf-8").close()
             return self._json(200, {"ok": True})
         if path.startswith("/__fail"):
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -301,10 +301,10 @@ class H(BaseHTTPRequestHandler):
 
     def finish_log(self, rec, body):
         with LOCK:
-            with open(LOG, "a") as f:
+            with open(LOG, "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec) + "\n")
             if DUMP:
-                with open(DUMP, "a") as f:
+                with open(DUMP, "a", encoding="utf-8") as f:
                     f.write(json.dumps(body) + "\n")
 
     @staticmethod
@@ -573,7 +573,7 @@ class H(BaseHTTPRequestHandler):
 
 
 def main():
-    open(LOG, "a").close()
+    open(LOG, "a", encoding="utf-8").close()
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
     srv.daemon_threads = True
     print("mock listening on 127.0.0.1:%d log=%s ttl=%ss" % (PORT, LOG, TTL), flush=True)

@@ -85,7 +85,9 @@ export default function (pi: ExtensionAPI) {
 
 	const heading = (ctx: any) => {
 		const cwd = ctx?.cwd ?? process.cwd();
-		return cwd === homedir() ? "~" : basename(cwd) || "/"; // the home folder is named after the user: show ~
+		const home = homedir();
+		const isHome = cwd === home || (process.platform === "win32" && cwd.toLowerCase() === home.toLowerCase());
+		return isHome ? "~" : basename(cwd) || "/"; // the home folder is named after the user: show ~
 	};
 	const notify = (title: string, body: string) => {
 		if (on && supported) send(title, body);

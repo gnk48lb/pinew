@@ -153,6 +153,7 @@ export default function verifyExtension(pi: ExtensionAPI) {
 		if (e.isError) return;
 		if (e.toolName === "edit" || e.toolName === "write") edited = true;
 		else if (e.toolName === "bash" && typeof e.input?.command === "string" && !isSafeCommand(e.input.command)) edited = true;
+		else if (e.toolName === "powershell") edited = true; // no read-only list for it: any command may have changed files
 	});
 
 	pi.on("agent_before_settle", async (event, ctx) => {

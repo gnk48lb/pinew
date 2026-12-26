@@ -16,6 +16,9 @@
  * PINEW_UNDO_SLOW_MS = 2 s is announced once) and an untracked-file cap (PINEW_UNDO_MAX_UNTRACKED, default 2000;
  * above it only tracked files are covered) so a huge repo never blocks the agent. Not a git repository: /undo says so and does nothing.
  *
+ * Line endings: Git for Windows converts CRLF/LF by default (core.autocrlf=true). The snapshot and the restore switch that off, so a
+ * file comes back byte for byte. (Where a .gitattributes file itself demands a conversion, git's rule still applies.)
+ *
  * Prefix cost: 0. No tool, no system-prompt change. After an undo ONE short message is appended for the model (append-only).
  */
 import { execFile } from "node:child_process";
@@ -25,8 +28,10 @@ import { dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const BASE_LIMIT_MS = 5000;
-/** Time limit of one snapshot: PINEW_UNDO_TIMEOUT_MS, else 5 s, or 10 s under /mnt/ (a Windows drive, where git is several times slower). */
-const limitFor = (cwd: string) => Number(process.env.PINEW_UNDO_TIMEOUT_MS) || (cwd.startsWith("/mnt/") ? 2 * BASE_LIMIT_MS : BASE_LIMIT_MS);
+/** Time limit of one snapshot: PINEW_UNDO_TIMEOUT_MS, else 5 s, or 10 s on Windows drives (native or under /mnt/), where git is several times slower. */
+const limitFor = (cwd: string) => Number(process.env.PINEW_UNDO_TIMEOUT_MS) || (process.platform === "win32" || cwd.startsWith("/mnt/") ? 2 * BASE_LIMIT_MS : BASE_LIMIT_MS);
+/** git options under which `add` and `checkout-index` move bytes unchanged (Git for Windows turns autocrlf on by default). */
+const RAW = ["-c", "core.autocrlf=false", "-c", "core.safecrlf=false"];
 /** A checkpoint that takes longer than this is announced once (PINEW_UNDO_SLOW_MS). */
 const SLOW_MS = Number(process.env.PINEW_UNDO_SLOW_MS ?? 2000);
 const MAX_UNTRACKED = Number(process.env.PINEW_UNDO_MAX_UNTRACKED ?? 2000);
@@ -96,9 +101,17 @@ async function snapshot(cwd: string, forceTrackedOnly = false): Promise<Snap | S
 			if (un.killed) return slow;
 			trackedOnly = un.stdout.split("\0").filter(Boolean).length > MAX_UNTRACKED;
 		}
-		const add = await git(root, trackedOnly ? ["add", "-u"] : ["add", "-A"], { env, timeout: left() });
+		const add = await git(root, [...RAW, "add", trackedOnly ? "-u" : "-A"], { env, timeout: left() });
 		if (add.killed) return slow;
 		if (add.code !== 0) return { skip: `git add failed: ${add.stderr.trim().slice(0, 100)}` };
+		// Under autocrlf the copied index holds LF-converted copies of files that are CRLF on disk, and `add` does not re-read a file
+		// whose stat did not change: re-read them all, so the snapshot is what is on disk.
+		const conv = (await git(root, ["config", "--get", "core.autocrlf"], { timeout: left() })).stdout.trim().toLowerCase();
+		if (conv === "true" || conv === "input") {
+			const again = await git(root, [...RAW, "add", "--renormalize", "."], { env, timeout: left() });
+			if (again.killed) return slow;
+			if (again.code !== 0) return { skip: `git add --renormalize failed: ${again.stderr.trim().slice(0, 100)}` };
+		}
 		const wt = await git(root, ["write-tree"], { env, timeout: left() });
 		if (wt.code !== 0) return { skip: "git write-tree failed" };
 		return { root, gitdir, head, tree: wt.stdout.trim(), trackedOnly };
@@ -144,7 +157,11 @@ async function restore(target: Cp): Promise<{ restored: number; removed: number;
 	}
 	for (const p of toDelete) {
 		const full = join(target.root, p);
-		rmSync(full, { force: true });
+		try {
+			rmSync(full, { force: true });
+		} catch {
+			continue; // Windows: a file another program holds open cannot be deleted; it is listed as left over below
+		}
 		for (let dir = dirname(full); dir.length > target.root.length; dir = dirname(dir)) {
 			try {
 				rmdirSync(dir); // only succeeds when the directory is empty
@@ -153,14 +170,15 @@ async function restore(target: Cp): Promise<{ restored: number; removed: number;
 			}
 		}
 	}
+	let failed = "";
 	if (toRestore.length > 0) {
 		const dir = mkdtempSync(join(tmpdir(), "pinew-undo-"));
 		try {
 			const env = { GIT_INDEX_FILE: join(dir, "index") };
 			const rt = await git(target.root, ["read-tree", target.tree], { env, timeout: 60000 });
 			if (rt.code !== 0) throw new Error(`git read-tree failed: ${rt.stderr.trim().slice(0, 100)}`);
-			const co = await git(target.root, ["checkout-index", "-f", "-q", "-z", "--stdin"], { env, input: `${toRestore.join("\0")}\0`, timeout: 60000 });
-			if (co.code !== 0) throw new Error(`git checkout-index failed: ${co.stderr.trim().slice(0, 160)}`);
+			const co = await git(target.root, [...RAW, "checkout-index", "-f", "-q", "-z", "--stdin"], { env, input: `${toRestore.join("\0")}\0`, timeout: 60000 });
+			if (co.code !== 0) failed = `git checkout-index failed: ${co.stderr.trim().slice(0, 160)}`; // some files may be done: see what is left
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
@@ -168,10 +186,13 @@ async function restore(target: Cp): Promise<{ restored: number; removed: number;
 	const after = await snapshot(target.root, target.trackedOnly);
 	let leftover: string[] = [];
 	if ("skip" in after || after.tree !== target.tree) {
-		const names = "skip" in after ? { stdout: "" } : await git(target.root, ["diff-tree", "-r", "--no-renames", "--name-only", after.tree, target.tree], { timeout: 60000 });
-		leftover = names.stdout.split("\n").filter(Boolean);
+		const names = "skip" in after ? { stdout: "" } : await git(target.root, ["diff-tree", "-r", "--no-renames", "--name-only", "-z", after.tree, target.tree], { timeout: 60000 });
+		leftover = names.stdout.split("\0").filter(Boolean);
 	}
-	return { restored: toRestore.length, removed: toDelete.length, leftover, cur };
+	const stuck = new Set(leftover);
+	const restored = toRestore.filter((p) => !stuck.has(p)).length;
+	if (failed && restored === 0) throw new Error(failed);
+	return { restored, removed: toDelete.filter((p) => !stuck.has(p)).length, leftover, cur };
 }
 
 export default function undoExtension(pi: ExtensionAPI) {

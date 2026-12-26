@@ -1,0 +1,35 @@
+# pinew on a real native Windows machine: installs pi the official way, then drives pinew with a scripted mock model (no tokens, no keys).
+# Free for a public repository. See dev/windows_check.py.
+name: windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/windows.yml"
+      - "dev/windows_check.py"
+      - "dev/mock_gw.py"
+      - "extensions/**"
+      - "config/**"
+      - "tools/pinew.py"
+      - "tools/preflight.py"
+      - ".gitattributes"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: pinew on native Windows
+        shell: pwsh
+        run: python dev/windows_check.py

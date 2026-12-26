@@ -6,6 +6,8 @@
     python3 tools/preflight.py --no-run               # only look; do not run the check
     python3 tools/preflight.py --write --cmd '...'    # after a passing baseline: write .pi/verify.json and keep .pi/ out of git (.git/info/exclude, this clone only)
 
+Native Windows: `py` instead of `python3`; the check runs in Git Bash, found the way pi 1.11.0 finds the shell of its bash tool, so it is the shell /verify uses.
+
 What it looks at (every line says PASS / WARN / FAIL / INFO):
   location   a project under /mnt/<drive>/ is a Windows folder seen from WSL: slow, and uv / node would build a Linux environment inside it that fights the Windows one.
   context    the AGENTS.md / CLAUDE.md files pi will read for this project and how big they are (they ride along on every request). pi picks ONE file per directory
@@ -23,8 +25,10 @@ except the line number and the matched phrase of a rule. Exit code: 0 nothing to
 import argparse
 import json
 import math
+import ntpath
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -45,6 +49,53 @@ WAIT_RULES = tuple(re.compile(x, re.I) for x in (
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 MAX_CMD = 500                       # /verify refuses a longer command (extensions/verify.ts)
 UV_HELP = "https://docs.astral.sh/uv/getting-started/installation/"
+GIT_URL = "https://git-scm.com/download/win"
+WINDOWS = os.name == "nt"
+UTF8 = {"encoding": "utf-8", "errors": "replace"}      # git and test output is UTF-8; Windows would otherwise use the system code page
+
+
+def py_name():
+    """How the user runs Python here (Windows: the `py` launcher; python3 there is often only the Microsoft Store stub)."""
+    if not WINDOWS:
+        return "python3"
+    return "py" if shutil.which("py") else "python"
+
+
+def pinew_command(*args):
+    """A pinew.py command line the user can paste. PowerShell 5.1 does not expand `~` for programs, so Windows gets $HOME."""
+    return " ".join([py_name(), "$HOME\\pinew\\tools\\pinew.py" if WINDOWS else "~/pinew/tools/pinew.py"] + list(args))
+
+
+def find_bash(agent_dir, env=None, exists=os.path.isfile, which=shutil.which, run=subprocess.run):
+    """Windows: Git Bash in pi 1.11.0's order (settings.json shellPath, Program Files, the git on PATH, bash on PATH).
+    One difference: the WSL launcher (System32, WindowsApps) is not used, because it would run a Windows project inside Linux."""
+    env = os.environ if env is None else env
+    try:
+        custom = json.loads((Path(agent_dir) / "settings.json").read_text(encoding="utf-8-sig")).get("shellPath")
+    except (OSError, ValueError, AttributeError):
+        custom = None
+    if isinstance(custom, str) and custom:
+        return custom if exists(custom) else None
+    for var in ("ProgramFiles", "ProgramFiles(x86)"):
+        if env.get(var):
+            p = ntpath.join(env[var], "Git", "bin", "bash.exe")
+            if exists(p):
+                return p
+    git = which("git")
+    if git:
+        try:
+            r = run([git, "var", "GIT_SHELL_PATH"], capture_output=True, text=True, timeout=10, **UTF8)
+            sh = ntpath.normpath((r.stdout or "").strip()) if r.returncode == 0 else ""
+            if sh.lower().endswith("\\usr\\bin\\sh.exe"):
+                p = sh[:-len("usr\\bin\\sh.exe")] + "bin\\bash.exe"
+                if exists(p):
+                    return p
+        except (OSError, subprocess.SubprocessError):
+            pass
+    p = which("bash")
+    if p and not re.search(r"\\(system32|sysnative|windowsapps)\\", p, re.I):
+        return p
+    return None
 
 
 def say(text=""):
@@ -67,7 +118,7 @@ def more(text):
 # ------------------------------------------------------------------------------------------------------------------------------ git
 def git(project, *args, timeout=30):
     try:
-        r = subprocess.run(["git"] + list(args), cwd=str(project), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=timeout)
+        r = subprocess.run(["git"] + list(args), cwd=str(project), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=timeout, **UTF8)
         return r.returncode, r.stdout
     except (OSError, subprocess.SubprocessError):
         return 127, ""
@@ -137,7 +188,10 @@ def scan_rules(path):
 
 
 def location_warning(path):
-    """A sentence when the project is a Windows folder seen from WSL (/mnt/c/...), else None."""
+    """A sentence when the project is on the other side of the WSL boundary (/mnt/c/... seen from WSL, \\\\wsl.localhost\\... seen from Windows), else None."""
+    if str(path).replace("/", "\\").lower().startswith(("\\\\wsl$\\", "\\\\wsl.localhost\\")):
+        return ("在 WSL 的盘上（\\\\wsl…）：从 Windows 这边读写很慢，git 还可能拒绝（dubious ownership）。"
+                "在 Windows 自己的盘上另克隆一份再用（例如 C:\\Users\\你的用户名\\项目名）。")
     parts = Path(os.path.abspath(str(path))).parts
     if len(parts) >= 3 and parts[1] == "mnt" and re.fullmatch(r"[a-zA-Z]", parts[2]):
         return ("在 Windows 盘上（/mnt/%s/…）：WSL 里读写这种目录很慢，而且 uv / node 会在项目里建一份 Linux 版的环境，和你在 Windows 上用的那份打架。"
@@ -162,13 +216,27 @@ def load_verify_json(project):
         return None, None, ".pi/verify.json is not valid JSON (%s)" % e
 
 
-def run_check(cmd, cwd, timeout, beat=30, out=say):
-    """Run `sh -c cmd` the way /verify does (CI=1, no stdin) -> {code, timed_out, seconds, out}. A line every `beat` seconds says it is still running (a full suite takes minutes)."""
+def kill_tree(p):
+    """End the check and everything it started."""
+    try:
+        if WINDOWS:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+        else:
+            os.killpg(os.getpgid(p.pid), signal.SIGKILL)
+            return
+    except (OSError, ProcessLookupError):
+        pass
+    p.kill()
+
+
+def run_check(cmd, cwd, timeout, beat=30, out=say, shell="sh"):
+    """Run `sh -c cmd` (Windows: Git Bash, passed as `shell`) the way /verify does (CI=1, no stdin) -> {code, timed_out, seconds, out}.
+    A line every `beat` seconds says it is still running (a full suite takes minutes)."""
     t0 = time.time()
     nxt = t0 + beat
     timed_out = False
     with tempfile.TemporaryFile() as f:
-        p = subprocess.Popen(["sh", "-c", cmd], cwd=str(cwd), env=dict(os.environ, CI="1"), stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+        p = subprocess.Popen([shell, "-c", cmd], cwd=str(cwd), env=dict(os.environ, CI="1"), stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
         while True:
             try:
                 p.wait(timeout=0.5)
@@ -177,10 +245,7 @@ def run_check(cmd, cwd, timeout, beat=30, out=say):
                 now = time.time()
                 if now - t0 > timeout:
                     timed_out = True
-                    try:
-                        os.killpg(os.getpgid(p.pid), signal.SIGKILL)
-                    except (OSError, ProcessLookupError):
-                        p.kill()
+                    kill_tree(p)
                     p.wait()
                     break
                 if now >= nxt:
@@ -259,9 +324,9 @@ def main(argv=None):
     ap.add_argument("--write", action="store_true", help="write .pi/verify.json and the .git/info/exclude line (needs a check command; after a passing baseline or with --no-run)")
     ap.add_argument("--agent-dir", help="where pi's own AGENTS.md lives (default: $PI_CODING_AGENT_DIR or ~/.pi/agent)")
     a = ap.parse_args(argv)
-    if os.name == "nt":
-        say("preflight: this tool runs in WSL / Linux / macOS (it starts the check with `sh -c`); on native Windows run the check by hand")
-        return 2
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")   # piped on Windows, Python would use the code page; pi reads UTF-8
     project = Path(a.project or os.getcwd()).expanduser()
     if not project.is_dir():
         say("preflight: %s is not a folder" % home_short(str(project)))
@@ -283,7 +348,7 @@ def main(argv=None):
 
     # location
     w = location_warning(project)
-    line("WARN" if w else "PASS", "位置", w or "在 WSL / Linux 自己的盘上")
+    line("WARN" if w else "PASS", "位置", w or ("在 Windows 自己的盘上" if WINDOWS else "在 WSL / Linux 自己的盘上"))
     if not is_git:
         line("WARN", "git", "pinew 的 /undo 靠 git 做检查点；不是 git 仓库就没有 /undo，`git diff` 也看不了模型改了什么")
     elif before:
@@ -293,7 +358,7 @@ def main(argv=None):
     files = context_files(project, agent_dir)
     proj_files = [(p, k) for p, k in files if k != "global"]
     if not files:
-        line("INFO", "上下文", "pi 读不到任何 AGENTS.md / CLAUDE.md（pinew 的全局那份也没找到：先 `python3 ~/pinew/tools/pinew.py doctor`）")
+        line("INFO", "上下文", "pi 读不到任何 AGENTS.md / CLAUDE.md（pinew 的全局那份也没找到：先 `%s`）" % pinew_command("doctor"))
     for p, kind in files:
         size = p.stat().st_size
         what = {"global": "pinew 的全局那份", "parent": "上层目录的", "project": "项目里的"}[kind]
@@ -327,12 +392,18 @@ def main(argv=None):
         fails += 1
     else:
         line("INFO", "检查命令", "%s（来自 %s）" % (cmd, src))
+        shell = None
         if a.no_run:
             line("INFO", "基线", "按 --no-run 没跑")
         else:
+            shell = find_bash(agent_dir) if WINDOWS else "sh"
+            if not shell:
+                line("FAIL", "基线", "找不到 Git Bash（pi 的 bash 工具和 /verify 都靠它）：装 Git for Windows（%s），装完重开终端" % GIT_URL)
+                fails += 1
+        if shell:
             timeout = a.timeout or jtimeout or 1200
             say("  ……在没改动的树上跑一遍检查（最长 %d 秒；第一次可能要下载依赖，会比平时久）" % timeout)
-            res = run_check(cmd, project, timeout)
+            res = run_check(cmd, project, timeout, shell=shell)
             baseline = res
             took = fmt_seconds(res["seconds"])
             shown = tail_lines(res["out"], 12 if res["code"] else 5)
@@ -342,10 +413,14 @@ def main(argv=None):
             elif res["code"] in (126, 127):
                 tool = missing_tool(res["out"])
                 hint = ("装 uv：%s（装完重开一个终端再来）" % UV_HELP) if tool in ("uv", "uvx") else ("装好 %s，或者换一条这台机器上跑得起来的检查命令" % tool if tool else "检查命令里的某个程序找不到或不能执行")
+                if WINDOWS and tool == "python3":
+                    hint = "Windows 上一般没有 python3：检查命令里改用 python 或 py"
                 line("FAIL", "基线", "检查命令根本起不来（exit %d%s）：%s。这是这台机器的环境问题，不是代码的问题；/verify 遇到这种情况也不会让模型去修" % (res["code"], "，找不到 " + tool if tool else "", hint))
                 fails += 1
             elif res["code"] != 0:
-                line("FAIL", "基线", "在没改动的树上就失败了（exit %s，%s）：先弄清是环境还是项目本来就红，不然模型会白花两轮去修不是它弄坏的东西" % (res["code"], took))
+                stub = WINDOWS and "Python was not found" in res["out"]
+                line("FAIL", "基线", "在没改动的树上就失败了（exit %s，%s）：%s" % (res["code"], took,
+                     "Windows 的 python3 只是应用商店的占位程序，检查命令里改用 python 或 py" if stub else "先弄清是环境还是项目本来就红，不然模型会白花两轮去修不是它弄坏的东西"))
                 fails += 1
             else:
                 line("PASS", "基线", "在没改动的树上通过了（%s）；以后每次模型改完文件，/verify 要等这么久" % took)
@@ -363,7 +438,7 @@ def main(argv=None):
             fails += 1
         elif len(cmd) > MAX_CMD:
             pass
-        elif baseline is not None and (baseline["code"] != 0 or baseline["timed_out"]):
+        elif not a.no_run and (baseline is None or baseline["code"] != 0 or baseline["timed_out"]):
             line("INFO", "写入", "基线没通过，没写；先把上面的问题处理掉再 --write")
         else:
             t = min(1800, max(300, round_up(baseline["seconds"] * 3, 60))) if baseline is not None else min(1800, max(5, a.timeout or jtimeout or 300))

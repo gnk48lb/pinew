@@ -11,6 +11,10 @@
  *   read / bash   files that hold secrets (.env, ~/.ssh, cloud credentials): whatever the model reads is
  *                 sent to the model provider
  *
+ * Native Windows: the same rules on Git Bash commands, plus the Windows ways to do the same damage (Remove-Item -Recurse,
+ * rd /s, format C:, taskkill /im, reg delete ...), also inside pi's optional `powershell` tool; paths are compared the way
+ * Windows does (drive letters, backslashes, no case, /c/... as Git Bash writes it).
+ *
  * What it cannot do: a determined or confused model can get around a pattern list (a script that deletes things,
  * `find -delete`, ...). For real isolation run pi inside a container or VM (see examples/extensions/sandbox).
  * Tune it: edit the tables below. Switch it off for one run: PI_SAFETY_GATE=off pi
@@ -49,23 +53,37 @@ const REGENERABLE = new Set([
 	".ruff_cache", ".next", ".nuxt", ".turbo", ".parcel-cache", "coverage", ".coverage", "htmlcov",
 ]);
 const GLOB_ONLY = /^[*?[\]]+(?:\/|$)/; // a first path component that is nothing but glob characters
+const DRIVE_PATH = /^(?:[A-Za-z]:|\\\\)/; // C:..., D:\..., \\server\share: absolute on Windows, never "a folder in the project"
 const TMP_MARK = "\u0001"; // stands for "a folder that `mktemp` made", in place of the variable that holds it
+const WINDOWS = process.platform === "win32";
+// Windows: .native also turns 8.3 short names (C:\Users\ADMINI~1) into the long ones and gives the case on disk
+const real = (p: string): string => (WINDOWS ? realpathSync.native(p) : realpathSync(p));
 
 function tmpRoots(): string[] {
 	const t = tmpdir().replace(/\/+$/, "");
-	return t && t !== "/tmp" ? ["/tmp", t] : ["/tmp"];
+	const roots = t && t !== "/tmp" ? ["/tmp", t] : ["/tmp"];
+	if (WINDOWS)
+		try {
+			roots.push(real(t)); // %TEMP% is often written the short way (C:\Users\NAME~1\...)
+		} catch {}
+	return roots;
 }
 
-/** the part after the tmp folder, if `w` is a path under one (`/tmp/x/y` -> `x/y`) */
+/** the part after the tmp folder, if `w` is a path under one (`/tmp/x/y` -> `x/y`); a Windows path is compared as Windows would */
 function underTmp(w: string): string | undefined {
-	for (const root of tmpRoots()) if (w.startsWith(root + "/")) return w.slice(root.length + 1);
+	const windows = DRIVE_PATH.test(w);
+	const norm = (s: string) => (windows ? s.replace(/\\/g, "/").toLowerCase() : s);
+	for (const root of tmpRoots()) {
+		const r = norm(root);
+		if (norm(w).startsWith(r + "/")) return norm(w).slice(r.length + 1);
+	}
 	return undefined;
 }
 
 function rmTargetIsRegenerable(raw: string, cwdInTmp = false): boolean {
 	const w = raw.replace(/^['"]+|['"]+$/g, "").replace(/\/+$/, "");
 	if (!w || w === "." || w.includes("..") || w.startsWith("~")) return false;
-	if (w.startsWith("/")) {
+	if (w.startsWith("/") || DRIVE_PATH.test(w)) {
 		const rest = underTmp(w);
 		return rest !== undefined && rest.length > 0 && !GLOB_ONLY.test(rest); // `rm -rf /tmp/*` is not scratch clean-up
 	}
@@ -163,6 +181,9 @@ export function rmOnlyRegenerable(command: string): boolean {
 
 export const BASH_RULES: Rule[] = [
 	{ id: "rm-recursive", why: "recursive delete", re: RM_RECURSIVE, exempt: rmOnlyRegenerable },
+	// Windows: PowerShell (also through `powershell -c` from bash) and cmd (`cmd //c "rd /s /q x"`)
+	{ id: "rm-recursive", why: "recursive delete", re: /(?:^|[\s;&|({"'])(?:Remove-Item|ri|rd|rmdir|del|erase)\b[^;&|\n]*\s-(?:r|re|rec|recu|recur|recurs|recurse)(?![\w-])/i },
+	{ id: "rm-recursive", why: "recursive delete", re: /(?:^|[\s;&|({"'])(?:rmdir|rd|del|erase)(?:\.exe)?\s+(?:\/{1,2}[a-z]\s+)*\/{1,2}s(?=[\s"'&|;)]|$)/i },
 	{ id: "sudo", why: "runs with root rights", re: /(?:^|[\s;&|(])(?:sudo|doas)\s/ },
 	{ id: "git-reset-hard", why: "throws away uncommitted work", re: git(String.raw`reset\s+(?:\S+\s+)*--hard\b`) },
 	{ id: "git-clean", why: "deletes untracked files", re: git(String.raw`clean\s+(?:\S+\s+)*-[a-zA-Z]*f`) },
@@ -171,16 +192,19 @@ export const BASH_RULES: Rule[] = [
 	{ id: "git-push", why: "publishes commits to a remote", re: git(String.raw`push(?=\s|$)`) },
 	{ id: "pipe-to-shell", why: "runs downloaded code", re: /\b(?:curl|wget)\b[^|;&]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|python3?|node)\b/ },
 	{ id: "disk", why: "can destroy a disk", re: /\bmkfs(?:\.\w+)?\b|\bdd\b[^;&|]*\bof=\/dev\/|>\s*\/dev\/(?:sd|nvme|vd|disk)/ },
-	{ id: "power", why: "stops the machine", re: /(?:^|[\s;&|(])(?:shutdown|reboot|halt|poweroff)\b/ },
+	{ id: "disk", why: "can destroy a disk", re: /(?:^|[;&|(]\s*|(?:\/{1,2}c|-c|-Command)\s+["']?)format(?:\.com)?\s+[a-z]:(?![\w])|\bdiskpart\b|\b(?:Format-Volume|Clear-Disk)\b/i },
+	{ id: "power", why: "stops the machine", re: /(?:^|[\s;&|(])(?:shutdown|reboot|halt|poweroff)\b|\b(?:Stop-Computer|Restart-Computer)\b/ },
+	{ id: "registry", why: "changes the Windows registry", re: /(?:^|[\s;&|({"'])(?:reg(?:\.exe)?\s+(?:delete|add|import)\b|(?:Remove|Set|New)-ItemProperty\b)/i },
 	{
 		id: "publish",
 		why: "publishes a package or image",
 		re: /\b(?:npm|pnpm|yarn)\s+publish\b|\btwine\s+upload\b|\bcargo\s+publish\b|\bdocker\s+push\b|\bgh\s+release\s+create\b/,
 	},
 	{ id: "chmod-r", why: "recursive permission change", re: /\b(?:chmod|chown|chgrp)\s+(?:-\S+\s+)*-[a-zA-Z]*R\b|\bchmod\s+(?:-\S+\s+)*[0-7]?777\b/ },
-	{ id: "kill-by-name", why: "kills processes by name", re: /\b(?:pkill|killall)\b/ },
+	{ id: "kill-by-name", why: "kills processes by name", re: /\b(?:pkill|killall)\b|\btaskkill\b[^;&|\n]*\s\/{1,2}im\b|\bStop-Process\b[^;&|\n]*\s-name\b/i },
 	{ id: "fork-bomb", why: "fork bomb", re: /:\(\)\s*\{/ },
 	{ id: "env-dump", why: "prints every environment variable (API keys included) into the model context", re: /^\s*(?:printenv|env)\s*(?:$|[|>;&])/ },
+	{ id: "env-dump", why: "prints every environment variable (API keys included) into the model context", re: /\bcmd(?:\.exe)?\s+\/{1,2}c\s+["']?set["']?\s*(?:$|[|>;&])|(?:^|[\s;&|({"'])(?:Get-ChildItem|gci|dir|ls)\s+env:\\?(?=$|[\s"'|;&)])/i },
 ];
 
 // ---- 2. paths that hold secrets (read tool, and any path-looking word in a bash command) ----------------------
@@ -190,40 +214,57 @@ const SECRET_BASENAMES = new Set([
 	"credentials", "credentials.json", "secrets.json", "secrets.yml", "secrets.yaml", "service-account.json",
 ]);
 const SECRET_EXT = new Set([".pem", ".key", ".p12", ".pfx", ".kdbx", ".ppk"]);
-const SECRET_DIRS = ["/.ssh/", "/.aws/", "/.gnupg/", "/.kube/", "/.config/gh/", "/.config/gcloud/", "/.docker/config.json"];
+const SECRET_DIRS = [
+	"/.ssh/", "/.aws/", "/.gnupg/", "/.kube/", "/.config/gh/", "/.config/gcloud/", "/.docker/config.json",
+	"/appdata/roaming/github cli/", "/appdata/roaming/gcloud/", // the same two on Windows
+	"/.pi/agent/auth.json", "/.pi/agent/models.json", // pi's own API keys
+];
 
 export function isSecretPath(p: string): boolean {
 	const norm = p.replace(/\\/g, "/");
-	const name = basename(norm);
+	const name = basename(norm).toLowerCase(); // Windows (and macOS) open `.ENV` when asked for `.env`
 	if (name === ".env") return true;
 	if (name.startsWith(".env.")) return !TEMPLATE_SUFFIX.test(name.slice(5));
 	if (SECRET_BASENAMES.has(name)) return true;
 	const dot = name.lastIndexOf(".");
-	if (dot > 0 && SECRET_EXT.has(name.slice(dot).toLowerCase())) return true;
-	return SECRET_DIRS.some((d) => (`/${norm}`).includes(d));
+	if (dot > 0 && SECRET_EXT.has(name.slice(dot))) return true;
+	const whole = `/${norm}`.toLowerCase();
+	return SECRET_DIRS.some((d) => whole.includes(d));
 }
 
-// A word in a bash command counts only if it looks like a path (has a "/" or "~") or names a file that exists here;
-// otherwise `grep "x.key" src` or `obj.key` in a script would trip the .key rule.
+// A word in a bash command counts only if it looks like a path (has a "/" or "~", or is written the Windows way: C:\..., .\...,
+// ...\.ssh\...) or names a file that exists here; otherwise `grep "x.key" src`, `process\.env` in a regex or `obj.key` in a
+// script would trip the rule.
+const LOOKS_LIKE_PATH = /[\/~]|^[A-Za-z]:\\|^\.{1,2}\\|\\\.(?:ssh|aws|gnupg|kube)\\/;
+// a quoted path may contain spaces ("C:/Users/x/AppData/Roaming/GitHub CLI/hosts.yml"): taken whole as well, if it starts like a path
+const QUOTED_PATH = /"((?:[A-Za-z]:[\\/]|~|\.{0,2}[\\/])[^"\n]*)"|'((?:[A-Za-z]:[\\/]|~|\.{0,2}[\\/])[^'\n]*)'/g;
 export function secretIn(command: string, cwd: string): string | undefined {
-	for (const raw of command.split(/[\s;&|<>()]+/)) {
-		const word = raw.replace(/^['"]+|['"]+$/g, "");
+	const words = command.split(/[\s;&|<>()]+/).map((w) => w.replace(/^['"]+|['"]+$/g, ""));
+	for (const m of command.matchAll(QUOTED_PATH)) words.push(m[1] ?? m[2]);
+	for (const word of words) {
 		if (!word || !isSecretPath(word)) continue;
-		if (/[\/~]/.test(word) || existsSync(resolve(cwd, word))) return word;
+		if (LOOKS_LIKE_PATH.test(word) || existsSync(resolve(cwd, word))) return word;
 	}
 	return undefined;
 }
 
 // ---- 3. where write / edit may not go without a yes ----------------------------------------------------------
+/** `/c/Users/x` (Git Bash, also `/mnt/c/...`, `/cygdrive/c/...`) names C:\Users\x, the same way pi's own tools read it. */
+function fromShellPath(p: string): string {
+	if (!WINDOWS || p.includes("\\")) return p;
+	const m = /^\/(?:(?:mnt|cygdrive)\/)?([A-Za-z])(\/.*)?$/.exec(p);
+	return m ? `${m[1].toUpperCase()}:${m[2] ?? "/"}` : p;
+}
+
 function resolveTarget(p: string, cwd: string): string {
-	let q = p.replace(/^@/, "");
-	if (q === "~" || q.startsWith("~/")) q = homedir() + q.slice(1);
+	let q = fromShellPath(p.replace(/^@/, ""));
+	if (q === "~" || q.startsWith("~/") || (WINDOWS && q.startsWith("~\\"))) q = homedir() + q.slice(1);
 	const abs = resolve(cwd, q);
 	try {
-		return realpathSync(abs); // follow symlinks if the file exists
+		return real(abs); // follow symlinks if the file exists
 	} catch {
 		try {
-			return resolve(realpathSync(dirname(abs)), basename(abs)); // new file: resolve its folder
+			return resolve(real(dirname(abs)), basename(abs)); // new file: resolve its folder
 		} catch {
 			return abs;
 		}
@@ -231,19 +272,21 @@ function resolveTarget(p: string, cwd: string): string {
 }
 
 function inside(child: string, parent: string): boolean {
+	const fold = (s: string) => (WINDOWS ? s.toLowerCase() : s);
 	const p = parent.endsWith(sep) ? parent : parent + sep;
-	return child === parent || child.startsWith(p);
+	return fold(child) === fold(parent) || fold(child).startsWith(fold(p));
 }
 
 export function writeProblem(path: string, cwd: string): { id: string; why: string } | undefined {
 	const target = resolveTarget(path, cwd);
 	const t = target.replace(/\\/g, "/");
-	if (/(?:^|\/)\.git(?:\/|$)/.test(t)) return { id: "write-git", why: "inside .git/ (repository internals)" };
-	if (/(?:^|\/)node_modules\//.test(t)) return { id: "write-node-modules", why: "inside node_modules/ (generated)" };
+	if (/(?:^|\/)\.git(?:\/|$)/i.test(t)) return { id: "write-git", why: "inside .git/ (repository internals)" };
+	if (/(?:^|\/)node_modules\//i.test(t)) return { id: "write-node-modules", why: "inside node_modules/ (generated)" };
 	if (isSecretPath(t)) return { id: "write-secret", why: "a file that holds secrets" };
-	const roots = [cwd, tmpdir(), "/tmp"].map((r) => {
+	// Windows: for pi's file tools "/tmp/x" is C:\tmp\x, not the temp folder (only Git Bash maps /tmp to %TEMP%)
+	const roots = [cwd, tmpdir(), ...(WINDOWS ? [] : ["/tmp"])].map((r) => {
 		try {
-			return realpathSync(r);
+			return real(r);
 		} catch {
 			return r;
 		}
@@ -286,13 +329,14 @@ export default function (pi: ExtensionAPI) {
 		if (process.env.PI_SAFETY_GATE === "off") return undefined;
 		const input = event.input as Record<string, unknown>;
 
-		if (event.toolName === "bash") {
+		if (event.toolName === "bash" || event.toolName === "powershell") {
 			const command = String(input.command ?? "");
+			const kind = `${event.toolName} command`;
 			for (const rule of BASH_RULES) {
-				if (rule.re.test(command) && !rule.exempt?.(command)) return decide(ctx, rule.id, "bash command", command, rule.why);
+				if (rule.re.test(command) && !rule.exempt?.(command)) return decide(ctx, rule.id, kind, command, rule.why);
 			}
 			const secret = secretIn(command, ctx.cwd);
-			if (secret) return decide(ctx, "read-secret", "bash command touches a secret", command, `mentions ${secret}`);
+			if (secret) return decide(ctx, "read-secret", `${kind} touches a secret`, command, `mentions ${secret}`);
 			return undefined;
 		}
 

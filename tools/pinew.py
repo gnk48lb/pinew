@@ -8,6 +8,9 @@
   python3 tools/pinew.py doctor                 read-only: `pi list` + the commands pi really loads (no model request)
   python3 tools/pinew.py compact-at 350k|off|show   opt-in: let pi compact the conversation once the prompt passes this size (per model, see below)
 
+Native Windows: the same commands with `py` (or `python`) instead of `python3`; pi needs Git for Windows for its bash tool.
+`install --launchers` writes pq.cmd pe.cmd pd.cmd prv.cmd next to pi.cmd, so they run from PowerShell and cmd.
+
 Rules inherited from tools/legacy/install_v1.py (rehearsed there with 95 fake-home scenarios + 201 kill points):
 plan first (--dry-run is read-only), journal before acting, atomic writes, read-back verification, never touch
 models.json / auth.json / sessions/ / files that are not ours, never delete a directory in the agent dir
@@ -29,6 +32,7 @@ import platform
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -79,6 +83,53 @@ def say(*a):
     print(*a, flush=True)
 
 
+# ------------------------------------------------------------------------------------------------ platform (Linux / WSL / macOS and native Windows)
+WINDOWS = os.name == "nt"
+# text from git and pi is UTF-8; without this, Windows would decode it with the system code page (cp950 / cp936)
+UTF8 = {"encoding": "utf-8", "errors": "replace"}
+
+
+def py_cmd():
+    """How the user runs Python, for the lines this tool prints for him to paste."""
+    if not WINDOWS:
+        return "python3"
+    return "py" if shutil.which("py") else "python"
+
+
+def cmdline(argv):
+    """argv as one line the user can paste into his shell (PowerShell / cmd on Windows, sh elsewhere)."""
+    return subprocess.list2cmdline(argv) if WINDOWS else " ".join(shlex.quote(a) for a in argv)
+
+
+def self_cmd(*rest):
+    return cmdline([py_cmd(), str(SELF)] + list(rest))
+
+
+def same_path(a, b):
+    """Windows paths are case-insensitive; elsewhere normcase is the identity."""
+    return os.path.normcase(str(a)) == os.path.normcase(str(b))
+
+
+def run_again(argv, env=None):
+    """Continue in another Python (the new tools/pinew.py). POSIX replaces this process; Windows cannot (os.exec* starts a second
+    process and hands the prompt back at once), so it waits for that process and passes on its exit code."""
+    sys.stdout.flush()
+    if WINDOWS:
+        sys.exit(subprocess.call(argv, env=env))
+    os.execve(argv[0], argv, dict(os.environ) if env is None else env)
+
+
+def rmtree_force(path):
+    """shutil.rmtree that also removes read-only files (git marks its objects read-only; Windows refuses to delete those)."""
+    def retry(func, p, _exc):
+        try:
+            os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+            func(p)
+        except OSError:
+            pass
+    shutil.rmtree(str(path), **({"onexc": retry} if sys.version_info >= (3, 12) else {"onerror": retry}))
+
+
 def restore_line(repo, status_out):
     """The one line that puts a modified clone back to the version it is on. The user does not type git, so the exact line is
     printed (never just "commit or stash"). Names the files when there are few and they are plain; otherwise the whole tree."""
@@ -89,7 +140,7 @@ def restore_line(repo, status_out):
             paths.append(m.group(1))
     plain = 0 < len(paths) <= 8 and all(not p.startswith('"') and " -> " not in p for p in paths)
     argv = ["git", "-C", str(repo), "checkout", "HEAD", "--"] + (paths if plain else ["."])
-    return subprocess.list2cmdline(argv) if os.name == "nt" else " ".join(shlex.quote(a) for a in argv)
+    return cmdline(argv)
 
 
 def dirty_clone_stop(repo, status_out):
@@ -125,7 +176,14 @@ def write_atomic(path, data, like=None):
             shutil.copymode(str(like), tmp)
         else:
             os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
+        for attempt in range(10):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                if not WINDOWS or attempt == 9:      # Windows refuses while another program (pi, an editor) has the file open
+                    raise
+                time.sleep(0.2)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -159,9 +217,41 @@ def parse_json_file(path, what="file"):
     return obj
 
 
-def launcher_bytes(tier):
-    return ("#!/bin/sh\n# pinew launcher (installed by pinew.py install --launchers; `pinew.py undo` removes it): pi with the '%s' preset.\n"
-            "exec pi --preset %s \"$@\"\n" % (tier, tier)).encode("utf-8")
+def launcher_file(name, windows=None):
+    """The file a launcher is written to: `pq`, or `pq.cmd` on Windows (cmd and PowerShell find it on PATH by the bare name)."""
+    return name + ".cmd" if (WINDOWS if windows is None else windows) else name
+
+
+def windows_pi_call(bin_dir, pi):
+    """How a .cmd launcher names pi. Next to itself when it can (cmd.exe otherwise looks in the current folder first, so a project
+    that holds a pi.cmd would be run instead); else by full path, written with %USERPROFILE% and friends so that a non-ASCII user
+    name never has to be stored in the file."""
+    if not pi:
+        return "pi"
+    pi = os.path.abspath(pi)
+    base, ext = os.path.splitext(os.path.basename(pi))
+    if bin_dir and same_path(os.path.dirname(pi), os.path.abspath(str(bin_dir))):
+        return '"%~dp0' + base + ext.lower() + '"'
+    for var in ("LOCALAPPDATA", "APPDATA", "USERPROFILE"):
+        root = os.environ.get(var)
+        if root and os.path.normcase(pi).startswith(os.path.normcase(root.rstrip("\\/")) + os.sep):
+            return '"%' + var + "%" + pi[len(root.rstrip("\\/")):].replace("%", "%%") + '"'
+    return '"' + pi.replace("%", "%%") + '"'
+
+
+def launcher_bytes(tier, bin_dir=None, pi=None, windows=None):
+    note = "pinew launcher (installed by pinew.py install --launchers; `pinew.py undo` removes it): pi with the '%s' preset." % tier
+    if not (WINDOWS if windows is None else windows):
+        return ('#!/bin/sh\n# %s\nexec pi --preset %s "$@"\n' % (note, tier)).encode("utf-8")
+    # no `call`: cmd hands over to pi.cmd, so pi's exit code is this script's and Ctrl+C asks no extra question
+    text = "@rem %s\r\n@%s --preset %s %%*\r\n" % (note, windows_pi_call(bin_dir, pi), tier)
+    try:
+        return text.encode("ascii")
+    except UnicodeEncodeError:
+        try:
+            return text.encode("oem")                 # the code page cmd.exe reads batch files with
+        except (LookupError, UnicodeEncodeError):
+            return text.encode("utf-8")
 
 
 def settings_bytes(obj):
@@ -177,7 +267,18 @@ class Ctx:
         self.state_dir = self.agent / STATE_DIR
         self.state_file = self.state_dir / "state.json"
         self.settings = self.agent / "settings.json"
-        self.bin_dir = Path(os.environ.get("PINEW_BIN_DIR") or os.path.join("~", ".local", "bin")).expanduser()
+        self.pi = find_pi()
+        self.bin_dir = Path(os.environ.get("PINEW_BIN_DIR") or default_bin_dir(self.pi)).expanduser()
+
+    def launcher(self, tier):
+        return launcher_bytes(tier, self.bin_dir, self.pi)
+
+
+def default_bin_dir(pi, windows=None):
+    """Where launchers go. POSIX: ~/.local/bin. Windows has no such folder on PATH, but the folder pi itself is in is on PATH."""
+    if (WINDOWS if windows is None else windows) and pi:
+        return os.path.dirname(os.path.abspath(pi))
+    return os.path.join("~", ".local", "bin")
 
 
 def resolve_agent(args):
@@ -187,7 +288,7 @@ def resolve_agent(args):
 
 def git(root, *a, timeout=30):
     try:
-        r = subprocess.run(["git", "-C", str(root)] + list(a), capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(["git", "-C", str(root)] + list(a), capture_output=True, text=True, timeout=timeout, **UTF8)
         return r.returncode, (r.stdout or "").strip()
     except (OSError, subprocess.TimeoutExpired):
         return 127, ""
@@ -204,7 +305,7 @@ def fetch_releases(repo):
     say("正在连接 GitHub 查有没有新版本（最多等 %g 秒；不想等可以按 Ctrl+C）…" % limit)
     try:
         r = subprocess.run(["git", "-C", str(repo), "fetch", "--tags", "--quiet"], capture_output=True, text=True, timeout=limit,
-                           env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))   # never stop to ask for a password
+                           env=dict(os.environ, GIT_TERMINAL_PROMPT="0"), **UTF8)   # never stop to ask for a password
     except subprocess.TimeoutExpired:
         return "%g 秒没有回应" % limit
     except OSError as e:
@@ -306,7 +407,7 @@ def package_entries(settings, agent):
     for e in settings.get("packages") or []:
         src = e if isinstance(e, str) else (e.get("source") if isinstance(e, dict) else None)
         resolved = None
-        if isinstance(src, str) and not re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", src):
+        if isinstance(src, str) and not re.match(r"^[A-Za-z][A-Za-z0-9+.-]+:", src):     # `npm:`, `git:` ...; `D:\\...` is a folder
             resolved = os.path.realpath(os.path.normpath(os.path.join(str(agent), os.path.expanduser(src))))   # lexical first, like Node
         out.append((e, resolved))
     return out
@@ -410,12 +511,20 @@ def classify_settings(ctx, st):
     return cur, res
 
 
+def package_entry(reg, agent):
+    """What goes into settings.json "packages": relative to the agent dir, except across Windows drives (there is no relative path)."""
+    try:
+        return os.path.relpath(str(reg), str(agent))
+    except ValueError:
+        return str(reg)
+
+
 def classify_registration(ctx, cur_settings):
     here, others = [], []
     for raw, resolved in package_entries(cur_settings, ctx.agent):
         if resolved is None:
             continue
-        if resolved == str(ctx.reg):
+        if same_path(resolved, ctx.reg):
             here.append(raw)
         elif is_pinew_repo(resolved):
             others.append(resolved)
@@ -515,7 +624,7 @@ def make_plan(ctx, create=False, launchers=False):
     if len(here) > 1:
         plan["notes"].append("pinew is registered %d times in settings.json; remove the extra entries with `pi remove`" % len(here))
     if keys or adopt or register:
-        entry = os.path.relpath(str(ctx.reg), str(ctx.agent))
+        entry = package_entry(ctx.reg, ctx.agent)
         plan["ops"].append({"op": "settings", "keys": keys, "adopt": adopt, "register": register, "entry": entry,
                             "existed": ctx.settings.is_file(), "had_packages": "packages" in cur_settings})
     # 4. optional launcher scripts (kept in sync once they were installed)
@@ -525,17 +634,18 @@ def make_plan(ctx, create=False, launchers=False):
         if not bd.is_dir():
             plan["notes"].append("launchers skipped: %s does not exist" % bd)
         else:
-            for name, tier in LAUNCHERS.items():
+            for command, tier in LAUNCHERS.items():
                 if tier not in tiers:
                     continue
-                want, dst = sha_bytes(launcher_bytes(tier)), bd / name
+                name = launcher_file(command)                          # the file name, which is also how the record is keyed
+                want, dst = sha_bytes(ctx.launcher(tier)), bd / name
                 rec = (st.get("launchers") or {}).get(name)
                 if dst.is_symlink() or dst.is_dir():
                     plan["notes"].append("launcher %s skipped: %s is a link or folder" % (name, dst))
                 elif not dst.exists():
-                    other = shutil.which(name)
+                    other = shutil.which(command)
                     if other:
-                        plan["notes"].append("launcher %s skipped: a command of that name already exists (%s)" % (name, other))
+                        plan["notes"].append("launcher %s skipped: a command of that name already exists (%s)" % (command, other))
                     elif not rec or launchers:
                         plan["ops"].append({"op": "launcher", "name": name, "tier": tier, "path": str(dst), "sha": want, "mode": "add"})
                     else:
@@ -580,7 +690,7 @@ def zh_plan_summary(plan):
         parts.append("放置/更新 AGENTS.md")
     n_l = sum(1 for o in plan["ops"] if o["op"] == "launcher")
     if n_l:
-        parts.append("写 %d 个启动脚本（%s）" % (n_l, " ".join(o["name"] for o in plan["ops"] if o["op"] == "launcher")))
+        parts.append("写 %d 个启动脚本（%s）" % (n_l, " ".join(os.path.splitext(o["name"])[0] for o in plan["ops"] if o["op"] == "launcher")))
     if not parts:
         parts.append("没有要改的文件，只记账")
     extra = "；另有 %d 条提醒（上面 note: 开头的行）" % len(plan["notes"]) if plan["notes"] else ""
@@ -689,7 +799,7 @@ def apply_plan(ctx, plan):
             dst = Path(op["path"])
             if op["mode"] == "replace":
                 copy_atomic(dst, tx / "files" / ("launcher-" + op["name"]))
-            write_atomic(dst, launcher_bytes(op["tier"]))
+            write_atomic(dst, ctx.launcher(op["tier"]))
             os.chmod(str(dst), 0o755)
         elif k == "settings":
             if op["existed"]:
@@ -833,7 +943,7 @@ def undo_settings(ctx, man, op, d, dry):
                 obj.pop(key, None)
             changed.append(key)
     if op["register"]:
-        keep = [e for e in obj.get("packages") or [] if not (package_entries({"packages": [e]}, ctx.agent)[0][1] == str(ctx.reg))]
+        keep = [e for e in obj.get("packages") or [] if not same_path(package_entries({"packages": [e]}, ctx.agent)[0][1], ctx.reg)]
         if len(keep) != len(obj.get("packages") or []):
             changed.append("packages entry")
             if keep or op["had_packages"]:
@@ -848,6 +958,10 @@ def undo_settings(ctx, man, op, d, dry):
 
 # ------------------------------------------------------------------------------------------------ pi helpers
 def find_pi():
+    if WINDOWS:                                   # npm also puts an extensionless sh script named `pi` next to pi.cmd
+        found = shutil.which("pi.cmd") or shutil.which("pi.exe")
+        if found:
+            return found
     return shutil.which("pi") or os.environ.get("PI_BIN") or None
 
 
@@ -863,11 +977,30 @@ def pi_version(pi, ctx=None):
         return None
     try:
         r = subprocess.run([pi, "--version"], capture_output=True, text=True, timeout=30, env=pi_env(ctx) if ctx else None,
-                           stdin=subprocess.DEVNULL)
+                           stdin=subprocess.DEVNULL, **UTF8)
         m = re.findall(r"\d+\.\d+\.\d+", (r.stdout or "") + (r.stderr or ""))
         return m[-1] if m else None
     except (OSError, subprocess.TimeoutExpired):
         return None
+
+
+def stop_rpc(p):
+    """End a `pi --mode rpc` child. It exits when its input closes; on Windows that matters, because `pi` is pi.cmd and killing
+    the cmd.exe around it would leave node running (and still holding the pipes and the temp folder)."""
+    try:
+        p.stdin.close()
+    except OSError:
+        pass
+    try:
+        p.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        if WINDOWS:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+        p.kill()
+        try:
+            p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def rpc_commands(pi, ctx, timeout=60):
@@ -875,7 +1008,7 @@ def rpc_commands(pi, ctx, timeout=60):
     cwd = tempfile.mkdtemp(prefix="pinew-doctor-")
     try:
         p = subprocess.Popen([pi, "--mode", "rpc", "--no-session", "--no-mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True, cwd=cwd, env=pi_env(ctx))
+                             stderr=subprocess.PIPE, text=True, cwd=cwd, env=pi_env(ctx), **UTF8)
         p.stdin.write(json.dumps({"id": "c1", "type": "get_commands"}) + "\n")
         p.stdin.flush()
         deadline = time.time() + timeout
@@ -891,7 +1024,7 @@ def rpc_commands(pi, ctx, timeout=60):
             if ev.get("type") == "response" and ev.get("command") == "get_commands":
                 out = ev
                 break
-        p.kill()
+        stop_rpc(p)
         if out is None:
             raise Stop("pi gave no get_commands answer. pi said: %s" % (p.stderr.read()[-800:].strip() or "(nothing)"))
         return out["data"]["commands"]
@@ -906,8 +1039,8 @@ def doctor(ctx):
     if not pi:
         raise Stop("pi was not found on PATH")
     say("pi        : %s (%s)" % (pi_version(pi, ctx) or "?", pi))
-    r = subprocess.run([pi, "list"], capture_output=True, text=True, timeout=60, env=pi_env(ctx), stdin=subprocess.DEVNULL)
-    n = sum(1 for line in (r.stdout or "").splitlines() if line.strip().startswith("/") and os.path.realpath(line.strip()) == str(ctx.reg))
+    r = subprocess.run([pi, "list"], capture_output=True, text=True, timeout=60, env=pi_env(ctx), stdin=subprocess.DEVNULL, **UTF8)
+    n = sum(1 for line in (r.stdout or "").splitlines() if os.path.isabs(line.strip()) and same_path(os.path.realpath(line.strip()), ctx.reg))
     say("pi list   : pinew registered %d time(s) (expected 1)" % n)
     if n != 1:
         problems.append("`pi list` shows the package %d times" % n)
@@ -932,7 +1065,7 @@ def doctor(ctx):
         paths = by.get(name, [])
         if len(paths) != 1:
             problems.append("/%s is loaded %d times (expected once)" % (name, len(paths)))
-        elif not paths[0].startswith(str(ctx.repo) + os.sep):
+        elif not os.path.normcase(paths[0]).startswith(os.path.normcase(str(ctx.repo)) + os.sep):
             problems.append("/%s comes from %s, not from the package (a copy shadows it)" % (name, paths[0]))
     dup = [n for n, p in by.items() if len(p) > 1]
     if dup:
@@ -1001,7 +1134,7 @@ def print_status(d):
         say("launchers    : %s" % ", ".join("%s (%s)" % kv for kv in d["launchers"].items()))
     c = d.get("compact") or {}
     if c.get("set_by_pinew"):
-        say("compaction   : pinew set the trigger on %d model(s) (python3 pinew.py compact-at show)" % c["set_by_pinew"])
+        say("compaction   : pinew set the trigger on %d model(s) (%s pinew.py compact-at show)" % (c["set_by_pinew"], py_cmd()))
     elif c.get("late"):
         say("compaction   : pi's default (window - 16,384) on %d model(s) with windows >= 400k; `compact-at 350k` compacts earlier (opt-in, undoable)" % c["late"])
     for t in d["transactions"]:
@@ -1037,10 +1170,10 @@ def windows_downloads():
     if is_wsl() and shutil.which("cmd.exe"):
         try:
             r = subprocess.run(["cmd.exe", "/c", "echo %USERPROFILE%"], capture_output=True, text=True, timeout=15, cwd="/mnt/c",
-                               stdin=subprocess.DEVNULL)
+                               stdin=subprocess.DEVNULL, **UTF8)
             prof = (r.stdout or "").strip().replace("\r", "")
             if prof and "%" not in prof and shutil.which("wslpath"):
-                w = subprocess.run(["wslpath", "-u", prof], capture_output=True, text=True, timeout=10)
+                w = subprocess.run(["wslpath", "-u", prof], capture_output=True, text=True, timeout=10, **UTF8)
                 if w.returncode == 0 and w.stdout.strip():
                     cands.append(Path(w.stdout.strip()) / "Downloads")
         except (OSError, subprocess.TimeoutExpired):
@@ -1182,7 +1315,7 @@ def swap_repo(repo, staged):
                 (new / rel).parent.mkdir(parents=True, exist_ok=True)
                 os.rename(str(repo / rel), str(new / rel))                     # same filesystem: instant
                 moved.append(rel)
-        os.rename(str(repo), str(prev))
+        os.rename(str(repo), str(prev))                                        # Windows: fails while a program has the folder open
         try:
             os.rename(str(new), str(repo))
         except OSError:
@@ -1195,7 +1328,7 @@ def swap_repo(repo, staged):
         raise
     olds = sorted(p for p in repo.parent.glob(repo.name + ".prev-*") if p.is_dir() and is_pinew_repo(p))
     for p in olds[:-3]:                                                        # keep the newest three rollbacks
-        shutil.rmtree(str(p), ignore_errors=True)
+        rmtree_force(p)
     return prev
 
 
@@ -1204,8 +1337,7 @@ def reexec_install(repo, dest, extra=(), bin_dir=None):
     argv = [sys.executable, str(Path(repo) / "tools" / "pinew.py"), "--dest", dest] + (["--bin-dir", str(bin_dir)] if bin_dir else []) + ["install"] + list(extra)
     say("")
     say("-> continuing with the new tools/pinew.py ...")
-    sys.stdout.flush()
-    os.execv(sys.executable, argv)
+    run_again(argv)
 
 
 def cmd_update(ctx, args):
@@ -1240,9 +1372,8 @@ def cmd_update(ctx, args):
             argv += ["--" + f.replace("_", "-") for f in ("dry_run", "create", "allow_downgrade", "launchers") if getattr(args, f, False)]
             if args.inbox:
                 argv += ["--inbox", args.inbox]
-            sys.stdout.flush()
             os.chdir(str(Path.home()))
-            os.execve(sys.executable, argv, dict(os.environ, PINEW_DELEGATED="1", PINEW_DELEGATE_CLEAN=str(tmp) if tmp else ""))
+            run_again(argv, dict(os.environ, PINEW_DELEGATED="1", PINEW_DELEGATE_CLEAN=str(tmp) if tmp else ""))
         try:
             old, new = package_json(ctx.repo).get("version"), package_json(staged).get("version")
             say("pinew %s (%s)  ->  %s (%s)" % (old, ctx.repo, new, staged))
@@ -1260,8 +1391,13 @@ def cmd_update(ctx, args):
                 for p in plan["problems"]:
                     say("PROBLEM: " + p)
                 return 0
-            prev = swap_repo(ctx.repo, staged)
-            say("replaced. The previous folder is kept at %s (roll back: `python3 %s/tools/pinew.py update --from %s --allow-downgrade`)." % (prev, ctx.repo, prev))
+            try:
+                prev = swap_repo(ctx.repo, staged)
+            except PermissionError as e:
+                raise Stop("could not rename the pinew folder, nothing was replaced (%s).\n"
+                           "结论：没换成，什么都没改：有程序正开着这个文件夹（比如一个停在里面的终端窗口），关掉它再跑一次。" % e)
+            say("replaced. The previous folder is kept at %s (roll back: `%s`)."
+                % (prev, cmdline([py_cmd(), str(ctx.repo / "tools" / "pinew.py"), "update", "--from", str(prev), "--allow-downgrade"])))
         finally:
             if tmp:
                 shutil.rmtree(str(tmp), ignore_errors=True)
@@ -1335,12 +1471,12 @@ def run_install(ctx, args):
     say("")
     if bad:
         say("Read-back check FAILED:\n  " + "\n  ".join(bad))
-        say("Run `python3 %s undo` to go back." % SELF)
+        say("Run `%s` to go back." % self_cmd("undo"))
         return 1
     say("Done; every change was read back and matches.")
     say("结论：装好了，每一项都读回核对过。退回：undo；体检：doctor；记得重开正在跑的 pi。")
     say("backup/journal: %s" % tx)
-    say("undo: python3 %s undo        check: python3 %s doctor" % (SELF, SELF))
+    say("undo: %s        check: %s" % (self_cmd("undo"), self_cmd("doctor")))
     say("Restart any running pi so it picks the new setup up.")
     return 0
 
@@ -1517,7 +1653,7 @@ def compact_set(ctx, threshold, dry):
         rec["set"][r["key"]] = {"window": r["window"], "reserveTokens": r["reserve"]}
     write_compact(ctx, obj, rec)
     say("\nDone: %d model(s) set, settings.json read back and matches (models.json untouched)." % len(todo))
-    say("结论：已设好 %d 个模型：上下文超过 %s 时 pi 自动压缩一次、然后接着干。撤销：python3 %s compact-at off。重开正在跑的 pi 才生效。" % (len(todo), fmt_k(threshold), SELF))
+    say("结论：已设好 %d 个模型：上下文超过 %s 时 pi 自动压缩一次、然后接着干。撤销：%s。重开正在跑的 pi 才生效。" % (len(todo), fmt_k(threshold), self_cmd("compact-at", "off")))
     return 0
 
 

@@ -460,9 +460,10 @@ export default function presetExtension(pi: ExtensionAPI) {
 
 	// A preset with readOnlyBash turns "read-only" from a request in the prompt into a rule: a bash command that could write is refused (pinew 2.1.12).
 	pi.on("tool_call", async (event) => {
-		if (event.toolName !== "bash" || !activePreset?.readOnlyBash) return;
+		if ((event.toolName !== "bash" && event.toolName !== "powershell") || !activePreset?.readOnlyBash) return;
 		const command = String((event.input as { command?: unknown }).command ?? "");
-		const problem = readOnlyProblem(command);
+		// the read-only list is written for bash; pi's optional powershell tool (Windows) has none, so it is refused outright
+		const problem = event.toolName === "powershell" ? "the powershell tool is not on the read-only list" : readOnlyProblem(command);
 		if (!problem) return;
 		return {
 			block: true,

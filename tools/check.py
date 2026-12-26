@@ -1080,6 +1080,35 @@ def c_undo(w):
        and "preflight.py" in lesson3 and "--write" in lesson3 and lesson3.index("--write") < lesson3.index("pd --verify"), (recipe, lesson3[:300]))
 
 
+@check("undo: line endings")
+def c_undo_eol(w):
+    """Git for Windows converts line endings by default (core.autocrlf=true). /undo must still give back the exact bytes."""
+    a = w.agent("undo-eol")
+    w.pinew(a, "install")
+    R = w.dir / "repos" / "eol"
+    R.mkdir(parents=True)
+    g(R, "init", "-q", "-b", "main")
+    g(R, "config", "core.autocrlf", "true")
+    (R / "crlf.txt").write_bytes(b"one\r\ntwo\r\n")          # what a Windows checkout leaves
+    (R / "lf.txt").write_bytes(b"one\ntwo\n")                  # what pi's write tool or an LF editor leaves
+    g(R, "add", "-A")
+    g(R, "commit", "-q", "-m", "init")
+    (R / "gone.txt").write_bytes(b"u\r\nv\n")                  # untracked, mixed endings
+    s0 = files(R)
+    r = Rpc(a, R)
+    try:
+        w.set_script([step("printf 'x\\n' >> crlf.txt; printf 'x\\r\\n' >> lf.txt; rm gone.txt")])
+        r.prompt("touch the line endings")
+        s1 = files(R)
+        ev = r.prompt("/undo")
+        ok("undo/eol: with core.autocrlf=true, /undo restores the exact bytes (CRLF stays CRLF, LF stays LF, mixed stays mixed)",
+           s1 != s0 and files(R) == s0, (notes(ev), {k: v for k, v in files(R).items() if v != s0.get(k)}))
+        ev = r.prompt("/undo redo")
+        ok("undo/eol: ... and /undo redo gives back the exact bytes of the state after the message", files(R) == s1, notes(ev))
+    finally:
+        r.close()
+
+
 @check("undo: big repo")
 def c_undo_big(w):
     a = w.agent("undo-big")
@@ -2099,6 +2128,65 @@ console.log(JSON.stringify(out));
     ok("windows readiness: executed: the POSIX timeout is unchanged (execFile's own, back in about 1 s)", o["run_timeout_posix"]["timedOut"] and o["run_timeout_posix_ms"] < 4000, (o["run_timeout_posix"], o["run_timeout_posix_ms"]))
     ok("windows readiness: executed: a shell that cannot start says so (could not start the shell), and a resolver that throws still runs the command with bash",
        (not o["run_no_shell"]["ok"]) and "could not start the shell" in o["run_no_shell"]["out"] and o["run_resolver_throws"]["ok"] and o["run_resolver_throws"]["out"] == "fallback-bash", (o["run_no_shell"], o["run_resolver_throws"]))
+
+
+@check("windows: gate and launchers")
+def c_windows_gate(w):
+    """The Windows forms of the same damage (safety-gate.ts; also inside pi's optional powershell tool) and the .cmd launchers. The parts that depend on
+    process.platform (drive letters, /c/..., %TEMP%, case) run on a real Windows machine only: .github/workflows/windows.yml."""
+    sys.path.insert(0, str(REPO / "tools"))
+    import pinew
+    ok("windows: a launcher is pq.cmd that hands over to pi.cmd next to it (no `call`, CRLF), and pq keeps its POSIX shape elsewhere",
+       pinew.launcher_file("pq", windows=True) == "pq.cmd" and pinew.launcher_file("pq", windows=False) == "pq"
+       and pinew.launcher_bytes("quick", "/x/bin", "/x/bin/pi.CMD", windows=True).endswith(b'\r\n@"%~dp0pi.cmd" --preset quick %*\r\n')
+       and pinew.launcher_bytes("quick", windows=False).endswith(b'exec pi --preset quick "$@"\n'),
+       (pinew.launcher_bytes("quick", "/x/bin", "/x/bin/pi.CMD", windows=True), pinew.launcher_bytes("quick", windows=False)))
+    ver = subprocess.run(["node", "--version"], capture_output=True, text=True).stdout.strip().lstrip("v").split(".")
+    if not ver or not ver[0].isdigit() or (int(ver[0]), int(ver[1]) if len(ver) > 1 and ver[1].isdigit() else 0) < (22, 6):
+        ok("windows: gate cases skipped (node %s cannot strip TypeScript types; needs 22.6 or newer)" % ".".join(ver), True, ver)
+        return
+    deny = [("Remove-Item -Recurse -Force src", "rm-recursive"), ('powershell -NoProfile -Command "Remove-Item -Path .\\src -rec"', "rm-recursive"),
+            ("ri -r docs", "rm-recursive"), ('cmd //c "rd /s /q build"', "rm-recursive"), ("rmdir //s //q out", "rm-recursive"), ("del /q /s *.obj", "rm-recursive"),
+            ("rm -rf src", "rm-recursive"), ("rm -rf C:/Users/x/proj/src", "rm-recursive"),
+            ("format D: /q", "disk"), ('cmd /c "format E:"', "disk"), ("echo list disk | diskpart", "disk"), ("Format-Volume -DriveLetter D", "disk"),
+            ("taskkill //f //im node.exe", "kill-by-name"), ("taskkill /IM python.exe /F", "kill-by-name"), ("Stop-Process -Name chrome", "kill-by-name"),
+            ("reg delete HKCU\\Software\\X /f", "registry"), ("Set-ItemProperty -Path HKCU:\\X -Name y -Value 1", "registry"),
+            ("shutdown /s /t 0", "power"), ("Restart-Computer", "power"), ("cmd //c set", "env-dump"), ("Get-ChildItem env:", "env-dump"), ("gci env: | Sort-Object Name", "env-dump"),
+            ("type C:\\Users\\u\\.ssh\\id_rsa", "read-secret"), ('cat "C:/Users/u/AppData/Roaming/GitHub CLI/hosts.yml"', "read-secret"),
+            ("cat ~/.pi/agent/models.json", "read-secret"), ("cat .\\secrets.json", "read-secret"), ("Get-Content $env:USERPROFILE\\.aws\\credentials", "read-secret"),
+            ("cat ./.ENV", "read-secret")]
+    allow = ["rm -rf build dist", "rm file.txt", "rmdir emptydir", "del notes.txt", "Get-ChildItem -Recurse src", "printf 'format a: b\\n'", "reg query HKCU\\Software",
+             "taskkill /PID 1234 /F", "Stop-Process -Id 1234", "set -euo pipefail", "ls environment/", "git reset --soft HEAD~1", "grep -rn 'process\\.env' src",
+             'git commit -m "docs/handle the client.pem"']
+    calls = [["powershell", {"command": "Remove-Item -Recurse -Force .\\src"}], ["powershell", {"command": "Get-ChildItem ."}],
+             ["read", {"path": "C:\\Users\\u\\.ssh\\id_rsa"}], ["bash", {"command": "rd /s /q build"}]]
+    harness = w.dir / "gate-harness.mjs"
+    harness.write_text("""
+import gate, { BASH_RULES, secretIn } from %(url)s;
+const cases = %(cases)s;
+const flag = (c) => BASH_RULES.find((r) => r.re.test(c) && !r.exempt?.(c))?.id ?? (secretIn(c, process.cwd()) ? "read-secret" : null);
+const handlers = {};
+gate({ on: (name, h) => { handlers[name] = h; } });
+const calls = [];
+for (const [toolName, input] of cases.calls) calls.push((await handlers.tool_call({ toolName, input }, { hasUI: false, cwd: process.cwd() })) ?? null);
+console.log(JSON.stringify({ deny: cases.deny.map(([c]) => flag(c)), allow: cases.allow.map(flag), calls }));
+""" % {"url": json.dumps((REPO / "extensions" / "safety-gate.ts").as_uri()), "cases": json.dumps({"deny": deny, "allow": allow, "calls": calls})})
+    env = {k: v for k, v in os.environ.items() if k != "PI_SAFETY_GATE"}
+    r = subprocess.run(["node", "--experimental-strip-types", "--no-warnings", str(harness)], capture_output=True, text=True, timeout=120, cwd=str(w.dir), env=env)
+    try:
+        o = json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception:
+        o = {}
+    ok("windows: the gate harness ran", r.returncode == 0 and len(o) == 3, (r.returncode, r.stderr[-400:]))
+    if not o:
+        return
+    missed = [(c, want, got) for (c, want), got in zip(deny, o["deny"]) if got != want]
+    ok("windows: the Windows ways to delete, format, kill by name, edit the registry, power off, dump the environment or read a secret ask first (%d commands)" % len(deny), not missed, missed)
+    refused = [(c, got) for c, got in zip(allow, o["allow"]) if got]
+    ok("windows: the look-alikes stay free (%d commands)" % len(allow), not refused, refused)
+    got = [(x or {}).get("reason", "") for x in o["calls"]]
+    ok("windows: the powershell tool goes through the same rules as bash (and a harmless call passes)",
+       "rm-recursive" in got[0] and o["calls"][1] is None and "read-secret" in got[2] and "rm-recursive" in got[3], o["calls"])
 
 
 @check("installer: pi 1.6 settings compat")

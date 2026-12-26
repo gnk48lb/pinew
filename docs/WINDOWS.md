@@ -25,7 +25,7 @@ WSL 里的东西一样不动，两边可以同时存在（配置文件夹各是�
    irm https://pi.dev/install.ps1 | iex
    ```
 
-   它可能问两个问题（没有 Node 时问要不要装 Node；要不要把 pi 加进 PATH），都直接回车（= 是）。装完**关掉终端重开**，`pi --version` 有版本号就好。
+   它可能问两个问题（没有 Node 时问要不要装 Node；要不要把 pi 加进 PATH），都直接回车（= 是）。装完**关掉终端重开**，跑 `pi --version; node --version; git --version` 有版本号就好。
 3. **让 magpie 给它配模型**（不用从 WSL 复制带 key 的文件）：打开 magpie → Agent 页 → **Pi** 那一行（不是标着 WSL 的那一行）→ 选和 WSL 里一样的 `MiniMax-M3.1-Flash`（minimax-code 那一路）。magpie 会自己写 pi 的 `models.json` / `settings.json`。然后 `pi --list-models magpie` 能列出模型就对了。
    - 看不到 Pi 那一行：把 magpie 退出重开。还不行就用备用办法，只复制模型配置（里面有网关 key，别打开、别贴出来），之后开 `pi` 敲 `/model` 选一次：
 
@@ -52,6 +52,7 @@ WSL 里的东西一样不动，两边可以同时存在（配置文件夹各是�
 另外：
 
 - **项目放在 Windows 自己的盘上**。别从 Windows 打开 `\\wsl.localhost\…` 里的项目（很慢，git 还会拒绝）。需要 Linux 环境的项目继续在 WSL 里用 WSL 的 pi。
+- **Git Bash**：pi 1.12.0 先找 `Program Files`，再靠 PATH 里的 git 问出安装位置（要 **Git 2.47+**，装在别的盘也行）；两样都不中就用 PATH 里第一个 `bash.exe`，装了 WSL 的机器上那多半是 WSL 的，命令会跑进 Linux。Git 太旧时：更新 Git，或在 `settings.json` 写 `"shellPath"`。确认办法（不花钱）：在 pi 里敲 `!uname -s`，应是 `MINGW64…`，不是 `Linux`。
 - pi 有个可选的 `powershell` 工具，pinew 没开；开了也过安全门，只读档（`prv`）和计划模式里不让用。
 - 真网关的量测脚本（`compact-check` / `live-check` / `delegate-check`）只在 WSL 里能跑（要建软链接），日常用不着。
 - 不想在 Windows 用了：`py $HOME\pinew\tools\pinew.py undo --all`，回 WSL 照旧用。

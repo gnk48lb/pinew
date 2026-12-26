@@ -2,7 +2,7 @@
 
 **每个工作段结束前更新这一页**（它是下一个 session 接上的唯一入口）。只写现状和下一步，历史看 `git log` 和 `CHANGELOG.md`。
 
-- 最后更新：2026-12-26 晚 · 更新者：主力工程师 session（云端会话）。**原生 Windows 版已发（v2.3.0）**：他 12-25 14:54 要把 pi 从 WSL 搬回 Windows（不用 herdr）。代码在真 Windows 测试机上用模拟模型检查过（FACTS N77），**他的机器上还没装**。下一步 = 带他按 `docs/WINDOWS.md` §2 一步一步装并验收。更早的记录看下面的日志表、`CHANGELOG.md` 和 FACTS。
+- 最后更新：2026-12-26 深夜 · 更新者：主力工程师 session（云端会话）。**原生 Windows 版已发（v2.3.0）**：他 12-25 14:54 要把 pi 从 WSL 搬回 Windows（不用 herdr）。代码在真 Windows 测试机上用模拟模型检查过（FACTS N77），**他的机器上还没装**。下一步 = 带他按 `docs/WINDOWS.md` §2 一步一步装并验收。更早的记录看下面的日志表、`CHANGELOG.md` 和 FACTS。
 - 当前版本：**v2.3.0**（发版提交 `Release v2.3.0`；`package.json` 2.3.0；负载指纹 `2dd8432f72ae`；默认请求前缀 +0）。**他会感觉到**：Windows 上能装能用（启动命令是 `.cmd`，安全门认 Windows 写法）；WSL 里日常用法不变，只是 `/undo` 在开了 git 换行转换的项目里也按原样还原。
 - 他的机器：pi **1.8.0**（1.10.0 已出，他留在 1.8.0）；pinew 是 `~/pinew` 的 git 克隆，`python3 ~/pinew/tools/pinew.py update` 只拉最新的 `Release vX.Y.Z` 提交；12-24 18:16 拉到 v2.2.1；电脑上有练习项目 `~/pinew-practice` 和 `~/pinew-runs`（可删）。装进 `~/.pi/agent` 的东西最后一次变动在 v1.4.1，不需要重装；herdr 0.9.5 和它的 pi 集成扩展装过（12-22），Alma 已卸。基线 v1.0.0 = `8e9114f`（哈希在 `docs/baseline/v1-SHA256SUMS.txt`，有意改动登记在 `docs/baseline/intentional-changes.txt`）。
 - **会话环境（12-03 起）**：云端会话，`add_repo(…, access="push")` 成功，`git push origin HEAD:main` 能推（HANDOFF §5.23）；仓库是公开的，用户那边 `pinew.py update`（git 模式）直接拉，不用 tar.gz。沙箱：`. dev/env.sh` 后 `python3 tools/check.py`（pi 1.5.0 在 `/root/rt`；`/root/rt-1.7.0`…`rt-1.12.0` 用 `RT=<目录> && . dev/env.sh` 选版本；新会话里这些要重装，见 `dev/README.md`）。Windows 检查：`.github/workflows/windows.yml` 在 GitHub 的机器上跑 `dev/windows_check.py`（改到扩展 / 安装器 / 预检时自动跑，或 `gh workflow run windows.yml`），结果 `gh api repos/gnk48lb/pinew/actions/runs`，日志 `…/actions/jobs/<id>/logs`。
@@ -78,7 +78,8 @@ D. 低优先级、没人要、没依据的（想到再说，不主动做）：N3
 - ~~herdr 带装第 ③ 步~~ **已做（12-22 22:51）**：开 magpie → 一条命令建 `~/herdr-test` 并开 `herdr` → 欢迎框 Enter、设置页 Esc → `pi` → 让它执行 `rm -rf old` → 菜单开着时另开标签查 `agent_status`（预期 blocked）→ Esc 拒绝。估计不到 1 美分（MiniMax-M3.1-Flash，真网关）。
 - ~~一条命令（v2.2.1）：`update`~~ 12-24 18:16 跑过（先重启电脑修好了 WSL 的网络）。
 - ~~一条命令（v2.2.2）：WSL 里 `update`~~ 被搬 Windows 取代（不急；他哪天在 WSL 里跑 `update` 会直接拉到最新版）。
-- **Windows 第 ① 步（只读，不改机器、不花钱）**：`docs/WINDOWS.md` §2 第 1 步那条 PowerShell，贴回输出。
+- ~~Windows 第 ① 步（只读）~~ 12-26 23:02 做了（FACTS N79：Git 在 D 盘、Node 是 nvm4w、没装过 pi）。
+- **Windows 第 ② 步（装 pi，改机器、不花钱）**：`irm https://pi.dev/install.ps1 | iex`，两个提问都回车；关终端重开后跑 `pi --version; node --version; git --version` 贴回。看点：Git ≥ 2.47（不然要设 `shellPath`，N79）；Node ≥ 22.19 时 pi 用他 nvm 当前版本的 node。
 
 ## 开放问题（只有用户能答；一次一个，二选一；他没回就先做不依赖答案的部分）
 
@@ -87,6 +88,8 @@ D. 低优先级、没人要、没依据的（想到再说，不主动做）：N3
 - ~~他日常主要拿 pi 做什么？~~ 他答了（12-11）：最近基本没用 pi 做自己的事；唯一的项目是 DeepAgentsRefactor（Python / uv，QQ 机器人 + 多 agent），平时用 Claude Code 桌面版，想让 pi 能应付各种长短任务（FACTS N45、N46）。
 - ~~`pi --list-models` 有没有更便宜的备选模型~~：已看（FACTS M5），没有便宜一截的，不加便宜档。**可选**：要不要一个“强档”（kimi-k3.1-pro，贵约 15 倍，换模型会断缓存）？默认不加。
 - （可选）旧仓库 `gnk48lb/pi` 归档；GitHub 上的 `auto-tag.yml`。都不影响功能。
+
+- 顺手项（下次发版带上）：克隆比最新 `Release` 提交还靠前时（发版后我又推过文档），`update` 会说一句“moving to vX”但其实什么都没变；应改成“已经是 vX”。
 
 ## 工作段日志
 

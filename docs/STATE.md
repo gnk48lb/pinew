@@ -79,7 +79,8 @@ D. 低优先级、没人要、没依据的（想到再说，不主动做）：N3
 - ~~一条命令（v2.2.1）：`update`~~ 12-24 18:16 跑过（先重启电脑修好了 WSL 的网络）。
 - ~~一条命令（v2.2.2）：WSL 里 `update`~~ 被搬 Windows 取代（不急；他哪天在 WSL 里跑 `update` 会直接拉到最新版）。
 - ~~Windows 第 ① 步（只读）~~ 12-26 23:02 做了（FACTS N79：Git 在 D 盘、Node 是 nvm4w、没装过 pi）。
-- **Windows 第 ② 步（装 pi，改机器、不花钱）**：`irm https://pi.dev/install.ps1 | iex`，两个提问都回车；关终端重开后跑 `pi --version; node --version; git --version` 贴回。看点：Git ≥ 2.47（不然要设 `shellPath`，N79）；Node ≥ 22.19 时 pi 用他 nvm 当前版本的 node。
+- ~~Windows 第 ② 步（装 pi）~~ 12-26 23:08 做完（pi 1.12.0、Node 24.14.1、Git 2.53，N79）。
+- **Windows 第 ③ 步（magpie 配模型，改 `~\.pi\agent` 下的两个文件、不花钱）**：magpie Agent 页 Pi 行选 `MiniMax-M3.1-Flash`，再跑 `pi --list-models magpie; Get-Content $HOME\.pi\agent\settings.json` 贴回（`settings.json` 里没有 key；`models.json` 不要贴）。之后是 ④ clone、⑤ install、⑥ compact-at、⑦ 验收（含 `!uname -s`）。
 
 ## 开放问题（只有用户能答；一次一个，二选一；他没回就先做不依赖答案的部分）
 

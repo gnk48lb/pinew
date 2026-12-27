@@ -1,5 +1,24 @@
 # Changelog
 
+## [2.4.0] - 2026-12-27
+
+`bash` takes an optional one-line `description`, for clients that title a tool call with it (the user's own desktop app, pixie, drives `pi --mode rpc`). The terminal looks as before. Two messages are clearer.
+
+Added
+- `extensions/bash-description.ts`: replaces the built-in `bash` (on Windows also `powershell`) with the same definition plus an optional `description`, removed again before the command runs. `shellPath` and `shellCommandPrefix` still apply. Nothing changes when bash is not available (`--tools`, `--exclude-tools`, `--no-builtin-tools`, `--no-tools`, `defaultTools`, the read-only presets) or when another extension has already replaced it. `PINEW_BASH_DESCRIPTION=off` turns it off.
+
+Changed
+- `pinew.py update`: a clone that is ahead of the newest release (a fresh clone is) now says `already at vX` instead of `moving to vX`.
+- `pinew.py doctor`: the command count reads `N of pinew's N loaded`; commands from pi or your own files are counted apart.
+
+Tests
+- `tools/check.py`: new group `bash description` (10 checks; removing the guard or registering at load time makes them fail) and one check each for the two messages.
+- Windows runner: three checks for the description (bash in Git Bash, the tool list, powershell).
+- GATES
+- Not tried: a real model (whether it fills the line, and in which language), and pixie itself.
+
+prefix: +30 tokens/request (mock estimate, chars/4, pi 1.5.0, tools bash/edit/read/write; the system prompt is unchanged); output: one short sentence more per shell command. Payload fingerprint FINGERPRINT.
+
 ## [2.3.0] - 2026-12-26
 
 Native Windows. The user is moving pi from WSL back to Windows: the installer, the four launchers, the safety gate, `/undo`, `/verify`, the helper and the scripts now work there, checked on a real Windows runner with a mock model. On WSL and Linux nothing changes in daily use.

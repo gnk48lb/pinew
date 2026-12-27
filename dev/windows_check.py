@@ -432,6 +432,39 @@ def section_gate_paths():
     ok("paths: rm -rf is free for rebuildable folders and %TEMP%, not for a full path into the project", not bad, bad)
 
 
+def section_bash_description(pi, mock):
+    head("bash and powershell take an optional `description` (extensions/bash-description.ts)")
+    d = project("wc-desc", {"a.txt": b"a\n"})
+
+    def one(step, args=(), env=None):
+        mock.say("done", [step])
+        n = mock.count()
+        r = Rpc(pi, d, env=env, args=args)
+        try:
+            evs = r.prompt("go")
+        finally:
+            r.close()
+        starts = [e for e in evs if e.get("type") == "tool_execution_start"]
+        return mock.rows(n), (starts[0].get("args") or {}) if starts else {}
+
+    def offered(rows):
+        body = rows[0].get("body", rows[0]) if rows else {}
+        return {t.get("name"): ((t.get("input_schema") or {}).get("properties") or {}) for t in body.get("tools") or []}
+
+    rows, got = one(tool("bash", command="echo ran-$((40+2)); uname -s", description="看看系统"))
+    now = offered(rows)
+    said = request_text(rows[-1]) if rows else ""
+    ok("description: bash offers it, the client receives it, and the command still runs in Git Bash",
+       "description" in now.get("bash", {}) and got.get("description") == "看看系统" and "ran-42" in said and "MINGW" in said, "%s %s\n%s" % (sorted(now), got, said[-600:]))
+    before = offered(one(tool("bash", command="echo x"), env={"PINEW_BASH_DESCRIPTION": "off"})[0])
+    ok("description: the model is given the same tools as without the extension (no powershell tool appears by itself)",
+       sorted(now) == sorted(before) and "powershell" not in now and "description" not in before.get("bash", {}), "%s\n%s" % (sorted(now), sorted(before)))
+    rows, got = one(tool("powershell", command="Write-Output ('ps-' + (40+2))", description="算一下"), args=["--tools", "read,bash,powershell"])
+    ok("description: the powershell tool offers it too when it is on, and runs",
+       "description" in offered(rows).get("powershell", {}) and got.get("description") == "算一下" and "ps-42" in (request_text(rows[-1]) if rows else ""),
+       "%s %s\n%s" % (sorted(offered(rows)), got, (request_text(rows[-1]) if rows else "")[-600:]))
+
+
 def section_undo(pi, mock):
     head("/undo with Git for Windows line-ending conversion")
     d = project("wc-undo", {"crlf.txt": b"one\r\ntwo\r\n", "lf.txt": b"one\ntwo\n"})
@@ -542,6 +575,7 @@ def main():
         section_agent_config()
         mock = Mock()
         sections = [lambda: section_install(pi), lambda: section_launchers(pi, mock), lambda: section_gate(pi, mock), section_gate_paths,
+                    lambda: section_bash_description(pi, mock),
                     lambda: section_undo(pi, mock), lambda: section_verify(pi, mock), lambda: section_delegate(pi, mock), lambda: section_tools(pi, mock),
                     lambda: section_update(origin)]
         for s in sections:

@@ -353,6 +353,8 @@ def c_package(w):
     a = w.fresh()
     rc, out = w.pinew(a, "doctor")
     ok("package: pi lists pinew once and loads /preset, 5 prompt templates, 2 skills from the package (doctor)", rc == 0 and "all good" in out, out[-600:])
+    got = re.search(r"commands  : (\d+) of pinew's (\d+) loaded", out)
+    ok("package: doctor says how many of pinew's own commands are loaded, not two different totals", got and got.group(1) == got.group(2) and "expected from pinew" not in out, out[-600:])
     b = w.agent("pi-own")
     subprocess.run([PI, "install", str(w.repo)], cwd=str(w.cwd), env=dict(os.environ, PI_CODING_AGENT_DIR=str(b), PI_OFFLINE="1"), capture_output=True,
                    stdin=subprocess.DEVNULL, timeout=120)
@@ -795,6 +797,115 @@ def c_gate(w):
     p, rows = w.pi(a, ["--tools", "read,bash,edit,write"], prompt="delete the old dir", steps=[{"tool": "bash", "arguments": {"command": "rm -rf old"}}], final="done")
     ok("gate: `rm -rf old` is refused and the directory is kept", (w.cwd / "old" / "f.txt").exists())
     ok("gate: the model is told why", "Blocked by safety-gate (rm-recursive" in p.stdout, p.stdout[-300:])
+
+
+@check("bash description")
+def c_bash_description(w):
+    """extensions/bash-description.ts: bash gets an optional `description` for clients that title a tool call with it (pixie). Everything else about
+    bash, and which tools the model is given, must stay as pi has it; PINEW_BASH_DESCRIPTION=off is that reference."""
+    off = {"PINEW_BASH_DESCRIPTION": "off"}
+
+    def agent(name, **settings):
+        a = w.agent(name, extra_settings=settings)
+        rc, out = w.pinew(a, "install")
+        if rc != 0:
+            raise RuntimeError("install failed:\n" + out)
+        return a
+
+    def table(body):
+        return {t["name"]: t for t in strip_cache(body.get("tools") or [])}
+
+    def props(body):
+        return ((table(body).get("bash") or {}).get("input_schema") or {}).get("properties") or {}
+
+    def results(body):
+        return [b.get("content") if isinstance(b.get("content"), str) else json.dumps(b.get("content"), ensure_ascii=False)
+                for m in body.get("messages", []) if isinstance(m.get("content"), list) for b in m["content"] if isinstance(b, dict) and b.get("type") == "tool_result"]
+
+    def call(command, description=None):
+        return {"tool": "bash", "arguments": dict({"command": command}, **({"description": description} if description else {}))}
+
+    a = agent("bashdesc")
+    on, ref = w.pi(a, [])[1], w.pi(a, [], env=off)[1]
+    schema = (table(on[0]).get("bash") or {}).get("input_schema") or {}
+    ok("bash description: the model is offered command, timeout and an optional description; only command is required",
+       sorted(props(on[0])) == ["command", "description", "timeout"] and schema.get("required") == ["command"], schema)
+    stripped = table(on[0])
+    stripped["bash"]["input_schema"]["properties"].pop("description", None)
+    ok("bash description: apart from that one property, every tool and the system prompt are what pi sends without the extension",
+       stripped == table(ref[0]) and sysblob(on[0]) == sysblob(ref[0]) and "description" not in props(ref[0]),
+       "names %s / %s" % (sorted(stripped), sorted(table(ref[0]))))
+    d = w.fingerprint(on[0], a)["approx_tokens"] - w.fingerprint(ref[0], a)["approx_tokens"]
+    print("      info: the description property adds %+d tokens/request (mock estimate, 4 chars per token)" % d)
+    ok("bash description: it costs at most 60 tokens per request", 0 < d <= 60, "%+d" % d)
+
+    bodies, evs = w.rpc_run(a, ["go"], steps=[call("echo ran-$((40+2))", "算一下")], final="done")
+    starts = [e for e in evs if e.get("type") == "tool_execution_start" and e.get("toolName") == "bash"]
+    ok("bash description: the client gets the line with the call (tool_execution_start args), the command runs and its output comes back",
+       len(starts) == 1 and starts[0].get("args", {}).get("description") == "算一下" and "ran-42" in (results(bodies[-1]) or [""])[-1],
+       (starts, results(bodies[-1]) if bodies else None))
+    bodies, evs = w.rpc_run(a, ["go"], steps=[call("echo bare-$((1+1))")], final="done")
+    ok("bash description: a call without it runs as before", "bare-2" in (results(bodies[-1]) or [""])[-1], results(bodies[-1]) if bodies else None)
+
+    home = w.dir / "bd-home"
+    home.mkdir()
+    (home / "my-shell").write_text('#!/bin/sh\nPINEW_SH=from-shellpath; export PINEW_SH\nexec bash "$@"\n')
+    (home / "my-shell").chmod(0o755)
+    b = agent("bashdesc-shell", shellPath="~/my-shell", shellCommandPrefix="export PINEW_PRE=from-prefix")
+    seen = {}
+    for label, extra in (("with", {}), ("without", off)):
+        rows = w.pi(b, [], env=dict(extra, HOME=str(home)), steps=[call("echo $PINEW_PRE $PINEW_SH", "看设置")], final="done")[1]
+        seen[label] = (results(rows[-1]) or [""])[-1].strip() if rows else ""
+    ok("bash description: shellPath (with ~) and shellCommandPrefix still apply, exactly as without the extension",
+       seen["with"] == seen["without"] and "from-prefix from-shellpath" in seen["with"], seen)
+
+    (w.cwd / "old").mkdir(exist_ok=True)
+    (w.cwd / "old" / "f.txt").write_text("keep")
+    p, rows = w.pi(a, [], prompt="delete the old dir", steps=[call("rm -rf old", "删除旧目录")], final="done")
+    ok("bash description: the safety gate still refuses `rm -rf old` when the call carries a description",
+       (w.cwd / "old" / "f.txt").exists() and "Blocked by safety-gate (rm-recursive" in p.stdout, p.stdout[-300:])
+
+    nobash = agent("bashdesc-nobash", defaultTools=["read", "edit", "write"])
+    seen, bad = [], []
+    for label, ag, args in (("no flags", a, []), ("--preset explore", a, ["--preset", "explore"]), ("--preset review", a, ["--preset", "review"]),
+                            ("--tools read,grep", a, ["--tools", "read,grep"]), ("--exclude-tools bash", a, ["--exclude-tools", "bash"]),
+                            ("--no-builtin-tools", a, ["--no-builtin-tools"]), ("--no-tools", a, ["--no-tools"]), ("defaultTools without bash", nobash, [])):
+        got, was = w.pi(ag, args)[1], w.pi(ag, args, env=off)[1]
+        names = (sorted(table(got[0])) if got else None, sorted(table(was[0])) if was else None)
+        seen.append((label, names[0]))
+        if not got or names[0] != names[1] or ("bash" in names[0]) != ("description" in props(got[0])):
+            bad.append((label, names))
+    ok("bash description: the model is given the same tools as without the extension (presets, --tools, --exclude-tools, --no-builtin-tools, --no-tools, defaultTools), and bash has the line wherever it is one of them",
+       not bad, bad or seen)
+
+    reqs = w.rpc_script(a, ["/preset explore", "t1", "/preset quick", "t2", "NEW", "t3"])
+    ok("bash description: /preset explore takes bash away, /preset quick brings it back with the line, /new keeps it",
+       [("bash" in table(x), "description" in props(x)) for x in reqs] == [(False, False), (True, True), (True, True)],
+       [(sorted(table(x)), sorted(props(x))) for x in reqs])
+
+    sandbox = w.dir / "sandbox-bash.ts"
+    sandbox.write_text('import { createBashToolDefinition, type ExtensionAPI } from "@earendil-works/pi-coding-agent";\n'
+                       'export default function (pi: ExtensionAPI) {\n'
+                       '\tpi.registerTool({ ...createBashToolDefinition(process.cwd()), description: "SANDBOXED BASH" });\n'
+                       '}\n')
+    c = agent("bashdesc-other")
+    via_e = w.pi(c, ["-e", str(sandbox)])[1]
+    (c / "extensions").mkdir(exist_ok=True)
+    shutil.copy(str(sandbox), str(c / "extensions" / "sandbox-bash.ts"))
+    via_dir = w.pi(c, [])[1]
+    # a package listed after pinew loads after it: pi's "first registration wins" would then favour ours, so only the check in the extension protects theirs
+    later = w.dir / "later-pkg"
+    (later / "extensions").mkdir(parents=True)
+    shutil.copy(str(sandbox), str(later / "extensions" / "sandbox-bash.ts"))
+    (later / "package.json").write_text('{"name": "later-pkg", "version": "1.0.0", "pi": {"extensions": ["./extensions"]}}\n')
+    d = agent("bashdesc-later")
+    st = json.loads((d / "settings.json").read_text())
+    st["packages"] = st["packages"] + [str(later)]
+    (d / "settings.json").write_text(json.dumps(st))
+    via_pkg = w.pi(d, [])[1]
+    got = [(table(r[0]).get("bash", {}).get("description"), "description" in props(r[0])) if r else None for r in (via_e, via_dir, via_pkg)]
+    ok("bash description: a bash that another extension has replaced (a sandbox, a remote shell) is left alone, whether it loads before pinew (-e, the agent folder) or after it (a later package)",
+       got == [("SANDBOXED BASH", False)] * 3, got)
 
 
 @check("prefix")
@@ -5345,6 +5456,12 @@ def c_inst_git(w):
     g(work, "push", "origin", "main")
     rc, out = w.pinew(a, "update", repo=inst)
     ok("installer/git: update stops at the newest release marker, not at the tip of main", rc == 0 and g(inst, "rev-parse", "HEAD") == rel2, out[-400:])
+    g(inst, "merge", "--ff-only", "origin/main")                                             # like a fresh clone: ahead of the newest release
+    tip = g(inst, "rev-parse", "HEAD")
+    rc, out = w.pinew(a, "update", repo=inst)
+    ok("installer/git: a clone that is ahead of the newest release is told it already has it (not `moving to`), and stays where it is",
+       rc == 0 and "already at v" in out and not re.search(r"^moving to v", out, re.M) and tip != rel2 and g(inst, "rev-parse", "HEAD") == tip, out[-500:])
+    g(inst, "reset", "-q", "--hard", rel2)
     ok("installer/git: AGENTS.md was synced by the update", (a / "AGENTS.md").read_bytes() == ag.read_bytes())
     rc, out = w.pinew(a, "update", "--to", "1.1.0", repo=inst)
     ok("installer/git: update --to 1.1.0 rolls back (and re-syncs AGENTS.md)", rc == 0 and g(inst, "rev-parse", "HEAD") != rel2

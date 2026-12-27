@@ -1070,7 +1070,8 @@ def doctor(ctx):
     dup = [n for n, p in by.items() if len(p) > 1]
     if dup:
         problems.append("duplicate commands: %s" % ", ".join(sorted(dup)))
-    say("commands  : %d loaded, %d expected from pinew" % (len(cmds), len(want)))
+    mine = sum(1 for name in want if len(by.get(name, [])) == 1)
+    say("commands  : %d of pinew's %d loaded%s" % (mine, len(want), ", plus %d from pi or your own files" % (len(cmds) - mine) if len(cmds) > mine else ""))
     for pr in problems:
         say("PROBLEM   : " + pr)
     return problems
@@ -1425,13 +1426,16 @@ def cmd_update(ctx, args):
     else:
         pick = marks[-1]
     rc, head = git(r, "rev-parse", "HEAD")
-    if problem and pick[2] == head and not args.to:
+    # A fresh clone is at the tip of main, which can hold commits made after the newest release: there is nothing to move to then.
+    here = pick[2] == head or (not args.to and git(r, "symbolic-ref", "--short", "-q", "HEAD")[1].strip() == "main"
+                               and git(r, "merge-base", "--is-ancestor", pick[2], "HEAD")[0] == 0)
+    if problem and here and not args.to:
         say("没连上 GitHub（%s），这次没查到有没有新版本。" % problem)
         say("结论：什么都没改，你现在还是 v%s。网络通了再跑一次 update。" % package_json(r).get("version"))
         return 1
     if problem:
         say("没连上 GitHub（%s）；下面用的是之前下载过的版本。" % problem)
-    if pick[2] == head:
+    if here:
         say("already at v%s" % pick[1])
         if not args.dry_run:
             return run_install(ctx, args)

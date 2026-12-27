@@ -53,7 +53,7 @@
 
 ## 下一步（按顺序）
 
-A. **没有排队的功能**。等他更新到 v2.4.0 后在 pixie 里看：标题出没出来、模型填得像不像话。他日常用起来报的问题记 `FRICTION.md`、当场修、发版（CHANGELOG + `check.py --release` + 提交标题 `Release vX.Y.Z`）。改 `config/presets.json` 或 `notify.ts` 的开关前想到 pixie 在用它们。
+A. **等他在 Windows 上跑那一条命令**（`pinew.py update` + `pq -p '运行 git --version 看一下版本' --mode json --no-session | Select-String '"type":"tool_execution_start"'`，Windows 测试机上原样跑过）：看真模型填没填 `description`、用什么语言，记进 N81。pixie 目前只有规格和状态文档、还没有代码，所以现在只能这样看。之后没有排队的功能。他日常用起来报的问题记 `FRICTION.md`、当场修、发版（CHANGELOG + `check.py --release` + 提交标题 `Release vX.Y.Z`）。改 `config/presets.json` 或 `notify.ts` 的开关前想到 pixie 在用它们。
 B. **定稿时的结论**（都在 ROADMAP §5 和 FACTS）：v3（MCP / 联网搜索）不做；v4 只做“跑完提醒”；v5 不做；第 5 课（和 Claude Code 对比）他不做，所以“什么任务给谁”仍然没有任何对比数据。
 C. **换了模型时**要做两件事：`docs/USAGE.md`「换模型以后做两件事」。
 D. 低优先级、没人要、没依据的（想到再说，不主动做）：N39 路由小实验（要他的网关，约 $0.1）；安全带拦截日志；`session-stats` 错误分类；核实他用的模型的真实上下文窗口；子代理第二轮（默认关，等他真开始用 `/delegate`）。
@@ -156,4 +156,4 @@ D. 低优先级、没人要、没依据的（想到再说，不主动做）：N3
 | 2026-12-24 上午（续） | 主力工程师 session（云端会话） | v5 他同意不做新功能；USAGE 加“换模型以后做两件事”（沙箱确认 `compact-at` 重跑只补新模型）。问要不要收尾。只动文档。 | 等他回答 → 收尾版本 → 核对第 2–5 课 |
 | 2026-12-25～26 | 主力工程师 session（云端会话） | 他要把 pi 搬回 Windows（不用 herdr）→ 移植安装器、启动脚本（`.cmd`）、安全门、`/undo`、预检；加 `dev/windows_check.py` + `windows.yml`（真 Windows 测试机，模拟模型，pi 1.12.0，54 项全过，N77）；读 magpie 源码确认它会自己给 Windows 版 pi 写模型配置（N78）。发 v2.3.0。 | 等他跑 Windows 第 ① 步（只读） |
 | 2026-12-26 晚 | 主力工程师 session（云端会话） | 带他在 Windows 上走完 ①–⑦（装 pi 1.12.0、magpie 配模型、clone、install、`compact-at 350k`、验收），记 FACTS N78–N80。只动文档。 | 12-26 23:27 他确认弹过确认框，搬家结束 |
-| 2026-12-27 | 主力工程师 session（云端会话） | 按他给的任务单加 `extensions/bash-description.ts`（pixie 要的 `description`），check.py 新增一组 10 项 + 两项文字检查，Windows 测试机加 3 项；改了 `update`/`doctor` 两句话。记 FACTS N81。发 v2.4.0。 | 他更新后在 pixie 里看标题 |
+| 2026-12-27 | 主力工程师 session（云端会话） | 按他给的任务单加 `extensions/bash-description.ts`（pixie 要的 `description`），check.py 新增一组 10 项 + 两项文字检查，Windows 测试机加 3 项；改了 `update`/`doctor` 两句话。记 FACTS N81。发 v2.4.0。 | 等他跑一条命令看真模型填不填 |

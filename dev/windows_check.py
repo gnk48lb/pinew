@@ -463,6 +463,14 @@ def section_bash_description(pi, mock):
     ok("description: the powershell tool offers it too when it is on, and runs",
        "description" in offered(rows).get("powershell", {}) and got.get("description") == "算一下" and "ps-42" in (request_text(rows[-1]) if rows else ""),
        "%s %s\n%s" % (sorted(offered(rows)), got, (request_text(rows[-1]) if rows else "")[-600:]))
+    # the line a user pastes into Windows PowerShell to see whether the model fills the argument in
+    mock.say("done", [tool("bash", command="git --version", description="查看 git 版本")])
+    n = mock.count()
+    res = ps("[Console]::OutputEncoding = [Text.Encoding]::UTF8; pq -p '运行 git --version 看一下版本' --mode json --no-session | "
+             "Select-String '\"type\":\"tool_execution_start\"'; exit $LASTEXITCODE", cwd=d)
+    rows = mock.rows(n)
+    ok("description: `pq -p ... --mode json | Select-String` in PowerShell 5.1 shows it, Chinese intact both ways",
+       "查看 git 版本" in res[1] and rows and "运行 git --version 看一下版本" in request_text(rows[0]), both(res))
 
 
 def section_undo(pi, mock):

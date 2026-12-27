@@ -14,10 +14,11 @@ Changed
 Tests
 - `tools/check.py`: new group `bash description` (10 checks; removing the guard or registering at load time makes them fail) and one check each for the two messages.
 - Windows runner: three checks for the description (bash in Git Bash, the tool list, powershell).
-- GATES
+- Windows runner (pi 1.12.0, mock gateway): 57 checks, 0 failed.
+- Full gate `--release` on pi 1.5.0: 491 checks, 0 failed; full run on pi 1.8.0: 490 checks, 0 failed; on pi 1.12.0: 490 checks, 3 failed, all three the golden request checks recorded on 1.5.0 (pi 1.9.1 and later add a `model` section to the system prompt). Mock gateway.
 - Not tried: a real model (whether it fills the line, and in which language), and pixie itself.
 
-prefix: +30 tokens/request (mock estimate, chars/4, pi 1.5.0, tools bash/edit/read/write; the system prompt is unchanged); output: one short sentence more per shell command. Payload fingerprint FINGERPRINT.
+prefix: +30 tokens/request (mock estimate, chars/4, pi 1.5.0, tools bash/edit/read/write; the system prompt is unchanged); output: one short sentence more per shell command. Payload fingerprint f0d62fefa124 (config b2030d2b0f5e, extensions 7663053b1afd, prompts 3a81c4f8a6a2, skills cbb9b55cfe0b; v2.3.0 was 2dd8432f72ae).
 
 ## [2.3.0] - 2026-12-26
 

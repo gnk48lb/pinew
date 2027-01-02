@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.5.0] - 2027-01-02
+
+`explore`, `deep`, `review` and the default thinking level are now `max`; `quick` stays `low`. Windows pop-ups stay quiet when pi is driven over RPC, because the desktop app (Pincers) sends its own notifications.
+
+Changed
+- `config/presets.json`: `explore` (was `low`), `deep` (was `high`) and `review` (was `medium`) think at `max`. `config/settings.json`: `defaultThinkingLevel` is `max` (was `low`). `update` changes it only where pinew had set it; a level you chose yourself is kept and the plan says so.
+- `extensions/notify.ts`: in RPC mode, with `PI_NOTIFY` unset or empty, no pop-up is sent. `PI_NOTIFY=1` turns them on and `PI_NOTIFY=0` still turns them off; `/notify on` works for the session, `/notify test` always sends, and `/notify` says they are off by default in RPC mode. Terminal use is unchanged.
+
+Note: what `max` sends depends on the model. pi keeps `max` only for a model that declares it. A model on thinking budgets (MiniMax-M3.1-Flash through magpie) gets the same budget for `max` as for `high`, and magpie turns that budget into effort `high` (read in its source, not measured on a real gateway). So on that model the default and `explore` move from `low` to `high` and `review` from `medium` to `high`, not to the model's own `max` (FACTS N82).
+
+Tests
+- `tools/check.py`: every RPC pop-up case now sets `PI_NOTIFY=1` (with pop-ups off by default, "nothing popped up" would pass for the wrong reason). Two new checks for the RPC default; both fail against the v2.4.0 `notify.ts`.
+- A new check with a mock model that takes `max`: the default, `explore`, `deep` and `review` send effort `max` and `quick` sends `low`; it fails against the v2.4.0 config. The two checks that a command-line level beats a preset now use `medium`, which differs from `max`.
+- Full gate `--release` on pi 1.5.0: 494 checks, 0 failed; full run on pi 1.8.0: 493 checks, 0 failed; on pi 1.12.0: 493 checks, 3 failed, all three the golden request checks recorded on 1.5.0 (pi 1.9.1 and later add a `model` section to the system prompt). Mock gateway.
+
+prefix: +0 tokens/request (system prompt and tools unchanged); output: more thinking, so more output tokens and time where the model honours the level (not measured). Payload fingerprint f2f894e5f679 (config f7de8323bc3b, extensions 351a904dfe26, prompts 3a81c4f8a6a2, skills cbb9b55cfe0b; v2.4.0 was f0d62fefa124).
+
 ## [2.4.0] - 2026-12-27
 
 `bash` takes an optional one-line `description`, for clients that title a tool call with it (the user's own desktop app, pixie, drives `pi --mode rpc`). The terminal looks as before. Two messages are clearer.

@@ -6,7 +6,7 @@ pinew 是给 pi（pi.dev 终端 coding agent）做的定制包：在用户自己
 
 ## 状态
 
-- 当前版本 **v2.4.0**（2026-12-27）：`bash` 工具多一个可选的一句话说明（给 pixie 这类图形界面当标题用，终端里看起来不变）；请求固定部分多约 30 token。原生 Windows 从 v2.3.0 起支持（安装和从 WSL 搬过去的步骤：`docs/WINDOWS.md`）。细节：`CHANGELOG.md`。计划里的 v3（MCP）和 v4 / v5 的其余项，用户决定不做（`docs/ROADMAP.md` §5）。
+- 当前版本 **v2.5.0**（2027-01-02）：默认思考档和 `explore` / `deep` / `review` 改为 `max`（`quick` 仍是 low）；图形界面（RPC 模式，比如 Pincers）里 Windows 弹窗默认让位给界面自己的提醒。上一版 v2.4.0：`bash` 工具多一个可选的一句话说明（给图形界面当标题用，终端里看起来不变），请求固定部分多约 30 token。原生 Windows 从 v2.3.0 起支持（安装和从 WSL 搬过去的步骤：`docs/WINDOWS.md`）。细节：`CHANGELOG.md`。计划里的 v3（MCP）和 v4 / v5 的其余项，用户决定不做（`docs/ROADMAP.md` §5）。
 - 默认关着的：子代理 `delegate`（在真网关上实测判 PARTIAL，什么时候值得开见 `docs/USAGE.md` §5、FACTS I13）和验证闭环 `--verify`。
 - 上次停在哪、下一步是什么：`docs/STATE.md`；每一版的变化和数字：`CHANGELOG.md`；怎么用：`docs/USAGE.md`。
 
@@ -15,9 +15,11 @@ pinew 是给 pi（pi.dev 终端 coding agent）做的定制包：在用户自己
 ```bash
 pi --preset quick      # 日常小改动：low 思考、四件套、最小改动      （启动脚本 pq）
 pi --preset explore    # 只读探索：read/grep/find/ls                 （pe）
-pi --preset deep       # 难题：high 思考，先假设再验证               （pd）
+pi --preset deep       # 难题：先假设再验证，找根因                  （pd）
 pi --preset review     # 审查改动：只读，会跑 git diff/log           （prv）
 ```
+
+思考档（v2.5.0 起）：`quick` 是 low，`explore`、`deep`、`review` 和默认档是 max。在经 magpie 的 MiniMax-M3.1-Flash 上，max 发出去和 high 一样（`docs/FACTS.md` N82）。
 
 档位在**开局**选；会话中途 `/preset` 会断一次缓存（5k 历史约 $0.0006）。`pinew.py install --launchers` 才会写 `pq/pe/pd/prv` 启动脚本（`undo` 能删）。`--thinking` 现在以命令行为准。
 
@@ -68,9 +70,9 @@ pi 起不来：`pi -ne` 能进去（不加载扩展），然后跑 `doctor`；�
 | 工作约定 | `config/AGENTS.md` | 8 条（先读后改、改完验证、不擅自 commit/push、两次失败就停…） | +285 token/请求 |
 | 安全带 | `extensions/safety-gate.ts` | 拦危险 bash（`rm -r`、sudo、`git reset --hard`…）、写 `.git/` `.env`、读密钥文件 | 0 |
 | 预算护栏 | `extensions/budget-guard.ts` | 一次运行输出 token / 调用次数 / 费用超限时提醒一次，再超则中止；v2.1.0 起分两档：`tight`（原数字，`quick` 预设用）和 `long`（默认，宽 5–7 倍）；`/budget` 查看 / 切换；数字写在 `config/budget.json`，可被 `~/.pi/agent/budget.json` 和项目 `.pi/budget.json` 覆盖 | 0 |
-| 预设 | `extensions/preset.ts` + `config/presets.json` | `pi --preset explore`（只读）、`deep`（高思考） | 0 |
+| 预设 | `extensions/preset.ts` + `config/presets.json` | `pi --preset explore`（只读）、`deep`（难题） | 0 |
 | 压缩后回查 | `extensions/compact-note.ts` | 上下文压缩后，在摘要末尾告诉模型完整旧对话在哪个会话文件、怎么只搜不整读；`PINEW_COMPACT_NOTE=off` 关 | 0（压缩后约 +176） |
-| 跑完提醒 | `extensions/notify.ts` | Windows / WSL：超过 60 秒的任务结束、或确认框 10 秒没人点时弹通知；`/notify`；`PI_NOTIFY=0` 关 | 0 |
+| 跑完提醒 | `extensions/notify.ts` | Windows / WSL：超过 60 秒的任务结束、或确认框 10 秒没人点时弹通知；图形界面（RPC）里默认不弹；`/notify`；`PI_NOTIFY=0` 关、`=1` 开 | 0 |
 | 提示模板 | `prompts/` | `/init` `/review` `/commit` `/explain`（`/plan` 自 v1.4.0 起是计划模式扩展） | 0（用时 +40） |
 | 隐藏技能 | `skills/` | `/skill:debug`、`/skill:refactor`（只能手动触发） | 0（用时 +97） |
 

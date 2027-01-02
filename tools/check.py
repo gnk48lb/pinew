@@ -42,7 +42,7 @@ PI = os.environ.get("PI_BIN") or shutil.which("pi")
 BASELINE_COMMIT = "8e9114f"                    # "Baseline v1.0.0": the measured v1 pack, byte for byte
 GOLDEN = REPO / "tools" / "golden" / "request.json"
 THINKING_CLI_WINS = True                       # v1.2: `--preset X --thinking Y` honours the flag (FACTS G7); False = the v1.0/v1.1 behaviour
-LEVEL_BUDGET = {"low": 2048, "medium": 8192, "high": 16384}   # budget_tokens pi sends for each level (mock run, pi 1.5.0)
+LEVEL_BUDGET = {"low": 2048, "medium": 8192, "high": 16384, "max": 16384}   # budget_tokens pi sends for each level (mock run, pi 1.5.0); max = high here: the mock model declares no max, so pi clamps it
 
 RESULTS = []
 FAILED = []   # (name, detail) of every red check, printed again at the very end so that `| tail` can never cut the only red line off
@@ -372,7 +372,7 @@ def c_presets(w):
        sorted(t["name"] for t in b.get("tools", [])) == ["find", "grep", "ls", "read"] and "READ-ONLY MODE" in sysblob(b), p.stderr[-300:])
     p, rows = w.pi(a, ["--preset", "deep"])
     b = rows[-1] if rows else {}
-    ok("presets: --preset deep (4 default tools + DEEP MODE + thinking high)",
+    ok("presets: --preset deep (4 default tools + DEEP MODE + thinking max, which the mock model gets as high's 16384; the agent's own default is low)",
        sorted(t["name"] for t in b.get("tools", [])) == ["bash", "edit", "read", "write"] and "DEEP MODE" in sysblob(b)
        and (b.get("thinking") or {}).get("budget_tokens") == 16384)
     p, rows = w.pi(a, ["--thinking", "low"])
@@ -382,10 +382,10 @@ def c_presets(w):
     want = 2048 if THINKING_CLI_WINS else 16384
     ok("presets: --preset deep --thinking low sends %d (%s)" % (want, "the command line wins" if THINKING_CLI_WINS else "known pitfall FACTS G7: the preset wins"), got == want, "got %s" % got)
     if THINKING_CLI_WINS:
-        p, rows = w.pi(a, ["--preset", "explore", "--thinking", "high"])
-        ok("presets: --preset explore --thinking high sends 16384 (the flag raises the preset's low)", rows and (rows[-1].get("thinking") or {}).get("budget_tokens") == 16384)
-        p, rows = w.pi(a, ["--model", "magpie/MiniMax-M3.1-Flash:high", "--preset", "explore"])
-        ok("presets: --model name:high also counts as an explicit thinking level and beats the preset", rows and (rows[-1].get("thinking") or {}).get("budget_tokens") == 16384)
+        p, rows = w.pi(a, ["--preset", "explore", "--thinking", "medium"])
+        ok("presets: --preset explore --thinking medium sends 8192 (the flag wins over the preset's max)", rows and (rows[-1].get("thinking") or {}).get("budget_tokens") == 8192)
+        p, rows = w.pi(a, ["--model", "magpie/MiniMax-M3.1-Flash:medium", "--preset", "explore"])
+        ok("presets: --model name:medium also counts as an explicit thinking level and beats the preset", rows and (rows[-1].get("thinking") or {}).get("budget_tokens") == 8192)
 
 
 @check("preset state")
@@ -974,6 +974,23 @@ def c_tiers(w):
             print("      info: tier %-8s %+5d tokens/request vs no preset (mock estimate, 4 chars per token)" % (name, d))
             if name == "quick":
                 ok("tiers: quick costs at most 150 tokens/request over the default (ROADMAP v1.2 discipline)", d <= 150, "%+d" % d)
+    # The mock model as shipped declares no max level, so max and high look the same on the wire. A model that takes max (magpie declares the level, and for
+    # some models asks pi for adaptive thinking) shows the word pi really sends.
+    m = w.agent("tiers-max")
+    models = json.loads((m / "models.json").read_text())
+    models["providers"]["magpie"]["models"][0].update({"thinkingLevelMap": {"off": None, "minimal": None, "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"},
+                                                       "compat": {"forceAdaptiveThinking": True}})
+    (m / "models.json").write_text(json.dumps(models))
+    st = json.loads((m / "settings.json").read_text())
+    del st["defaultThinkingLevel"]                 # a settings.json that never chose a level: install gives it the shipped default
+    (m / "settings.json").write_text(json.dumps(st))
+    w.pinew(m, "install")
+    effort = {}
+    for name in [None] + list(tiers):
+        p, rows = w.pi(m, ["--preset", name] if name else [])
+        effort[name or "default"] = (rows[-1].get("output_config") or {}).get("effort") if rows else None
+    ok("tiers: on a model that takes max, the shipped default and explore, deep and review ask for effort max, quick for low",
+       effort == {"default": "max", "quick": "low", "explore": "max", "deep": "max", "review": "max"}, effort)
 
 
 @check("mcp")
@@ -2117,17 +2134,17 @@ def check_notify(w):
 
     victim = w.dir / "notify-victim"
     (victim / "old").mkdir(parents=True)
-    log, env = setup(PI_NOTIFY_WAIT_SECONDS="0.3")
+    log, env = setup(PI_NOTIFY_WAIT_SECONDS="0.3", PI_NOTIFY="1")     # every RPC case below says PI_NOTIFY=1: over RPC the default is off
     rpc_run(env, "delete the old dir", [step("rm -rf old")], answer_after=1.5, cwd=victim)
     got = toasts(log, 1)
     ok("notify: a dialog left open longer than the wait asks for one 'waiting for you' pop-up, without the command text",
        len(got) == 1 and texts(got[0])[-1] == "在等你确认" and "rm -rf" not in got[0], got)
 
-    log, env = setup(PI_NOTIFY_WAIT_SECONDS="1")
+    log, env = setup(PI_NOTIFY_WAIT_SECONDS="1", PI_NOTIFY="1")
     rpc_run(env, "delete the old dir", [step("rm -rf old"), dict(step("true"), delay=2.5)], cwd=victim)     # the run goes on well past the wait
     ok("notify: a dialog answered in time asks for nothing, even while the run goes on", toasts(log) == [], toasts(log))
 
-    log, env = setup(PI_NOTIFY_MIN_SECONDS="0")
+    log, env = setup(PI_NOTIFY_MIN_SECONDS="0", PI_NOTIFY="1")
     rpc_run(env, "do something slow", [step("sleep 5")], abort_on_tool=True)
     ok("notify: a run you stop yourself (abort) asks for nothing", toasts(log) == [], toasts(log))
 
@@ -2145,16 +2162,16 @@ def check_notify(w):
     got = toasts(log, 1)
     ok("notify: a run that ends on a gateway error says it stopped on an error, not that the task ended", len(got) == 1 and texts(got[0])[-1].startswith("出错停下了（用时 "), got)
 
-    log, env = setup()
+    log, env = setup(PI_NOTIFY="1")
     evs = rpc_run(env, "/notify test", [])
     got = toasts(log, 1)
     ok("notify: /notify test asks for one pop-up right away and says it was sent", len(got) == 1 and texts(got[0])[-1] == "这是一条测试提醒" and any("发出去了" in n for n in notes(evs)), (got, notes(evs)))
 
-    log, env = setup(PINEW_TOAST_FAIL="1")
+    log, env = setup(PINEW_TOAST_FAIL="1", PI_NOTIFY="1")
     evs = rpc_run(env, "/notify test", [])
     ok("notify: when powershell fails, /notify test shows its first error line", any("弹窗没发出去" in n and "boom: no notifier" in n for n in notes(evs)), notes(evs))
 
-    log, env = setup(PI_NOTIFY_MIN_SECONDS="0")
+    log, env = setup(PI_NOTIFY_MIN_SECONDS="0", PI_NOTIFY="1")
     w.set_script(slow)
     r = Rpc(a, w.cwd, env=env)
     try:
@@ -2163,6 +2180,27 @@ def check_notify(w):
     finally:
         r.close()
     ok("notify: /notify off silences this session", toasts(log) == [], toasts(log))
+
+    # RPC is how a graphical front end drives pi, and that front end sends its own notifications (Pincers does): ours stay quiet unless asked for
+    log, env = setup(PI_NOTIFY_MIN_SECONDS="0", PI_NOTIFY_WAIT_SECONDS="0.3")        # PI_NOTIFY is "" here, which counts as unset
+    rpc_run(env, "delete the old dir", [step("rm -rf old"), dict(step("true"), delay=1.3)], answer_after=1.5, cwd=victim)
+    ok("notify: in RPC mode with PI_NOTIFY unset (or empty) nothing pops up, neither for a waiting dialog nor at the end of a long run", toasts(log) == [], toasts(log))
+
+    log, env = setup(PI_NOTIFY_MIN_SECONDS="0")
+    w.set_script(slow)
+    r = Rpc(a, w.cwd, env=env)
+    try:
+        status = notes(r.prompt("/notify"))
+        r.prompt("/notify test")
+        tested = toasts(log, 1)
+        r.prompt("/notify on")
+        r.prompt("go")
+        turned_on = toasts(log, 2)
+    finally:
+        r.close()
+    ok("notify: in RPC mode /notify says it is off by default there, /notify test still sends, and /notify on turns the pop-ups on",
+       any("关（RPC 模式下默认关" in n for n in status) and len(tested) == 1 and texts(tested[0])[-1] == "这是一条测试提醒"
+       and len(turned_on) == 2 and texts(turned_on[1])[-1].startswith("任务结束（用时 "), (status, tested, turned_on))
 
 
 @check("windows readiness")
@@ -2424,7 +2462,7 @@ def c_acceptance(w):
     subprocess.run([sys.executable, str(REPO / "tools" / "arena-candidate.py"), str(cand)], capture_output=True, text=True)
     st = json.loads((cand / "settings.json").read_text())
     ok("acceptance: the candidate overlay loads this repo as a package by path and carries pinew's AGENTS.md and owned settings",
-       st["packages"] == [str(REPO)] and st.get("defaultThinkingLevel") == "low" and (cand / "AGENTS.md").read_bytes() == (REPO / "config" / "AGENTS.md").read_bytes(), st)
+       st["packages"] == [str(REPO)] and st.get("defaultThinkingLevel") == "max" and (cand / "AGENTS.md").read_bytes() == (REPO / "config" / "AGENTS.md").read_bytes(), st)
     prices = json.loads((REPO / "bench" / "arena" / "prices.json").read_text())["models"]
     mm = next((v for v in prices.values() if "minimax-m3.1-flash" in [m.lower() for m in v.get("match", [])]), {})
     ok("acceptance: the arena price table knows MiniMax-M3.1-Flash (0.15 in / 0.6 out / 0.015 cache read, FACTS M5)", (mm.get("input"), mm.get("output"), mm.get("cache_read")) == (0.15, 0.6, 0.015), mm)

@@ -8,6 +8,8 @@
  * - A run that took at least 60 s (PI_NOTIFY_MIN_SECONDS) ends: "done", or "stopped on an error". A run you stopped with Esc stays silent.
  * - A dialog (safety-gate, plan mode, /verify) is still open after 10 s (PI_NOTIFY_WAIT_SECONDS): "waiting for you". Answer sooner, no pop-up.
  * - Windows and WSL only (powershell.exe); anywhere else nothing is sent. PI_NOTIFY=0 turns it off; /notify shows, tests or switches it.
+ * - In RPC mode it is off unless PI_NOTIFY is set to something (1 = on) or /notify on: there a graphical front end drives pi and sends its own
+ *   notifications (Pincers does, and it sets no variable and knows no extension), so ours would be a second pop-up for the same thing.
  * - The pop-up holds the project folder's name and fixed text: never the prompt, a command or a file. 0 prompt tokens (no tool, no message).
  */
 import { execFile } from "node:child_process";
@@ -77,7 +79,10 @@ export default function (pi: ExtensionAPI) {
 	const supported = process.platform === "win32" || !!process.env.WSL_DISTRO_NAME || /microsoft/i.test(release());
 	const minRun = seconds(process.env.PI_NOTIFY_MIN_SECONDS, 60);
 	const minWait = seconds(process.env.PI_NOTIFY_WAIT_SECONDS, 10);
-	let on = process.env.PI_NOTIFY !== "0";
+	const env = process.env.PI_NOTIFY || ""; // an empty value counts as not set
+	let chosen: boolean | undefined; // /notify on|off, this session only
+	// The mode is only known in an event or a command (ctx.mode), not when the extension is loaded.
+	const isOn = (mode: string) => chosen ?? (env === "0" ? false : env !== "" || mode !== "rpc");
 
 	let started: number | undefined; // first agent_start since pi was last idle
 	let lastStop: string | undefined; // how the latest low-level run ended
@@ -89,8 +94,8 @@ export default function (pi: ExtensionAPI) {
 		const isHome = cwd === home || (process.platform === "win32" && cwd.toLowerCase() === home.toLowerCase());
 		return isHome ? "~" : basename(cwd) || "/"; // the home folder is named after the user: show ~
 	};
-	const notify = (title: string, body: string) => {
-		if (on && supported) send(title, body);
+	const notify = (mode: string, title: string, body: string) => {
+		if (supported && isOn(mode)) send(title, body);
 	};
 	const stopWaiting = () => {
 		if (waiting) clearTimeout(waiting);
@@ -109,13 +114,14 @@ export default function (pi: ExtensionAPI) {
 		started = undefined;
 		if (since === undefined || event?.aborted || lastStop === "aborted") return;
 		const elapsed = (Date.now() - since) / 1000;
-		if (elapsed >= minRun) notify(heading(ctx), `${lastStop === "error" ? "出错停下了" : "任务结束"}（用时 ${took(elapsed)}）`);
+		if (elapsed >= minRun) notify(ctx.mode, heading(ctx), `${lastStop === "error" ? "出错停下了" : "任务结束"}（用时 ${took(elapsed)}）`);
 	});
 
 	pi.on("ui_prompt_start", (_event, ctx) => {
 		stopWaiting();
 		const title = heading(ctx); // read now: the context may be stale when the timer fires
-		waiting = setTimeout(() => notify(title, "在等你确认"), minWait * 1000);
+		const mode = ctx.mode;
+		waiting = setTimeout(() => notify(mode, title, "在等你确认"), minWait * 1000);
 		waiting.unref?.();
 	});
 	pi.on("ui_prompt_end", stopWaiting);
@@ -126,14 +132,16 @@ export default function (pi: ExtensionAPI) {
 		handler: async (args, ctx) => {
 			const what = (args ?? "").trim().toLowerCase();
 			if (what === "on" || what === "off") {
-				on = what === "on";
-				ctx.ui.notify(`弹窗提醒已${on ? "开" : "关"}（只管本次会话）`, "info");
+				chosen = what === "on";
+				ctx.ui.notify(`弹窗提醒已${chosen ? "开" : "关"}（只管本次会话）`, "info");
 			} else if (what === "test") {
 				if (!supported) return ctx.ui.notify("这里不是 Windows / WSL，发不了弹窗", "warning");
 				const error = await new Promise<string | undefined>((resolve) => send(heading(ctx), "这是一条测试提醒", resolve));
 				ctx.ui.notify(error ? `弹窗没发出去：${error}` : "发出去了。右下角没看到的话，按 Win+N 看通知中心", error ? "warning" : "info");
 			} else {
-				const state = !supported ? "这个系统上不可用" : on ? "开" : "关";
+				const on = isOn(ctx.mode);
+				const rpc = ctx.mode !== "rpc" ? "" : on ? "（RPC 模式下默认关，现在是手动打开的）" : "（RPC 模式下默认关；/notify on 打开，或启动前设 PI_NOTIFY=1）";
+				const state = !supported ? "这个系统上不可用" : `${on ? "开" : "关"}${rpc}`;
 				ctx.ui.notify(`弹窗提醒：${state}。任务超过 ${minRun} 秒结束时提醒；确认框 ${minWait} 秒没人答也提醒`, "info");
 			}
 		},

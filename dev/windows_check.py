@@ -526,13 +526,16 @@ def section_delegate(pi, mock):
 def section_tools(pi, mock):
     head("notify, preflight, state collector")
     d = project("wc-misc", {"calc.py": b"print(1)\n"})
-    r = Rpc(pi, d)
+    r = Rpc(pi, d, env={"PI_NOTIFY": ""})
     try:
+        status = notes(r.prompt("/notify", timeout=60))
         ev = r.prompt("/notify test", timeout=60)
     finally:
         r.close()
     got = notes(ev)
+    info("notify said", status)
     info("notify test said", got)
+    ok("notify: over RPC /notify says the pop-ups are off by default (a graphical front end sends its own)", any("RPC 模式下默认关" in n for n in status), status)
     ok("notify: /notify test answers (a pop-up cannot be seen on this machine)", bool(got), ev[-3:])
     res = run([sys.executable, str(REPO / "tools" / "preflight.py"), "--project", str(d), "--cmd", "grep -q print calc.py && python -c \"print('ok')\""])
     ok("preflight: the check runs in Git Bash and the project is READY", res[0] == 0 and "RESULT: READY" in res[1], both(res))

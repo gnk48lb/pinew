@@ -12,8 +12,8 @@
     "instructions": "QUICK MODE. Do what was asked with the smallest change that works. Do not refactor, rename or reformat code you were not asked to touch, add no extra files or features, and keep explanations to a sentence or two. Read the code before editing it; if a check takes seconds (a test, a type check), run it before you say you are done."
   },
   "explore": {
-    "description": "只读探索：看代码、回答问题，不改任何东西（low，read/grep/find/ls）",
-    "thinkingLevel": "low",
+    "description": "只读探索：看代码、回答问题，不改任何东西（max，read/grep/find/ls）",
+    "thinkingLevel": "max",
     "tools": [
       "read",
       "grep",
@@ -23,8 +23,8 @@
     "instructions": "READ-ONLY MODE. You cannot run commands or modify files. Answer the user's question by exploring the code: locate with grep/find/ls, then read what matters. Cite file paths and line numbers. If a change is needed, describe it precisely instead of making it."
   },
   "deep": {
-    "description": "难题：high 思考，先假设再验证，找根因（四件套）",
-    "thinkingLevel": "high",
+    "description": "难题：max 思考，先假设再验证，找根因（四件套）",
+    "thinkingLevel": "max",
     "tools": [
       "read",
       "bash",
@@ -34,8 +34,8 @@
     "instructions": "DEEP MODE, for hard problems. Before editing, state your hypothesis and the cheapest check that would refute it, and run that check. Prefer a root-cause fix over a workaround. Think about edge cases and how the change could break callers before you finish."
   },
   "review": {
-    "description": "审查改动：只读（bash 只放行读操作，写操作会被拦；不跑测试），会看 git diff/log，按严重程度给 file:line 意见（medium）",
-    "thinkingLevel": "medium",
+    "description": "审查改动：只读（bash 只放行读操作，写操作会被拦；不跑测试），会看 git diff/log，按严重程度给 file:line 意见（max）",
+    "thinkingLevel": "max",
     "tools": [
       "read",
       "bash",

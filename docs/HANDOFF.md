@@ -23,8 +23,8 @@
 | 安全带 | `extensions/safety-gate.ts` | `tool_call` 钩子：危险 bash（rm -r、sudo、git push/reset --hard…）、写 `.git/` `.env` 项目外路径、读密钥文件时拦截；交互模式弹窗 Allow once / Allow session / Deny；print/json 模式没人能点，直接拒绝并给模型一个理由。v1.2 放行三类无害清理（`rm -rf build dist` 类、/tmp 下 mktemp 变量、heredoc 文本里提到 rm）。`PI_SAFETY_GATE=off` 关 | 0 |
 | 预算护栏 | `extensions/budget-guard.ts` + `config/budget.json` | 每次“用户发一条消息”算一个 run（任务中途的插话、压缩都不重置）。**v2.1.0 起两档**：`tight`（原数字：软 4 万输出 token / 30 次调用 / $1 → 提醒“收尾”；硬 8 万 / 60 / $3 → 中止）只给 `quick` 预设；`long`（默认：软 20 万 / 150 / $4 → 提醒“看进度，重复或卡住就停下汇报”；硬 80 万 / 400 / $15 → 中止）。依据 FACTS N46、N49（旧数字会切断他 10.5% 的真实运行）。分层配置：内置 → 包里 `config/budget.json` → `~/.pi/agent/budget.json` → `<项目>/.pi/budget.json`；`null` = 不限；环境变量 `PI_BUDGET_PROFILE`、`PI_BUDGET_GUARD=off`；`/budget` 命令；预设可带 `budget`。防“一直想不收敛”（DeepSeek 时代出现过 13.4 万输出 token、17× 中位数）。**stderr 前缀 `[budget-guard] soft limit` / `stopped` 不能改**（评测台按它数） | 0（只在触发时才发一句话） |
 | 预设 | `extensions/preset.ts` | 官方示例 + v2.1.0 两处小改：预设可带 `budget`（档名），`updateStatus` 里向 `pi.events` 发 `pinew:preset` 让 budget-guard 跟着换档。`--preset NAME`、`/preset`、Ctrl+Shift+U 轮换；预设字段 provider/model/thinkingLevel/tools/instructions；**只从 `<agentDir>/presets.json` 和 `<cwd>/.pi/presets.json` 读**（项目级覆盖全局）；**`--preset` 会盖掉命令行的 `--thinking`**（§5.16） | 0 |
-| 预设内容 | `config/presets.json` | `explore`：low + 只读四件套（read/grep/find/ls）+ READ-ONLY 指令；`deep`：high + 全工具 + DEEP MODE 指令。**两个都没写 model**，所以不换模型 | 切换时见 §5 |
-| 设置 | `config/settings.json` | `defaultThinkingLevel: "low"`、`showCacheMissNotices: true` | — |
+| 预设内容 | `config/presets.json` | `explore`：max + 只读四件套（read/grep/find/ls）+ READ-ONLY 指令；`deep`：max + 全工具 + DEEP MODE 指令（v2.5.0 起；v1 是 low / high）。**两个都没写 model**，所以不换模型 | 切换时见 §5 |
+| 设置 | `config/settings.json` | `defaultThinkingLevel: "max"`（v2.5.0 起；v1 是 low）、`showCacheMissNotices: true` | — |
 | 提示模板 | `prompts/` | `/init`（生成项目 AGENTS.md）、`/plan`（只出方案）、`/review`、`/commit`（只提交不推送）、`/explain` | 0；用时 +40 |
 | 技能（隐藏） | `skills/debug` `skills/refactor` | `disable-model-invocation: true`，只能 `/skill:名字` 手动触发 | 0；用时 +97 |
 | 实验性 | `experimental/edit-fidelity.ts` | **不在 v1 里**。拦住会悄悄弄坏文件的 `edit`/`write`（非 UTF-8、混合换行、CRLF 被 write 改成 LF）。读 pi **1.3.0** 源码写的；12-11 在 pi 1.5.0 / 1.8.0 / 1.9.1 上实测过前提（FACTS N43、N44）：混合换行只在 pi ≤ 1.5.0 被改写（已默认关），Latin-1 / write 覆盖 CRLF 两条还在；**不装**；0 前缀 | 0 |
@@ -119,7 +119,7 @@ v1 明显的短板（用户的原话：“底座稳，但东西精简、配置�
 3. 缓存读价是输入价的 1/10，输出是输入的 4×（缓存读的 40×）。输出和“没命中的输入”才是大头；命中的前缀几乎免费（3.6k 前缀命中 $0.000054 / 未命中 $0.00054）。
 4. 内置四个工具约占 1,013 token/请求（相当于 3.5 个 AGENTS.md）；AGENTS.md 8 条 +285；扩展代码本身 0。
 5. 规则送达：AGENTS.md 一条规则 15/15 被遵守；`/模板`、`/skill:名` 15/15；可见技能描述写得模糊时只有 8/15 会被用上（静默失败）。（只测了 1 条规则、1 个模型）
-6. thinking low 的默认值保留；在这个模型上低 vs 高没测出差别；`off` 无效（§5.7）。[DS, pi 1.3.0] 时 low 比默认便宜约 40%（成本 ×0.61），别拿它当 MiniMax 的数。
+6. thinking low 的默认值保留（**v2.5.0 起默认和 `explore` / `deep` / `review` 改为 max，是用户的要求**，FACTS N82）；在这个模型上低 vs 高没测出差别；`off` 无效（§5.7）。[DS, pi 1.3.0] 时 low 比默认便宜约 40%（成本 ×0.61），别拿它当 MiniMax 的数。
 7. MCP 暴露方式有“入场税”：hidden 0；codemode +556；deferred +292；direct ≈ 101×工具数，约 5.5 个工具以内 direct 最省；用起来 direct 也最省（12 工具实测：direct 1×，deferred 2×，codemode 4×）；deferred 加载工具会再断一次缓存。
 8. 长会话：自动压缩阈值 = 上下文窗口 − 16,384 ≈ 1,032,192 token，1M 窗口的模型基本碰不到；压缩摘要请求约 $0.0005–0.0008，压缩后第一次请求要重付；`--continue`/`--fork` 立刻接上不额外断缓存（5/5），超过 ~30 分钟冷。
 9. 子代理：固定开销约 $0.00127（回传+辅助读取），每次追问便宜约 5×（c_D ≈ 0.20×c_R），要 ≥6.3 次追问才回本（32 KB 日志、n=4–8/臂）；子代理回传超过 ~12k 字符就失去优势；“回复里没有的细节”主会话 0/7 答得出（但都老实说不知道，没编造）。

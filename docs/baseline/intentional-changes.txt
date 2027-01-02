@@ -16,3 +16,5 @@ presets.json  2.1.12  the review preset sets readOnlyBash and its instructions s
 prompts/review.md  2.1.12  "Run the relevant tests if you can" now says the read-only review preset cannot, so the /review template no longer contradicts the preset (FACTS N65)
 extensions/safety-gate.ts  2.3.0  native Windows: Windows forms of the same damage (also in pi's optional powershell tool), drive-letter and /c/ paths, case-insensitive comparison, quoted paths with spaces, the 8.3 temp folder
 extensions/preset.ts  2.3.0  a read-only preset also refuses pi's optional powershell tool (Windows), which has no read-only list
+settings.json  2.5.0  defaultThinkingLevel "low" -> "max" (the user's request, 2027-01-01)
+presets.json  2.5.0  explore, deep and review think at max; quick stays low (the user's request, 2027-01-01)

@@ -14,6 +14,9 @@ Tests
 - `tools/check.py`: every RPC pop-up case now sets `PI_NOTIFY=1` (with pop-ups off by default, "nothing popped up" would pass for the wrong reason). Two new checks for the RPC default; both fail against the v2.4.0 `notify.ts`.
 - A new check with a mock model that takes `max`: the default, `explore`, `deep` and `review` send effort `max` and `quick` sends `low`; it fails against the v2.4.0 config. The two checks that a command-line level beats a preset now use `medium`, which differs from `max`.
 - Full gate `--release` on pi 1.5.0: 494 checks, 0 failed; full run on pi 1.8.0: 493 checks, 0 failed; on pi 1.12.0: 493 checks, 3 failed, all three the golden request checks recorded on 1.5.0 (pi 1.9.1 and later add a `model` section to the system prompt). Mock gateway.
+- Windows runner (pi 1.12.0, mock gateway): 59 checks, 0 failed, including a new one: over RPC `/notify` says pop-ups are off by default.
+- Update rehearsal from v2.4.0 with pi 1.5.0 and a fake agent dir: a level pinew had set moves to `max`; a level changed by hand is kept and named in the plan.
+- Not tried: a real model (what `max` costs there), and the desktop app with this build.
 
 prefix: +0 tokens/request (system prompt and tools unchanged); output: more thinking, so more output tokens and time where the model honours the level (not measured). Payload fingerprint f2f894e5f679 (config f7de8323bc3b, extensions 351a904dfe26, prompts 3a81c4f8a6a2, skills cbb9b55cfe0b; v2.4.0 was f0d62fefa124).
 

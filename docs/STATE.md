@@ -2,9 +2,9 @@
 
 **每个工作段结束前更新这一页**（它是下一个 session 接上的唯一入口）。只写现状和下一步，历史看 `git log` 和 `CHANGELOG.md`。
 
-- 最后更新：2026-12-27 17:50（台北）· 更新者：主力工程师 session（云端会话）。**v2.4.0：`bash` 工具带可选的一句话说明**（给他自己的图形界面 `gnk48lb/pixie` 当标题；FACTS N81），顺带改清楚 `update` / `doctor` 两句话。12-26 搬 Windows 完成（FACTS N79、N80）。更早的记录看下面的日志表、`CHANGELOG.md` 和 FACTS。
-- 当前版本：**v2.4.0**（发版提交 `Release v2.4.0`；`package.json` 2.4.0；负载指纹 `f0d62fefa124`；默认请求前缀 +30 token）。**他会感觉到**：`bash`（打开时的 `powershell`）多一个可选的一句话说明，终端界面不变；`update` / `doctor` 两句话更清楚。原生 Windows 12-27 17:45 已升到这版；WSL 上次是 v2.2.1，下次 `update` 一起拉到。
-- 他的机器（两套各自独立，`update` 要分别跑）：**原生 Windows**（12-26 起，不用 herdr）pi **1.12.0**，pinew 是 `~\pinew` 的 git 克隆，更新用 `py $HOME\pinew\tools\pinew.py update`，练习文件夹 `~\pi-practice\win`（可删）。**WSL**（Linux 项目用）：pi **1.8.0**（他留在 1.8.0）；pinew 是 `~/pinew` 的 git 克隆，`python3 ~/pinew/tools/pinew.py update` 只拉最新的 `Release vX.Y.Z` 提交；12-24 18:16 拉到 v2.2.1；电脑上有练习项目 `~/pinew-practice` 和 `~/pinew-runs`（可删）。装进 `~/.pi/agent` 的东西最后一次变动在 v1.4.1，不需要重装；herdr 0.9.5 和它的 pi 集成扩展装过（12-22），Alma 已卸。基线 v1.0.0 = `8e9114f`（哈希在 `docs/baseline/v1-SHA256SUMS.txt`，有意改动登记在 `docs/baseline/intentional-changes.txt`）。
+- 最后更新：2027-01-02 12:55（台北）· 更新者：主力工程师 session（云端会话）。**v2.5.0（按他 2027-01-01 的任务单）**：`quick` 之外的三档和默认思考档改 `max`；RPC 模式（图形界面 Pincers，原名 pixie）下 Windows 弹窗默认让位（FACTS N81 更正、N82）。已推送、已发版，**等他在原生 Windows 上跑 `update`**。
+- 当前版本：**v2.5.0**（发版提交 `Release v2.5.0`；`package.json` 2.5.0；负载指纹 `f2f894e5f679`；默认请求前缀 +0）。**他会感觉到**：直接开 `pi` 和 `pe` / `prv` 想得更久、输出更多（magpie 上的 MiniMax 实际是 high，不是它自己的 max，FACTS N82；`pd` 不变）；Pincers 里不再弹两条通知。沙箱：pi 1.5.0 `--release` 494/0、1.8.0 493/0、1.12.0 493/3（三项是按 1.5.0 录的请求基准）；Windows 测试机 59/0（pi 1.12.0）。都是模拟模型，真网关上没量过。
+- 他的机器（两套各自独立，`update` 要分别跑）：**原生 Windows**（12-26 起，不用 herdr）pi **1.12.0**，pinew 是 `~\pinew` 的 git 克隆，更新用 `py $HOME\pinew\tools\pinew.py update`，练习文件夹 `~\pi-practice\win`（可删）。**WSL**（Linux 项目用）：pi **1.8.0**（他留在 1.8.0）；pinew 是 `~/pinew` 的 git 克隆，`python3 ~/pinew/tools/pinew.py update` 只拉最新的 `Release vX.Y.Z` 提交；12-24 18:16 拉到 v2.2.1；电脑上有练习项目 `~/pinew-practice` 和 `~/pinew-runs`（可删）。**v2.5.0 改了 `settings.json` 的默认思考档**（`update` 自己会改；他手动改过的保留并提示）；herdr 0.9.5 和它的 pi 集成扩展装过（12-22），Alma 已卸。基线 v1.0.0 = `8e9114f`（哈希在 `docs/baseline/v1-SHA256SUMS.txt`，有意改动登记在 `docs/baseline/intentional-changes.txt`）。
 - **会话环境（12-03 起）**：云端会话，`add_repo(…, access="push")` 成功，`git push origin HEAD:main` 能推（HANDOFF §5.23）；仓库是公开的，用户那边 `pinew.py update`（git 模式）直接拉，不用 tar.gz。沙箱：`. dev/env.sh` 后 `python3 tools/check.py`（pi 1.5.0 在 `/root/rt`；`/root/rt-1.7.0`…`rt-1.12.0` 用 `RT=<目录> && . dev/env.sh` 选版本；新会话里这些要重装，见 `dev/README.md`）。Windows 检查：`.github/workflows/windows.yml` 在 GitHub 的机器上跑 `dev/windows_check.py`（改到扩展 / 安装器 / 预检时自动跑，或 `gh workflow run windows.yml`），结果 `gh api repos/gnk48lb/pinew/actions/runs`，日志 `…/actions/jobs/<id>/logs`。
 - 用户 WSL 上 pinew 的状态：**已装好**（11-26，FACTS M7），12-02 跑完 v2.0 第一次验收（FACTS N）；`collect-state` 12-03：pi 1.5.0、包登记 1 次、旧复制品 0、AGENTS.md/设置 in sync、`pq/pe/pd/prv` 在。他的项目在 WSL 盘：`~/pi`、`~/pinew`、`~/pi-practice`；归档放在 `/mnt/d/code/VisualStudioCode/AI/pi/pinew/`（FACTS M6）。
 
@@ -53,7 +53,7 @@
 
 ## 下一步（按顺序）
 
-A. **没有排队的功能。** v2.4.0 在他的原生 Windows 上更新成功，真模型会填 `description`（n=1，英文；他说中文英文都行，不改；FACTS N81）。pixie 有了代码以后才看得到标题显示。他日常用起来报的问题记 `FRICTION.md`、当场修、发版（CHANGELOG + `check.py --release` + 提交标题 `Release vX.Y.Z`）。改 `config/presets.json` 或 `notify.ts` 的开关前想到 pixie 在用它们。
+A. **没有排队的功能。** 等他在原生 Windows 上跑 `update`（v2.5.0；WSL 下次一起拉到）。**等他点头才做**：让经 magpie 的 MiniMax 也发真的 `effort: max`（pinew 在 `before_provider_request` 里加 `output_config`，FACTS N82），做了就是 v2.5.1。`tools/live-check.py`、`tools/compact-check.py`、`dev/herdr_e2e.py` 的一次性 agent 目录仍固定用 `low`（是测试工具自己的参数，没跟着改）。他日常用起来报的问题记 `FRICTION.md`、当场修、发版（CHANGELOG + `check.py --release` + 提交标题 `Release vX.Y.Z`）。改 `config/presets.json` 或 `notify.ts` 的开关前想到 pixie 在用它们。
 B. **定稿时的结论**（都在 ROADMAP §5 和 FACTS）：v3（MCP / 联网搜索）不做；v4 只做“跑完提醒”；v5 不做；第 5 课（和 Claude Code 对比）他不做，所以“什么任务给谁”仍然没有任何对比数据。
 C. **换了模型时**要做两件事：`docs/USAGE.md`「换模型以后做两件事」。
 D. 低优先级、没人要、没依据的（想到再说，不主动做）：N39 路由小实验（要他的网关，约 $0.1）；安全带拦截日志；`session-stats` 错误分类；核实他用的模型的真实上下文窗口；子代理第二轮（默认关，等他真开始用 `/delegate`）。
@@ -157,3 +157,4 @@ D. 低优先级、没人要、没依据的（想到再说，不主动做）：N3
 | 2026-12-25～26 | 主力工程师 session（云端会话） | 他要把 pi 搬回 Windows（不用 herdr）→ 移植安装器、启动脚本（`.cmd`）、安全门、`/undo`、预检；加 `dev/windows_check.py` + `windows.yml`（真 Windows 测试机，模拟模型，pi 1.12.0，54 项全过，N77）；读 magpie 源码确认它会自己给 Windows 版 pi 写模型配置（N78）。发 v2.3.0。 | 等他跑 Windows 第 ① 步（只读） |
 | 2026-12-26 晚 | 主力工程师 session（云端会话） | 带他在 Windows 上走完 ①–⑦（装 pi 1.12.0、magpie 配模型、clone、install、`compact-at 350k`、验收），记 FACTS N78–N80。只动文档。 | 12-26 23:27 他确认弹过确认框，搬家结束 |
 | 2026-12-27 | 主力工程师 session（云端会话） | 按他给的任务单加 `extensions/bash-description.ts`（pixie 要的 `description`），check.py 新增一组 10 项 + 两项文字检查，Windows 测试机加 3 项；改了 `update`/`doctor` 两句话。记 FACTS N81。发 v2.4.0。 | 他跑了：真模型填了（英文）；说中英文都行，不改。没有排队的事 |
+| 2027-01-01～02 | 主力工程师 session（云端会话） | 按他给的任务单：三档和默认档思考改 max（`quick` 不动）；`notify.ts` 在 RPC 下默认不弹（Pincers 自己发提醒），RPC 提醒用例都带 `PI_NOTIFY=1`；N81 更正、新增 N82（max 在 MiniMax 上发出去等于 high）；Windows 测试机加 1 项。发 v2.5.0。 | 等他在 Windows 上 `update`；要不要真 max 等他定 |
